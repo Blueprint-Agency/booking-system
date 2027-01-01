@@ -4,7 +4,6 @@ import { X } from "lucide-react";
 import { toast } from "sonner";
 import {
   Button,
-  confirmAction,
   FormActions,
   FormSection,
   Input,
@@ -483,12 +482,6 @@ export function WorkshopEditor({
 
   async function handleCancelWorkshop() {
     if (!api || !initial || done) return;
-    const agreed = await confirmAction({
-      title: `Cancel ${initial.name}?`,
-      body: "Everyone booked loses their place. Nobody is refunded automatically: refund each person from their customer page. This can’t be undone.",
-      action: "Cancel workshop",
-    });
-    if (!agreed) return;
     try {
       await api.post(`/portal/admin/workshops/${initial.id}/cancel`);
       toast.success("Workshop cancelled.");
@@ -511,7 +504,13 @@ export function WorkshopEditor({
             variant="secondary"
             className="text-error"
             disabled={busy || done}
-            onClick={() => void run(handleCancelWorkshop)}
+            onClick={() =>
+              void run(handleCancelWorkshop, {
+                title: `Cancel ${initial.name}?`,
+                body: "Everyone booked loses their place. Nobody is refunded automatically: refund each person from their customer page. This can’t be undone.",
+                action: "Cancel workshop",
+              })
+            }
           >
             Cancel workshop
           </Button>

@@ -46,14 +46,14 @@ export function DismissedReview({
   api,
   locationId,
   revision,
-  busy,
+  isBusy,
   onRestore,
 }: {
   api: Api;
   locationId: string | undefined;
   /** Changes whenever the review list has been read again: something may have been dismissed or restored. */
   revision: unknown;
-  busy: boolean;
+  isBusy: (id: string) => boolean;
   onRestore: (id: string) => void;
 }) {
   const [page, setPage] = useState(1);
@@ -103,7 +103,7 @@ export function DismissedReview({
             <ActionsHead />
           </TableHead>
           {data.items.map((item) => (
-            <DismissedRow key={item.id} item={item} busy={busy} onRestore={() => onRestore(item.id)} />
+            <DismissedRow key={item.id} item={item} busy={isBusy(item.id)} onRestore={() => onRestore(item.id)} />
           ))}
         </DataTable>
         <Pagination

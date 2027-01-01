@@ -14,6 +14,7 @@ import { AddSeatForm } from "@/components/schedule/pt-seat";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { computeEventState } from "@/lib/event-state";
+import { keepFocus } from "@/lib/use-modal-focus";
 import type { StaffRole } from "@/lib/class-seats";
 import type { InstructorPtDetail, SchedulePtAttendee } from "@/lib/schedule";
 import {
@@ -56,6 +57,7 @@ export function PtSessionMembers({
 
   async function run(key: string, action: () => Promise<unknown>, fallback: string) {
     if (!api) return;
+    const restoreFocus = keepFocus();
     setBusy(key);
     setErr(null);
     try {
@@ -65,6 +67,7 @@ export function PtSessionMembers({
       setErr(sessionActionErrorMessage(e, fallback, timezone));
     } finally {
       setBusy(null);
+      restoreFocus();
     }
   }
 

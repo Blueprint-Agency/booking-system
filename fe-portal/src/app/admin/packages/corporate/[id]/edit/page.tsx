@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   Button,
-  confirmAction,
   ContentLoading,
   FieldGrid,
   FormActions,
@@ -145,12 +144,6 @@ export default function EditCorporatePackagePage() {
 
   async function remove() {
     if (!api || !row) return;
-    const agreed = await confirmAction({
-      title: `Delete ${row.name}?`,
-      body: "It will be removed from the portal and can’t be restored.",
-      action: "Delete package",
-    });
-    if (!agreed) return;
     setActionError(null);
     try {
       await api.del(`/portal/admin/corporate-packages/${row.id}`);
@@ -179,7 +172,19 @@ export default function EditCorporatePackagePage() {
           ready && (
             <>
               {archived && (
-                <Button type="button" variant="secondary" className="text-error" disabled={busy} onClick={() => void run(remove)}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="text-error"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(remove, {
+                      title: `Delete ${row.name}?`,
+                      body: "It will be removed from the portal and can’t be restored.",
+                      action: "Delete package",
+                    })
+                  }
+                >
                   Delete package
                 </Button>
               )}

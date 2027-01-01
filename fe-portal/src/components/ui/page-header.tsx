@@ -4,7 +4,12 @@ import { BackLink } from "./back-link";
 
 /** A page's name: the one `h1`, at the one size a title has. */
 export function PageTitle({ children, className }: { children: ReactNode; className?: string }) {
-  return <h1 className={cn("min-w-0 break-words text-title font-semibold text-ink", className)}>{children}</h1>;
+  return (
+    // Not a stop for Tab: where focus goes when what had it has left the page (`keepFocus`).
+    <h1 tabIndex={-1} className={cn("min-w-0 break-words text-title font-semibold text-ink outline-none", className)}>
+      {children}
+    </h1>
+  );
 }
 
 export interface PageHeaderProps {

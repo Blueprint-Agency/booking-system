@@ -7,7 +7,6 @@ import {
   Button,
   Cell,
   ColumnHead,
-  confirmAction,
   ContentLoading,
   DataTable,
   Dialog,
@@ -25,7 +24,7 @@ import {
   TableRow,
   WIDE,
 } from "@/components/ui";
-import { useBusy } from "@/lib/use-busy";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
@@ -53,9 +52,12 @@ export default function EntitiesPage() {
     reload,
     setData: setEntities,
   } = useList("entities", (api) => readEntities(api), { scope: "entities" });
-  const [busy, run] = useBusy();
+  const [moving, runMove] = useBusy();
+  const { isBusy: archiving, run } = useRowBusy();
   const [dialog, setDialog] = useState<DialogState>(null);
   const only = entities?.length === 1;
+  // An order names every entity, so none is sent while another order, or an archive, is on its way.
+  const orderHeld = moving || !!entities?.some((e) => archiving(e.id));
 
   async function handleSave(input: { id: string | null; name: string; slug: string }) {
     if (!api) return;
@@ -93,24 +95,26 @@ export default function EntitiesPage() {
     }
   }
 
-  async function archive(entity: Entity) {
-    if (!api) return;
+  function archive(entity: Entity) {
     const holding = usageSentence(entity.inUse);
     if (holding) {
       toast.error(`Still in use by ${holding}. Move them to another entity first.`);
       return;
     }
-    if (
-      !(await confirmAction({ title: `Archive ${entity.name}?`, body: "Members will no longer see it.", action: "Archive" }))
-    )
-      return;
-    try {
-      await api.post(`/portal/admin/entities/${entity.id}/archive`);
-      await reload();
-      toast.success("Entity archived.");
-    } catch (err) {
-      toast.error(entityRefusal(err, "Archive failed."));
-    }
+    void run(
+      entity.id,
+      async () => {
+        if (!api) return;
+        try {
+          await api.post(`/portal/admin/entities/${entity.id}/archive`);
+          await reload();
+          toast.success("Entity archived.");
+        } catch (err) {
+          toast.error(entityRefusal(err, "Archive failed."));
+        }
+      },
+      { title: `Archive ${entity.name}?`, body: "Members will no longer see it.", action: "Archive" },
+    );
   }
 
   return (
@@ -167,24 +171,27 @@ export default function EntitiesPage() {
                   <RowAction
                     className="w-11 px-0 md:w-8"
                     aria-label={`Move ${entity.name} up`}
-                    disabled={busy || index === 0}
-                    onClick={() => void run(() => move(index, "up"))}
+                    disabled={orderHeld || index === 0}
+                    onClick={() => void runMove(() => move(index, "up"))}
                   >
                     <ArrowUp className="h-4 w-4" />
                   </RowAction>
                   <RowAction
                     className="w-11 px-0 md:w-8"
                     aria-label={`Move ${entity.name} down`}
-                    disabled={busy || index === entities.length - 1}
-                    onClick={() => void run(() => move(index, "down"))}
+                    disabled={orderHeld || index === entities.length - 1}
+                    onClick={() => void runMove(() => move(index, "down"))}
                   >
                     <ArrowDown className="h-4 w-4" />
                   </RowAction>
-                  <RowAction onClick={() => setDialog({ kind: "edit", entity })}>Edit</RowAction>
+                  <RowAction onClick={() => setDialog({ kind: "edit", entity })} aria-label={`Edit ${entity.name}`}>
+                    Edit
+                  </RowAction>
                   <RowAction
                     disabled={only}
+                    aria-label={`Archive ${entity.name}`}
                     aria-describedby={only ? "last-entity" : undefined}
-                    onClick={() => void run(() => archive(entity))}
+                    onClick={() => archive(entity)}
                   >
                     Archive
                   </RowAction>

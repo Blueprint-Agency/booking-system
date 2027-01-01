@@ -339,7 +339,10 @@ export function WorkshopPurchaseList({
   wanted: string | null;
 }) {
   const { visible, pagination, top } = useSectionPaged(withWantedFirst(purchases, wanted, workshopPlaceKey));
-  const columns = WORKSHOP_COLUMNS[canEdit ? "edit" : "read"];
+  const refundable = (w: ApiWorkshopPurchase) => canEdit && w.refundable && w.refund_progress !== "processing";
+  // With nothing to refund on any page, no column is kept for it.
+  const acts = purchases.some(refundable);
+  const columns = WORKSHOP_COLUMNS[acts ? "edit" : "read"];
   return (
     <>
       <div ref={top} className={LIST_TOP} />
@@ -348,7 +351,7 @@ export function WorkshopPurchaseList({
           <TableHead columns={columns}>
             <ColumnHead>Workshop</ColumnHead>
             <ColumnHead end>Paid</ColumnHead>
-            {canEdit && <ActionsHead />}
+            {acts && <ActionsHead />}
           </TableHead>
           {visible.map((w) => {
             const off = Number(w.list_price_sgd) - Number(w.amount_paid_sgd);
@@ -379,7 +382,7 @@ export function WorkshopPurchaseList({
                   <p className="text-xs text-muted">List {money(w.list_price_sgd)}</p>
                   {!w.gift && off > 0 && <p className="text-xs text-muted">{formatSgd(off, { cents: true })} off</p>}
                 </Cell>
-                {canEdit && w.refundable && w.refund_progress !== "processing" && (
+                {refundable(w) && (
                   <RowActions>
                     <RowAction danger onClick={() => onRefund(w)}>
                       {refundActionLabel(w)}

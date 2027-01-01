@@ -6,7 +6,6 @@ import {
   Button,
   Cell,
   ColumnHead,
-  confirmAction,
   ContentLoading,
   DataTable,
   EmptyState,
@@ -27,7 +26,7 @@ import {
 import { LocationFormDialog } from "@/components/locations/location-form-dialog";
 import { useLocationArchive } from "@/components/locations/use-location-archive";
 import { runsStudio } from "@/lib/staff-role";
-import { useBusy } from "@/lib/use-busy";
+import { useRowBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -48,7 +47,7 @@ export default function LocationsPage() {
   const [creating, setCreating] = useState(false);
   const [view, setView] = useState<"active" | "archived">("active");
   const toggleArchive = useLocationArchive();
-  const [, run] = useBusy();
+  const { run } = useRowBusy();
 
   const loaded = locationsStatus === "loaded";
   const active = loaded ? locations.filter((l) => !l.archivedAt) : undefined;
@@ -69,7 +68,6 @@ export default function LocationsPage() {
 
   async function handleDelete(loc: Location) {
     if (!api) return;
-    if (!(await confirmAction({ title: `Delete ${loc.name}?`, body: "It can’t be brought back.", action: "Delete" }))) return;
     try {
       await api.del(`/portal/admin/locations/${loc.id}`);
       await refresh();
@@ -133,7 +131,16 @@ export default function LocationsPage() {
             locations={shown}
             onEdit={view === "active" ? setEditing : undefined}
             onArchive={toggleArchive}
-            onDelete={view === "archived" ? (loc) => void run(() => handleDelete(loc)) : undefined}
+            onDelete={
+              view === "archived"
+                ? (loc) =>
+                    void run(loc.id, () => handleDelete(loc), {
+                      title: `Delete ${loc.name}?`,
+                      body: "It can’t be brought back.",
+                      action: "Delete",
+                    })
+                : undefined
+            }
           />
         )}
       </div>
@@ -206,10 +213,19 @@ function LocationTable({
               <Cell className={WIDE}>{loc.address || loc.gmapsUrl ? where : "–"}</Cell>
               <Cell className={WIDE}>{loc.phone || "–"}</Cell>
               <RowActions>
-                {onEdit && <RowAction onClick={() => onEdit(loc)}>Edit</RowAction>}
-                <RowAction onClick={() => onArchive(loc)}>{loc.archivedAt ? "Restore" : "Archive"}</RowAction>
+                {onEdit && (
+                  <RowAction onClick={() => onEdit(loc)} aria-label={`Edit ${loc.name}`}>
+                    Edit
+                  </RowAction>
+                )}
+                <RowAction
+                  onClick={() => onArchive(loc)}
+                  aria-label={`${loc.archivedAt ? "Restore" : "Archive"} ${loc.name}`}
+                >
+                  {loc.archivedAt ? "Restore" : "Archive"}
+                </RowAction>
                 {onDelete && (
-                  <RowAction danger onClick={() => onDelete(loc)}>
+                  <RowAction danger onClick={() => onDelete(loc)} aria-label={`Delete ${loc.name}`}>
                     Delete
                   </RowAction>
                 )}

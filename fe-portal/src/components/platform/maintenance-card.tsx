@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
   Button,
-  confirmAction,
   ContentLoading,
   EmptyState,
   FormSection,
@@ -54,27 +53,25 @@ export function MaintenanceCard({ api }: { api: Api }) {
   }, [api, attempt]);
 
   function save(enabled: boolean) {
-    return run(async () => {
-      if (
-        enabled &&
-        !state?.enabled &&
-        !(await confirmAction({
-          title: "Turn maintenance on?",
-          body: "Every studio's member app and portal close until it is turned off.",
-          action: "Turn maintenance on",
-        }))
-      ) {
-        return;
-      }
-      try {
-        const m = await setMaintenance(api, { enabled, message: message.trim() });
-        setState(m);
-        setMessage(m.message);
-        toast.success(m.enabled ? "Maintenance is on." : "Maintenance is off.");
-      } catch {
-        toast.error("Could not change maintenance mode.");
-      }
-    });
+    return run(
+      async () => {
+        try {
+          const m = await setMaintenance(api, { enabled, message: message.trim() });
+          setState(m);
+          setMessage(m.message);
+          toast.success(m.enabled ? "Maintenance is on." : "Maintenance is off.");
+        } catch {
+          toast.error("Could not change maintenance mode.");
+        }
+      },
+      enabled && !state?.enabled
+        ? {
+            title: "Turn maintenance on?",
+            body: "Every studio's member app and portal close until it is turned off.",
+            action: "Turn maintenance on",
+          }
+        : undefined,
+    );
   }
 
   if (refused) return <EmptyState title="This address isn’t available for your account." />;

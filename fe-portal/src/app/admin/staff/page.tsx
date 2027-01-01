@@ -8,7 +8,6 @@ import {
   Button,
   Cell,
   ColumnHead,
-  confirmAction,
   ContentLoading,
   DataTable,
   Dialog,
@@ -59,7 +58,7 @@ import {
   type PendingEmail,
   type StaffEditPatch,
 } from "@/components/staff/staff-edit-dialog";
-import { useBusy } from "@/lib/use-busy";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";
 import { cn } from "@/lib/utils";
 
@@ -159,7 +158,7 @@ function StaffView() {
   );
   const [inviteDialog, setInviteDialog] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<InvitationApiRow | null>(null);
-  const [inviteBusy, runInvite] = useBusy();
+  const { isBusy: inviteBusy, run: runInvite } = useRowBusy();
   const [archiveTarget, chooseArchiveTarget] = useState<StaffApiRow | null>(null);
   /** What a refused archive of `archiveTarget` said they still have to teach. */
   const [stillAssigned, setStillAssigned] = useState<AssignedSession[] | null>(null);
@@ -169,7 +168,7 @@ function StaffView() {
   };
   const [archiveBusy, runArchive] = useBusy();
   // A dialog's Restore, which closes the dialog and so has no row to wait on.
-  const [, runRestore] = useBusy();
+  const { run: runRestore } = useRowBusy();
   const [editTarget, setEditTarget] = useState<StaffApiRow | null>(null);
 
   const replaceRow = (row: StaffApiRow) =>
@@ -255,12 +254,6 @@ function StaffView() {
 
   async function handleDelete(target: StaffApiRow) {
     if (!api) return;
-    const agreed = await confirmAction({
-      title: `Delete ${target.name}?`,
-      body: "They will be removed from the portal and can’t be restored.",
-      action: "Delete",
-    });
-    if (!agreed) return;
     try {
       await api.del(`/portal/admin/staff/${target.id}`);
       toast.success(`${target.name} has been deleted.`);
@@ -452,8 +445,8 @@ function StaffView() {
                 <InvitationTable
                   invitations={pendingInvites}
                   highlightId={highlightInviteId}
-                  busy={inviteBusy}
-                  onResend={canManageStaff ? (inv) => void runInvite(() => handleResend(inv)) : undefined}
+                  isBusy={inviteBusy}
+                  onResend={canManageStaff ? (inv) => void runInvite(inv.id, () => handleResend(inv)) : undefined}
                   onRevoke={canManageStaff ? setRevokeTarget : undefined}
                 />
               </Section>
@@ -472,7 +465,8 @@ function StaffView() {
 
       {inviteDialog && (
         <InviteStaffDialog
-          defaultRole={tab === "instructors" ? "instructor" : "admin"}
+          // Archived holds both: the role that opens less is the one to start from.
+          defaultRole={tab === "admins" ? "admin" : "instructor"}
           onSubmit={handleInvite}
           onClose={() => setInviteDialog(false)}
         />
@@ -547,7 +541,7 @@ function StaffView() {
             onRestore: canManageArchived(editTarget)
               ? () => {
                   setEditTarget(null);
-                  void runRestore(() => handleRestore(editTarget));
+                  void runRestore(editTarget.id, () => handleRestore(editTarget));
                 }
               : undefined,
           }}
@@ -569,7 +563,7 @@ function StaffView() {
         <Dialog
           open
           onOpenChange={(o) => !o && setRevokeTarget(null)}
-          busy={inviteBusy}
+          busy={inviteBusy(revokeTarget.id)}
           title="Revoke invitation?"
           description={`The link sent to ${revokeTarget.email} will stop working.`}
         >
@@ -577,14 +571,14 @@ function StaffView() {
             <Button
               variant="ghost"
               onClick={() => setRevokeTarget(null)}
-              disabled={inviteBusy}
+              disabled={inviteBusy(revokeTarget.id)}
             >
               Cancel
             </Button>
             <Button
               variant="danger"
-              disabled={inviteBusy}
-              onClick={() => void runInvite(() => handleRevoke(revokeTarget))}
+              disabled={inviteBusy(revokeTarget.id)}
+              onClick={() => void runInvite(revokeTarget.id, () => handleRevoke(revokeTarget))}
             >
               Revoke
             </Button>
@@ -606,13 +600,13 @@ const NOT_ROOMY = "@[900px]:hidden";
 function InvitationTable({
   invitations,
   highlightId,
-  busy,
+  isBusy,
   onResend,
   onRevoke,
 }: {
   invitations: InvitationApiRow[];
   highlightId: string | null;
-  busy: boolean;
+  isBusy: (id: string) => boolean;
   /** Both left out for staff who may not. */
   onResend?: (inv: InvitationApiRow) => void;
   onRevoke?: (inv: InvitationApiRow) => void;
@@ -651,10 +645,10 @@ function InvitationTable({
               <Cell className={cn(WIDE, "text-muted")}>{expires}</Cell>
               {onResend && onRevoke && (
                 <RowActions>
-                  <RowAction disabled={busy} onClick={() => onResend(inv)} aria-label={`Resend the invitation to ${inv.email}`}>
+                  <RowAction disabled={isBusy(inv.id)} onClick={() => onResend(inv)} aria-label={`Resend the invitation to ${inv.email}`}>
                     Resend
                   </RowAction>
-                  <RowAction danger disabled={busy} onClick={() => onRevoke(inv)} aria-label={`Revoke the invitation to ${inv.email}`}>
+                  <RowAction danger disabled={isBusy(inv.id)} onClick={() => onRevoke(inv)} aria-label={`Revoke the invitation to ${inv.email}`}>
                     Revoke
                   </RowAction>
                 </RowActions>
@@ -787,7 +781,18 @@ function PersonRow({
             <RowAction disabled={busy} onClick={() => void run(() => onRestore(s))} aria-label={`Restore ${s.name}`}>
               Restore
             </RowAction>
-            <RowAction danger disabled={busy} onClick={() => void run(() => onDelete(s))} aria-label={`Delete ${s.name}`}>
+            <RowAction
+              danger
+              disabled={busy}
+              onClick={() =>
+                void run(() => onDelete(s), {
+                  title: `Delete ${s.name}?`,
+                  body: "They will be removed from the portal and can’t be restored.",
+                  action: "Delete",
+                })
+              }
+              aria-label={`Delete ${s.name}`}
+            >
               Delete
             </RowAction>
           </>

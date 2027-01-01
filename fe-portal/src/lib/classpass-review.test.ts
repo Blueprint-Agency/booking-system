@@ -84,12 +84,19 @@ test("CPS-95 an item for a removed member, or a cancellation, offers no booking"
   assert.equal(canBook({ ...item, kind: "cancellation", reason: "import_off" }), false);
 });
 
-test("CPS-117 each review row leads with the one action that fixes it, and says why in a line", () => {
+test("CPS-117 each review row leads with the one action that fixes it, and says what to do without giving the reason again", () => {
   const step = (over: Partial<ClassPassReviewItem>) => reviewNextStep({ ...item, ...over });
   assert.deepEqual(step({ reason: "unmapped_location" }), {
-    hint: "“Northwind - Harbour” isn’t linked to one of your locations yet.",
+    hint: "Choose which of your locations “Northwind - Harbour” is.",
     primary: "map",
   });
+  const said = (text: string) => text.toLowerCase().replace(/[^a-z ’]/g, "");
+  for (const reason of ["unparsed", "unmapped_location", "no_class", "ambiguous_class", "class_cancelled", "client_deleted", "already_booked", "import_off", "import_error"] as const) {
+    for (const over of [{}, { location_name: null }, { starts_at: null }, { member_email: null }]) {
+      const { hint } = step({ reason, ...over });
+      assert.ok(!said(hint).includes(said(reviewReasonLabel(reason))), `${reason}: "${hint}"`);
+    }
+  }
   assert.equal(step({ reason: "unmapped_location", location_name: null }).primary, "book");
   // No class at that time leads with Create class (CPS-142).
   assert.equal(step({ reason: "no_class" }).primary, "create");
@@ -114,7 +121,7 @@ test("CPS-141 a review row names the class, its time and its location: the mappe
 
 test("CPS-142 a booking with no class at that time leads with Create class, and falls back to picking one without a time", () => {
   assert.deepEqual(reviewNextStep(item), {
-    hint: "No class at that time and location. Create it, or pick another class.",
+    hint: "Create it, or pick another class.",
     primary: "create",
   });
   assert.equal(canCreateClass(item), true);

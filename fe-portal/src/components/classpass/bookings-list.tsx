@@ -46,9 +46,11 @@ import {
   type ClassPassBooking,
   type ClassPassBookingRange,
 } from "@/lib/classpass-bookings";
-import { useBusy } from "@/lib/use-busy";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
 
 const NO_ROWS: ClassPassBooking[] = [];
+/** What Confirm all is busy as, beside each booking's own id. */
+const ALL = "all";
 
 const COLUMNS =
   "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_8rem_10rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_12rem_10rem]";
@@ -87,7 +89,7 @@ export function ClassPassBookings({
   const [rows, setRows] = useState<ClassPassBooking[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState(0);
-  const [busy, run] = useBusy();
+  const { isBusy, run } = useRowBusy();
   const reload = useCallback(() => setVersion((n) => n + 1), []);
 
   useEffect(() => {
@@ -113,8 +115,9 @@ export function ClassPassBookings({
   const { visible, pagination } = usePaged(rows ?? NO_ROWS, range, { keepPage: true });
   const [removing, setRemoving] = useState<ClassPassBooking | null>(null);
 
-  const confirm = (ids: string[]) =>
-    void run(async () => {
+  /** One by its own id, or `ALL` of the new ones. */
+  const confirm = (what: string, ids: string[]) =>
+    void run(what, async () => {
       if (ids.length === 0) return;
       try {
         const n = await confirmClassPassBookings(api, ids);
@@ -136,7 +139,7 @@ export function ClassPassBookings({
             <span className="text-sm tabular-nums text-muted">{fresh.length} new</span>
           )}
           {range === "upcoming" && fresh.length > 1 && (
-            <Button variant="secondary" disabled={busy} onClick={() => confirm(fresh)}>
+            <Button variant="secondary" disabled={isBusy(ALL)} onClick={() => confirm(ALL, fresh)}>
               Confirm all {fresh.length}
             </Button>
           )}
@@ -199,8 +202,8 @@ export function ClassPassBookings({
                   <BookingRow
                     key={rowKey(b)}
                     booking={b}
-                    busy={busy}
-                    onConfirm={() => b.booking_id && confirm([b.booking_id])}
+                    busy={isBusy(ALL) || (b.booking_id !== null && isBusy(b.booking_id))}
+                    onConfirm={() => b.booking_id && confirm(b.booking_id, [b.booking_id])}
                     onRemove={() => setRemoving(b)}
                   />
                 ))}

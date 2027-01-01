@@ -151,15 +151,20 @@ function ClientProfile({ id }: { id: string }) {
 
   // Only the newest read may land: one from before a save must not undo it.
   const latest = useRef(0);
+  /** The newest read that has answered, or failed. */
+  const [answered, setAnswered] = useState(0);
   const load = useCallback(async () => {
     if (!api) return;
     const seq = ++latest.current;
     setError(null);
     try {
       const res = await api.get<ApiProfile>(`/portal/admin/clients/${id}`);
-      if (seq === latest.current) setProfile(res);
+      if (seq !== latest.current) return;
+      setProfile(res);
+      setAnswered(seq);
     } catch (err) {
       if (seq !== latest.current || answeredElsewhere(err)) return;
+      setAnswered(seq);
       setError(
         err instanceof ApiError && err.status === 404
           ? "Customer not found."
@@ -180,6 +185,8 @@ function ClientProfile({ id }: { id: string }) {
   // place imported with no purchase is named by its booking (`?booking=`) and
   // treated the same.
   const [wanted, setWanted] = useState<string | null>(null);
+  /** The read that will hold it: before that one answers, where it is can't be told from the profile on screen. */
+  const [wantedFrom, setWantedFrom] = useState(0);
   const [tab, setTab] = useState<ActivityTab>("bookings");
   const [creditPackageId, setCreditPackageId] = useState<string | null>(null);
   // Once per link: a later refresh, or opening a tab or Past packages, must not
@@ -200,7 +207,10 @@ function ClientProfile({ id }: { id: string }) {
     const asked = new URLSearchParams(search).get("tab");
     setTab(isActivityTab(asked) ? asked : "bookings");
     // It may have been bought since this page was read.
-    if (!opened && purchase) void load();
+    if (!opened && purchase) {
+      void load();
+      setWantedFrom(latest.current);
+    }
   }, [searchParams, load]);
 
   // Kept in the address, so opening a receipt and pressing Back returns to Payments.
@@ -222,13 +232,15 @@ function ClientProfile({ id }: { id: string }) {
       document.getElementById("activity-tab-credits")?.focus({ preventScroll: true });
     });
   }
-  const wantedInPast = !!profile && !!wanted && profile.past_packages.some((p) => isWantedPurchase(p.purchase_id, wanted));
+  const wantedRead = answered >= wantedFrom;
+  const wantedInPast = !!profile && !!wanted && wantedRead && profile.past_packages.some((p) => isWantedPurchase(p.purchase_id, wanted));
   useEffect(() => {
     if (wantedInPast) setShowPastPackages(true);
   }, [wantedInPast, wanted]);
   const wantedInPayments =
     !!profile &&
     !!wanted &&
+    wantedRead &&
     profile.payments.length > 0 &&
     ![...profile.packages, ...profile.past_packages].some((p) => isWantedPurchase(p.purchase_id, wanted)) &&
     !profile.workshop_purchases.some((w) => isWantedPurchase(workshopPlaceKey(w), wanted)) &&
@@ -237,7 +249,7 @@ function ClientProfile({ id }: { id: string }) {
     if (wantedInPayments) setTab("payments");
   }, [wantedInPayments, wanted]);
   useEffect(() => {
-    if (!profile || !wanted || wantedShown.current) return;
+    if (!profile || !wanted || !wantedRead || wantedShown.current) return;
     const row = document.getElementById(`purchase-${wanted}`);
     // Still inside a closed tab: this runs again once it is open.
     const shown = row?.offsetParent ? row : null;
@@ -245,7 +257,7 @@ function ClientProfile({ id }: { id: string }) {
     if (!target) return;
     wantedShown.current = true;
     target.scrollIntoView({ block: shown ? "center" : "start" });
-  }, [wanted, profile, showPastPackages, tab, wantedInPayments]);
+  }, [wanted, wantedRead, profile, showPastPackages, tab, wantedInPayments]);
 
   // Everything the studio holds about this member, for an access request.
   // Logged as a staff act on the member.

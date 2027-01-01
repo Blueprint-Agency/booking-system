@@ -35,7 +35,7 @@ import { LeaveCalendar } from "@/components/leave-calendar";
 import { useRequestDeepLink } from "@/components/attention/deep-links";
 import { BalanceCard } from "@/components/leave/balance-card";
 import { withWantedFirst } from "@/lib/attention";
-import { useBusy } from "@/lib/use-busy";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";
 import { useWorkspace } from "@/lib/workspace-context";
 import { cn } from "@/lib/utils";
@@ -91,8 +91,9 @@ export function MyLeave() {
   const [submitting, runSubmit] = useBusy();
   /** What the last submission was told, kept on the form until the next one. */
   const [notice, setNotice] = useState<{ tone: "red" | "amber"; text: string; sessions: HeldSession[] } | null>(null);
-  const [, runRow] = useBusy();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const { isBusy, run: runRow } = useRowBusy();
+  // Apart from the changes, so neither holds the other up.
+  const { run: runDocument } = useRowBusy();
   const [view, setView] = useState<"requests" | "away">("requests");
 
   const [type, setType] = useState<LeaveType>("annual");
@@ -189,22 +190,19 @@ export function MyLeave() {
     e.target.value = "";
     setAttachTo(null);
     if (!file || !id) return;
-    void runRow(async () => {
-      setBusyId(id);
+    void runRow(id, async () => {
       try {
         await uploadDocument(id, file);
         toast.success("Supporting Document attached.");
         await load();
       } catch (err) {
         toast.error(leaveErrorMessage(err, "Couldn't attach that document"));
-      } finally {
-        setBusyId(null);
       }
     });
   }
 
   function openDocument(id: string) {
-    return runRow(async () => {
+    return runDocument(id, async () => {
       if (!api) return;
       try {
         await openSignedUrl(api, `${OWN_LEAVE_PATH}/${id}/document`);
@@ -215,17 +213,14 @@ export function MyLeave() {
   }
 
   function transition(id: string, action: "withdraw" | "cancel") {
-    return runRow(async () => {
+    return runRow(id, async () => {
       if (!api) return;
-      setBusyId(id);
       try {
         await api.post(`${OWN_LEAVE_PATH}/${id}/${action}`);
         toast.success(action === "withdraw" ? "Request withdrawn." : "Leave cancelled.");
         await load();
       } catch (err) {
         toast.error(leaveErrorMessage(err, "Couldn't update that request"));
-      } finally {
-        setBusyId(null);
       }
     });
   }
@@ -405,7 +400,7 @@ export function MyLeave() {
                 <RequestTable
                   requests={data.requests}
                   highlight={highlight}
-                  busyId={busyId}
+                  isBusy={isBusy}
                   onOpenDocument={(r) => void openDocument(r.id)}
                   onAttachDocument={(r) => {
                     setAttachTo(r.id);
@@ -446,14 +441,14 @@ const COLUMNS =
 function RequestTable({
   requests,
   highlight,
-  busyId,
+  isBusy,
   onOpenDocument,
   onAttachDocument,
   onTransition,
 }: {
   requests: ApiOwnLeaveRequest[];
   highlight: { id: string } | null;
-  busyId: string | null;
+  isBusy: (id: string) => boolean;
   onOpenDocument: (r: ApiOwnLeaveRequest) => void;
   onAttachDocument: (r: ApiOwnLeaveRequest) => void;
   /** Withdraws a pending request, or cancels approved leave. */
@@ -517,7 +512,7 @@ function RequestTable({
                   <RowActions>
                     {document && (
                       <RowAction
-                        disabled={busyId === r.id}
+                        disabled={document !== "open" && isBusy(r.id)}
                         onClick={() => (document === "open" ? onOpenDocument(r) : onAttachDocument(r))}
                       >
                         {document === "open" ? "Open document" : "Attach document"}
@@ -526,7 +521,7 @@ function RequestTable({
                     {canTransition(r) && (
                       <RowAction
                         danger={r.status === "approved"}
-                        disabled={busyId === r.id}
+                        disabled={isBusy(r.id)}
                         onClick={() => onTransition(r)}
                       >
                         {r.status === "pending" ? "Withdraw" : "Cancel leave"}

@@ -52,7 +52,7 @@ import {
   reviewWhatLine,
   type ClassPassReviewItem,
 } from "@/lib/classpass-review";
-import { useBusy } from "@/lib/use-busy";
+import { useRowBusy } from "@/lib/use-busy";
 import type { ApiScheduleEntry } from "@/lib/use-schedule";
 import { cn } from "@/lib/utils";
 import { DismissedReview } from "./dismissed-list";
@@ -128,7 +128,7 @@ export function ClassPassReview({
   /** Something was booked, closed or mapped: the list, mappings and counts are stale. */
   onChanged: () => void;
 }) {
-  const [busy, runOnce] = useBusy();
+  const { isBusy, run: runRow } = useRowBusy();
   const [view, setView] = useState<"open" | "dismissed">("open");
   // A bell link names an open item, listed first: bring that list and page back, once per link.
   const [seenLink, setSeenLink] = useState(linkNo);
@@ -139,8 +139,8 @@ export function ClassPassReview({
   const ordered = useMemo(() => withWantedFirst(items ?? [], focusId), [items, focusId]);
   const { visible, pagination } = usePaged(ordered, linkNo, { keepPage: true });
 
-  const run = <T,>(work: () => Promise<T>, done: (result: T) => string, undo?: () => void) =>
-    runOnce(async () => {
+  const run = <T,>(id: string, work: () => Promise<T>, done: (result: T) => string, undo?: () => void) =>
+    runRow(id, async () => {
       try {
         const result = await work();
         toast.success(done(result), undo && { action: { label: "Undo", onClick: undo } });
@@ -151,7 +151,7 @@ export function ClassPassReview({
       }
     });
 
-  const restore = (id: string) => void run(() => restoreClassPassReviewItem(api, id), restoredSummary);
+  const restore = (id: string) => void run(id, () => restoreClassPassReviewItem(api, id), restoredSummary);
 
   const count = items?.length ?? 0;
 
@@ -177,7 +177,7 @@ export function ClassPassReview({
       }
     >
       {view === "dismissed" && (
-        <DismissedReview api={api} locationId={locationId} revision={items} busy={busy} onRestore={restore} />
+        <DismissedReview api={api} locationId={locationId} revision={items} isBusy={isBusy} onRestore={restore} />
       )}
       {/* Kept while Dismissed is looked at, with the class or location being picked. */}
       <div hidden={view !== "open"}>
@@ -206,17 +206,20 @@ export function ClassPassReview({
                   locations={locations}
                   focused={item.id === focusId}
                   linkNo={linkNo}
-                  busy={busy}
-                  onBook={(classId) => void run(() => bookClassPassReviewItem(api, item.id, classId), () => "Booked.")}
+                  busy={isBusy(item.id)}
+                  onBook={(classId) =>
+                    void run(item.id, () => bookClassPassReviewItem(api, item.id, classId), () => "Booked.")
+                  }
                   onDismiss={() =>
                     void run(
+                      item.id,
                       () => dismissClassPassReviewItem(api, item.id),
                       () => "Dismissed.",
                       () => restore(item.id),
                     )
                   }
                   onMap={(to) =>
-                    void run(() => mapClassPassReviewLocation(api, item.id, to), (r) => mappedSummary(r.items))
+                    void run(item.id, () => mapClassPassReviewLocation(api, item.id, to), (r) => mappedSummary(r.items))
                   }
                 />
               ))}

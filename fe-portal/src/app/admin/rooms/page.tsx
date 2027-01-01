@@ -6,7 +6,6 @@ import {
   Button,
   Cell,
   ColumnHead,
-  confirmAction,
   ContentLoading,
   DataTable,
   Dialog,
@@ -27,7 +26,7 @@ import {
   UnderlineTabs,
   usePaged,
 } from "@/components/ui";
-import { useBusy } from "@/lib/use-busy";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
@@ -70,8 +69,7 @@ export default function RoomsPage() {
   const { api, accessibleLocations, activeLocationId } = useWorkspace();
   const [dialog, setDialog] = useState<DialogState>(null);
   const [view, setView] = useState<View>("active");
-  // One change at a time: a second press while it is out does nothing.
-  const [, run] = useBusy();
+  const { run } = useRowBusy();
 
   const activeLocationName = accessibleLocations.find((l) => l.id === activeLocationId)?.name;
 
@@ -162,7 +160,6 @@ export default function RoomsPage() {
 
   async function handleDelete(room: Room) {
     if (!api) return;
-    if (!(await confirmAction({ title: `Delete ${room.name}?`, body: "It can’t be brought back.", action: "Delete" }))) return;
     try {
       await api.del(`/portal/admin/rooms/${room.id}`);
       setRooms((prev) => prev && prev.filter((r) => r.id !== room.id));
@@ -223,8 +220,17 @@ export default function RoomsPage() {
             key={view}
             rooms={shown}
             onEdit={(room) => setDialog({ kind: "edit", room })}
-            onArchive={(room) => void run(() => toggleArchive(room))}
-            onDelete={view === "archived" ? (room) => void run(() => handleDelete(room)) : undefined}
+            onArchive={(room) => void run(room.id, () => toggleArchive(room))}
+            onDelete={
+              view === "archived"
+                ? (room) =>
+                    void run(room.id, () => handleDelete(room), {
+                      title: `Delete ${room.name}?`,
+                      body: "It can’t be brought back.",
+                      action: "Delete",
+                    })
+                : undefined
+            }
           />
         )}
       </div>
@@ -276,9 +282,14 @@ function RoomTable({
               <RowAction onClick={() => onEdit(room)} aria-label={`Edit ${room.name}`}>
                 Edit
               </RowAction>
-              <RowAction onClick={() => onArchive(room)}>{room.archivedAt ? "Restore" : "Archive"}</RowAction>
+              <RowAction
+                onClick={() => onArchive(room)}
+                aria-label={`${room.archivedAt ? "Restore" : "Archive"} ${room.name}`}
+              >
+                {room.archivedAt ? "Restore" : "Archive"}
+              </RowAction>
               {onDelete && (
-                <RowAction danger onClick={() => onDelete(room)}>
+                <RowAction danger onClick={() => onDelete(room)} aria-label={`Delete ${room.name}`}>
                   Delete
                 </RowAction>
               )}

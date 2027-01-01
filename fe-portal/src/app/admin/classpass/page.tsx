@@ -6,7 +6,6 @@ import {
   Button,
   Cell,
   ColumnHead,
-  confirmAction,
   ContentLoading,
   DataTable,
   EmptyState,
@@ -54,6 +53,7 @@ import {
   type ClassPassSettings,
   type ClassPassStatus,
 } from "@/lib/classpass";
+import type { ConfirmQuestion } from "@/lib/confirm-store";
 import { useBusy } from "@/lib/use-busy";
 
 type Tab = "bookings" | "setup";
@@ -224,7 +224,7 @@ function ClassPassView() {
     return () => clearInterval(timer);
   }, [api, polling, reloadReview]);
 
-  const act = (work: () => Promise<ClassPassSettings>, done: string) =>
+  const act = (work: () => Promise<ClassPassSettings>, done: string, question?: ConfirmQuestion) =>
     run(async () => {
       try {
         const settings = await work();
@@ -234,7 +234,7 @@ function ClassPassView() {
       } catch (err) {
         toast.error(err instanceof ApiError ? `That didn’t work (HTTP ${err.status}).` : "That didn’t work.");
       }
-    });
+    }, question);
 
   const copy = useCallback(async (text: string, done: string) => {
     try {
@@ -477,17 +477,15 @@ function ImportSettings({
   api: Api;
   status: ClassPassStatus;
   busy: boolean;
-  act: (work: () => Promise<ClassPassSettings>, done: string) => Promise<void>;
+  act: (work: () => Promise<ClassPassSettings>, done: string, question?: ConfirmQuestion) => Promise<void>;
   copy: (text: string, done: string) => Promise<void>;
 }) {
-  async function replaceAddress() {
-    const agreed = await confirmAction({
+  const replaceAddress = () =>
+    act(() => regenerateClassPassAddress(api), "New ClassPass address made.", {
       title: "Replace your ClassPass address?",
       body: "The current one stops working at once, and Gmail must forward to the new one.",
       action: "Replace address",
     });
-    if (agreed) await act(() => regenerateClassPassAddress(api), "New ClassPass address made.");
-  }
   return (
     <>
       <FormSection

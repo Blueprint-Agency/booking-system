@@ -35,7 +35,7 @@ import { requestDetailsId, requestRowId, useOpenedRequest } from "@/components/p
 import { ScheduleFromCorporateRequestDialog } from "@/components/corporate-requests/schedule-from-corporate-request-dialog";
 import { formatDateTime, formatRelative } from "@/lib/formatters";
 import { STATUS } from "@/lib/status";
-import { useBusy } from "@/lib/use-busy";
+import { useRowBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";
 import { cn } from "@/lib/utils";
 import type { CorporateRequest, CorporateRequestStatus } from "@/types";
@@ -124,7 +124,7 @@ function CorporateRequestsView() {
   // request's row, or on the page when its row was closed meanwhile.
   const [refused, setRefused] = useState<{ id: string; message: string } | null>(null);
   const [schedFor, setSchedFor] = useState<CorporateRequest | null>(null);
-  const [busy, run] = useBusy();
+  const { isBusy, run } = useRowBusy();
 
   const { data: requests, failed, loading, reload } = useList(
     `corporate-requests-${tab}`,
@@ -168,7 +168,7 @@ function CorporateRequestsView() {
       setRefused({ id, message: scheduleErrorMessage(err, "Failed", timezone) });
       return;
     }
-    close();
+    close(id);
     await reload();
     refreshAttention();
   }
@@ -268,11 +268,11 @@ function CorporateRequestsView() {
                       <RowDetails id={requestDetailsId(r.id)}>
                         <CorporateRequestDetails
                           request={r}
-                          busy={busy}
+                          busy={isBusy(r.id)}
                           refusal={refused?.id === r.id ? refused.message : null}
                           onSchedule={() => setSchedFor(r)}
-                          onCancel={() => void run(() => act(r.id, "cancel"))}
-                          onAttended={() => void run(() => act(r.id, "attended"))}
+                          onCancel={() => void run(r.id, () => act(r.id, "cancel"))}
+                          onAttended={() => void run(r.id, () => act(r.id, "attended"))}
                         />
                       </RowDetails>
                     )}

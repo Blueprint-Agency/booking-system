@@ -75,10 +75,15 @@ export function useOpenedRequest<T extends { id: string }>({
   return {
     openId,
     toggle: (id: string) => setOpenId((was) => (was === id ? null : id)),
-    /** Closes it, and puts a link's row back where it belongs: it was dealt with, or another tab was pressed. */
-    close: () => {
-      setOpenId(null);
-      setLink((was) => ({ id: null, n: was.n }));
+    /**
+     * Closes it, and puts a link's row back where it belongs: another tab was
+     * pressed, or it was dealt with. Then it is named, as another may have been
+     * opened while that was saving.
+     */
+    close: (dealtWith?: string) => {
+      const closes = (id: string | null) => dealtWith === undefined || id === dealtWith;
+      setOpenId((was) => (closes(was) ? null : was));
+      setLink((was) => (closes(was.id) ? { id: null, n: was.n } : was));
     },
     /** The request a link opened: first in its list (`withWantedFirst`). */
     linkedId: link.id,

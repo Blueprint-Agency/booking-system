@@ -23,7 +23,6 @@ import { ProcessedByValue, useProcessors } from "@/components/sales/processed-by
 import {
   Cell,
   ColumnHead,
-  confirmAction,
   DataTable,
   DEFAULT_PAGE_SIZE,
   FilterBar,
@@ -81,6 +80,7 @@ import {
 } from "@/lib/finance-view";
 import { localDay } from "@/lib/local-day";
 import { fetchSaleDetails, type SaleDetails } from "@/lib/processed-by";
+import { useRowBusy } from "@/lib/use-busy";
 import { useRead } from "@/lib/use-read";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -264,9 +264,9 @@ export function Report({
     onChanged();
   }
 
+  const { run: runRemove } = useRowBusy();
   async function remove(row: FinanceRow) {
     if (!api) return;
-    if (!(await confirmAction({ title: "Delete this entry?", body: "This cannot be undone.", action: "Delete" }))) return;
     try {
       await deleteManualEntry(api, row.id);
       toast.success("Entry deleted");
@@ -394,7 +394,13 @@ export function Report({
                           onToggle={() => setOpened((o) => (o === key ? null : key))}
                           edited={edited.has(`${r.pay_kind}:${r.id}:${r.instructor_id}`)}
                           pay={{ drafts, onlyUnset, onStored: stored, onGone: gone }}
-                          onDelete={() => remove(r)}
+                          onDelete={() =>
+                            void runRemove(r.id, () => remove(r), {
+                              title: "Delete this entry?",
+                              body: "This cannot be undone.",
+                              action: "Delete",
+                            })
+                          }
                           onProcessedBy={() => {
                             // The list, its figures and who the filter offers follow.
                             void load();

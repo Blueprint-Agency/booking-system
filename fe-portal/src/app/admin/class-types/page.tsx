@@ -6,7 +6,6 @@ import {
   Button,
   Cell,
   ColumnHead,
-  confirmAction,
   ContentLoading,
   DataTable,
   Dialog,
@@ -31,7 +30,7 @@ import {
   usePaged,
   WIDE,
 } from "@/components/ui";
-import { useBusy } from "@/lib/use-busy";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -92,8 +91,7 @@ export default function ClassTypesPage() {
     null,
   );
   const [view, setView] = useState<"active" | "archived">("active");
-  // One change at a time: a second press while it is out does nothing.
-  const [, run] = useBusy();
+  const { run } = useRowBusy();
 
   const { data, failed, reload, setData } = useList(
     "class-types",
@@ -206,7 +204,6 @@ export default function ClassTypesPage() {
 
   async function handleDelete(ct: ClassType) {
     if (!api) return;
-    if (!(await confirmAction({ title: `Delete ${ct.name}?`, body: "It can’t be brought back.", action: "Delete" }))) return;
     try {
       await api.del(`/portal/admin/class-types/${ct.id}`);
       setData((prev) => prev && { ...prev, classTypes: prev.classTypes.filter((c) => c.id !== ct.id) });
@@ -266,8 +263,17 @@ export default function ClassTypesPage() {
             all={shown}
             entities={entities}
             onEdit={(ct) => setDialog({ kind: "edit", ct })}
-            onArchive={(ct) => void run(() => toggleArchive(ct))}
-            onDelete={view === "archived" ? (ct) => void run(() => handleDelete(ct)) : undefined}
+            onArchive={(ct) => void run(ct.id, () => toggleArchive(ct))}
+            onDelete={
+              view === "archived"
+                ? (ct) =>
+                    void run(ct.id, () => handleDelete(ct), {
+                      title: `Delete ${ct.name}?`,
+                      body: "It can’t be brought back.",
+                      action: "Delete",
+                    })
+                : undefined
+            }
           />
         )}
       </div>
@@ -345,10 +351,14 @@ function ClassTypeTable({
       {/* In line with its name, where the actions are under it. */}
       <div role="presentation" className={cn("col-span-full @[640px]:col-span-1", indent && "pl-5 @[640px]:pl-0")}>
         <RowActions>
-          <RowAction onClick={() => onEdit(ct)}>Edit</RowAction>
-          <RowAction onClick={() => onArchive(ct)}>{ct.archivedAt ? "Restore" : "Archive"}</RowAction>
+          <RowAction onClick={() => onEdit(ct)} aria-label={`Edit ${ct.name}`}>
+            Edit
+          </RowAction>
+          <RowAction onClick={() => onArchive(ct)} aria-label={`${ct.archivedAt ? "Restore" : "Archive"} ${ct.name}`}>
+            {ct.archivedAt ? "Restore" : "Archive"}
+          </RowAction>
           {onDelete && (
-            <RowAction danger onClick={() => onDelete(ct)}>
+            <RowAction danger onClick={() => onDelete(ct)} aria-label={`Delete ${ct.name}`}>
               Delete
             </RowAction>
           )}

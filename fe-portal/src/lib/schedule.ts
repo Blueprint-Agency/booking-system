@@ -349,7 +349,7 @@ export async function patchClass(
   api: Api,
   classId: string,
   input: ClassPatch,
-  ask: (message: string) => boolean | Promise<boolean> = askToGoOn,
+  ask: (message: string) => boolean | Promise<boolean> = askToGoOn(),
 ): Promise<unknown> {
   const path = `/portal/admin/schedule/classes/${classId}`;
   try {

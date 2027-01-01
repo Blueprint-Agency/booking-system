@@ -82,7 +82,7 @@ export async function withClashConfirm<T>(
   noun: ClashNoun,
   timezone: string,
   run: (extra: { allow_clash?: true }) => Promise<T>,
-  ask: (message: string) => boolean | Promise<boolean> = askToGoOn,
+  ask: (message: string) => boolean | Promise<boolean> = askToGoOn(),
 ): Promise<T> {
   try {
     return await run({});

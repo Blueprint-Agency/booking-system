@@ -7,7 +7,6 @@ import {
   Button,
   Cell,
   ColumnHead,
-  confirmAction,
   Dialog,
   DialogFooter,
   PageHeader,
@@ -19,7 +18,7 @@ import {
 } from "@/components/ui";
 import { StagedActions, StagedList, type Stage } from "@/components/packages/staged-list";
 import { formatSgd } from "@/lib/formatters";
-import { useBusy } from "@/lib/use-busy";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
@@ -56,8 +55,7 @@ export default function MerchPage() {
     { scope: "merch" },
   );
   const [dialog, setDialog] = useState<{ item: Merch | null } | null>(null);
-  // One change at a time: a second press while it is out does nothing.
-  const [, run] = useBusy();
+  const { run } = useRowBusy();
 
   async function toggleArchive(item: Merch) {
     if (!api) return;
@@ -73,7 +71,6 @@ export default function MerchPage() {
 
   async function handleDelete(item: Merch) {
     if (!api) return;
-    if (!(await confirmAction({ title: `Delete ${item.title}?`, body: "This can’t be undone.", action: "Delete item" }))) return;
     try {
       await api.del(`/portal/admin/merch/${item.id}`);
       await list.reload();
@@ -117,9 +114,15 @@ export default function MerchPage() {
                   name={item.title}
                   status={item.status}
                   onEdit={() => setDialog({ item })}
-                  onArchive={() => void run(() => toggleArchive(item))}
-                  onRestore={() => void run(() => toggleArchive(item))}
-                  onDelete={() => void run(() => handleDelete(item))}
+                  onArchive={() => void run(item.id, () => toggleArchive(item))}
+                  onRestore={() => void run(item.id, () => toggleArchive(item))}
+                  onDelete={() =>
+                    void run(item.id, () => handleDelete(item), {
+                      title: `Delete ${item.title}?`,
+                      body: "This can’t be undone.",
+                      action: "Delete item",
+                    })
+                  }
                 />
               </TableRow>
             ))}

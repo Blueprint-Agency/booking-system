@@ -73,7 +73,8 @@ export function reviewReasonLabel(reason: ClassPassReviewReason | null): string 
 export type ReviewPrimary = "map" | "create" | "book" | "dismiss";
 
 /**
- * What a review row tells staff in one line, and which action it leads with:
+ * What a review row tells staff to do, under its reason (`reviewReasonLabel`)
+ * and without saying that again, and which action it leads with:
  * map an unmapped location (which imports it), create the class a booking
  * names when there is none at that time, book a booking the importer couldn't
  * place, or dismiss what needs no booking (a repeat, a cancellation, a removed
@@ -81,32 +82,32 @@ export type ReviewPrimary = "map" | "create" | "book" | "dismiss";
  */
 export function reviewNextStep(item: ClassPassReviewItem): { hint: string; primary: ReviewPrimary } {
   if (item.kind === "cancellation") {
-    return { hint: "A cancellation we couldn’t match. Cancel the booking on its class, then dismiss this.", primary: "dismiss" };
+    return { hint: "We couldn’t match it to a booking. Cancel the booking on its class, then dismiss this.", primary: "dismiss" };
   }
   const book: ReviewPrimary = canBook(item) ? "book" : "dismiss";
   switch (item.reason) {
     case "unmapped_location":
       return item.location_name
-        ? { hint: `“${item.location_name}” isn’t linked to one of your locations yet.`, primary: "map" }
+        ? { hint: `Choose which of your locations “${item.location_name}” is.`, primary: "map" }
         : { hint: "The email named no location. Pick the class they meant.", primary: book };
     case "no_class":
       return canCreateClass(item)
-        ? { hint: "No class at that time and location. Create it, or pick another class.", primary: "create" }
-        : { hint: "No class at that time and location. Pick the class they meant.", primary: book };
+        ? { hint: "Create it, or pick another class.", primary: "create" }
+        : { hint: "Pick the class they meant.", primary: book };
     case "ambiguous_class":
-      return { hint: "More than one class at that time. Pick the right one.", primary: book };
+      return { hint: "Pick the right one.", primary: book };
     case "class_cancelled":
-      return { hint: "That class is cancelled. Book another, or dismiss.", primary: book };
+      return { hint: "Book another, or dismiss.", primary: book };
     case "already_booked":
-      return { hint: "Already booked on this class, so likely a repeat email.", primary: "dismiss" };
+      return { hint: "Likely a repeat email. Dismiss it.", primary: "dismiss" };
     case "client_deleted":
-      return { hint: "This member was removed from the studio, so they can’t be booked.", primary: "dismiss" };
+      return { hint: "They can’t be booked. Dismiss it.", primary: "dismiss" };
     case "import_off":
-      return { hint: "Arrived while the import was off.", primary: book };
+      return { hint: canBook(item) ? "Pick its class, or dismiss." : "It can’t be booked from here. Dismiss it.", primary: book };
     case "unparsed":
-      return { hint: "We couldn’t read this email. Check it, then book by hand or dismiss.", primary: book };
+      return { hint: "Check it, then book by hand or dismiss.", primary: book };
     default:
-      return { hint: "This couldn’t be imported. Book it by hand, or dismiss.", primary: book };
+      return { hint: "Book it by hand, or dismiss.", primary: book };
   }
 }
 

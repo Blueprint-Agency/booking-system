@@ -66,6 +66,7 @@ import {
 } from "@/lib/platform";
 import { getPortalToken, usePortalSession } from "@/lib/portal-auth";
 import { STATUS, type StatusKey } from "@/lib/status";
+import { useRowBusy } from "@/lib/use-busy";
 import { cn } from "@/lib/utils";
 
 /** How often a running import is asked for its progress. */
@@ -137,7 +138,12 @@ export default function PlatformPage() {
   /** The studio the replace dialog is open for, or null. */
   const [replacing, setReplacing] = useState<PlatformTenant | null>(null);
   const [exporting, setExporting] = useState<PlatformTenant | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  /**
+   * A quick action in flight, by studio: its menu waits, the others' don't. An
+   * import is not one of these: it can run for minutes, so it holds back only
+   * the two that would start another (see `importBlocked`).
+   */
+  const { isBusy, run } = useRowBusy();
   /** One file input serves every row; this is the studio the picker is for. */
   const [importTarget, setImportTarget] = useState<PlatformTenant | null>(null);
   /** Each studio's latest import worth showing, as the server last reported it. */
@@ -176,19 +182,6 @@ export default function PlatformPage() {
     if (isLoaded && isSignedIn) void load();
   }, [isLoaded, isSignedIn, load]);
 
-  /**
-   * Is a quick action in flight for this studio?
-   *
-   * One `busyId` serves every row, and the actions tag it differently — the
-   * status toggle with the bare id, export with a prefix. A button comparing
-   * against only one of those spins while staying clickable. An import is not
-   * one of these: it can run for minutes, so it disables only "Restore archive"
-   * (see `importBlocked`) and the rest of the menu stays usable.
-   */
-  function isBusy(id: string) {
-    return busyId === id || busyId === `export:${id}`;
-  }
-
   /** Why a new import cannot start for this studio right now, if it cannot. */
   function importBlocked(id: string): string | undefined {
     if (uploads[id]) return "Uploading. Wait for it to finish.";
@@ -196,50 +189,47 @@ export default function PlatformPage() {
     return undefined;
   }
 
-  async function toggleSuspension(tenant: PlatformTenant) {
+  function toggleSuspension(tenant: PlatformTenant) {
     const next = tenant.status === "active" ? "suspended" : "active";
-    if (
-      next === "suspended" &&
-      !(await confirmAction({
-        title: `Suspend ${tenant.name}?`,
-        body: "Its staff and members will be refused until it is reactivated. No data is deleted.",
-        action: "Suspend studio",
-      }))
-    ) {
-      return;
-    }
-
-    setBusyId(tenant.id);
-    try {
-      const { tenant: updated } = await setTenantStatus(api, tenant.id, next);
-      setTenants(rows => (rows ?? []).map(row => (row.id === updated.id ? updated : row)));
-      toast.success(next === "suspended" ? `${tenant.name} suspended.` : `${tenant.name} reactivated.`);
-    } catch (err) {
-      // A studio whose Term has ended cannot be reactivated until the Term is
-      // extended — say so, rather than a bare failure.
-      const code =
-        err instanceof ApiError && err.body && typeof err.body === "object"
-          ? (err.body as { error?: string }).error
-          : undefined;
-      toast.error(
-        code && TENANT_REFUSALS[code] ? TENANT_REFUSALS[code] : "Could not change the studio's status.",
-      );
-    } finally {
-      setBusyId(null);
-    }
+    return run(
+      tenant.id,
+      async () => {
+        try {
+          const { tenant: updated } = await setTenantStatus(api, tenant.id, next);
+          setTenants(rows => (rows ?? []).map(row => (row.id === updated.id ? updated : row)));
+          toast.success(next === "suspended" ? `${tenant.name} suspended.` : `${tenant.name} reactivated.`);
+        } catch (err) {
+          // A studio whose Term has ended cannot be reactivated until the Term is
+          // extended — say so, rather than a bare failure.
+          const code =
+            err instanceof ApiError && err.body && typeof err.body === "object"
+              ? (err.body as { error?: string }).error
+              : undefined;
+          toast.error(
+            code && TENANT_REFUSALS[code] ? TENANT_REFUSALS[code] : "Could not change the studio's status.",
+          );
+        }
+      },
+      next === "suspended"
+        ? {
+            title: `Suspend ${tenant.name}?`,
+            body: "Its staff and members will be refused until it is reactivated. No data is deleted.",
+            action: "Suspend studio",
+          }
+        : undefined,
+    );
   }
 
-  async function downloadArchive(tenant: PlatformTenant, options: { withPasswords: boolean }) {
-    setBusyId(`export:${tenant.id}`);
-    try {
-      await exportTenant(getPortalToken, tenant, options);
-      setExporting(null);
-      toast.success(`${tenant.name} exported${options.withPasswords ? " with passwords" : ""}.`);
-    } catch {
-      toast.error(`Could not export ${tenant.name}.`);
-    } finally {
-      setBusyId(null);
-    }
+  function downloadArchive(tenant: PlatformTenant, options: { withPasswords: boolean }) {
+    return run(tenant.id, async () => {
+      try {
+        await exportTenant(getPortalToken, tenant, options);
+        setExporting(null);
+        toast.success(`${tenant.name} exported${options.withPasswords ? " with passwords" : ""}.`);
+      } catch {
+        toast.error(`Could not export ${tenant.name}.`);
+      }
+    });
   }
 
   /** Open the file picker, remembering which studio it is for. */
@@ -877,6 +867,8 @@ function RowMenu({ label, busy, groups }: { label: string; busy: boolean; groups
                   disabled={Boolean(action.disabledReason)}
                   onClick={() => {
                     setOpen(false);
+                    // Before the action: a dialog it opens gives focus back to what had it, and this item is gone by then.
+                    trigger.current?.focus();
                     action.onSelect();
                   }}
                   className={`flex w-full items-start gap-2.5 rounded px-3 py-2.5 text-left text-sm hover:bg-paper sm:py-2 disabled:pointer-events-none disabled:opacity-60 ${

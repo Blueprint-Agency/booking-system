@@ -62,8 +62,15 @@ export function ManageLocationsDialog({ onClose }: { onClose: () => void }) {
                     </Cell>
                     <Cell>{loc.archivedAt && <StatusTag status="archived" />}</Cell>
                     <RowActions>
-                      <RowAction onClick={() => setEditing(loc)}>Edit</RowAction>
-                      <RowAction onClick={() => toggleArchive(loc)}>{loc.archivedAt ? "Restore" : "Archive"}</RowAction>
+                      <RowAction onClick={() => setEditing(loc)} aria-label={`Edit ${loc.name}`}>
+                        Edit
+                      </RowAction>
+                      <RowAction
+                        onClick={() => toggleArchive(loc)}
+                        aria-label={`${loc.archivedAt ? "Restore" : "Archive"} ${loc.name}`}
+                      >
+                        {loc.archivedAt ? "Restore" : "Archive"}
+                      </RowAction>
                     </RowActions>
                   </TableRow>
                 ))}

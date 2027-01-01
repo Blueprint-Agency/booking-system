@@ -6,7 +6,6 @@ import {
   Button,
   Cell,
   ColumnHead,
-  confirmAction,
   ContentLoading,
   DataTable,
   Dialog,
@@ -34,7 +33,7 @@ import { useAttention } from "@/components/attention/attention-provider";
 import { useRequestDeepLink } from "@/components/attention/deep-links";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { withWantedFirst } from "@/lib/attention";
-import { useBusy } from "@/lib/use-busy";
+import { useRowBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";
 import { useWorkspace } from "@/lib/workspace-context";
 import { openSignedUrl } from "@/lib/api";
@@ -111,8 +110,9 @@ function AdminLeaveView() {
   /** The request a bell link named: a new object each time one is followed, so the same link scrolls again. */
   const [highlight, setHighlight] = useState<{ id: string } | null>(null);
   const [tab, setTab] = useState<Tab>("pending");
-  const [busy, run] = useBusy();
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const { isBusy, run } = useRowBusy();
+  // Apart from the decisions, so neither holds the other up.
+  const { run: runDocument } = useRowBusy();
   const [rejecting, setRejecting] = useState<ApiAdminLeaveRequest | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
@@ -143,34 +143,33 @@ function AdminLeaveView() {
   const inTab = (t: Filter) => requests?.filter((r) => t === "all" || r.status === t);
 
   function decide(r: ApiAdminLeaveRequest, action: "approve" | "revoke") {
-    return run(async () => {
-      if (!api) return;
-      if (
-        action === "revoke" &&
-        !(await confirmAction({
-          title: `Revoke ${r.applicant.name}’s approved leave?`,
-          body: `${formatLeaveDayRange(r.start_date, r.end_date)}. The days go back into their balance.`,
-          action: "Revoke leave",
-        }))
-      )
-        return;
-      setBusyId(r.id);
-      try {
-        await api.post(`/portal/admin/leave/${r.id}/${action}`);
-        toast.success(action === "approve" ? "Leave approved." : "Leave revoked.");
-        await reload();
-        refreshAttention();
-      } catch (err) {
-        toast.error(leaveErrorMessage(err, "Couldn't update that request"));
-      } finally {
-        setBusyId(null);
-      }
-    });
+    return run(
+      r.id,
+      async () => {
+        if (!api) return;
+        try {
+          await api.post(`/portal/admin/leave/${r.id}/${action}`);
+          toast.success(action === "approve" ? "Leave approved." : "Leave revoked.");
+          await reload();
+          refreshAttention();
+        } catch (err) {
+          toast.error(leaveErrorMessage(err, "Couldn't update that request"));
+        }
+      },
+      action === "revoke"
+        ? {
+            title: `Revoke ${r.applicant.name}’s approved leave?`,
+            body: `${formatLeaveDayRange(r.start_date, r.end_date)}. The days go back into their balance.`,
+            action: "Revoke leave",
+          }
+        : undefined,
+    );
   }
 
-  function submitRejection() {
-    return run(async () => {
-      if (!api || !rejecting) return;
+  async function submitRejection() {
+    if (!rejecting) return;
+    await run(rejecting.id, async () => {
+      if (!api) return;
       try {
         await api.post(`/portal/admin/leave/${rejecting.id}/reject`, { reason: rejectReason.trim() });
         toast.success("Request rejected.");
@@ -186,7 +185,7 @@ function AdminLeaveView() {
 
   /** The document is never in the list: the server mints a short-lived signed URL for each press. */
   function openDocument(id: string) {
-    return run(async () => {
+    return runDocument(id, async () => {
       if (!api) return;
       try {
         await openSignedUrl(api, `/portal/admin/leave/${id}/document`);
@@ -197,6 +196,7 @@ function AdminLeaveView() {
   }
 
   const shown = tab === "away" ? undefined : inTab(tab);
+  const rejectBusy = rejecting !== null && isBusy(rejecting.id);
 
   return (
     <div>
@@ -208,11 +208,12 @@ function AdminLeaveView() {
         onChange={setTab}
         onPage
         tabs={[
+          // What a decision needs comes first, in view on the narrowest phone; then what was decided.
           { value: "pending", label: "Pending", count: inTab("pending")?.length },
+          { value: "away", label: "Who’s away" },
           { value: "approved", label: "Approved", count: inTab("approved")?.length },
           { value: "rejected", label: "Rejected", count: inTab("rejected")?.length },
           { value: "all", label: "All", count: requests?.length },
-          { value: "away", label: "Who’s away" },
         ]}
       />
 
@@ -246,7 +247,7 @@ function AdminLeaveView() {
                 requests={shown}
                 showStatus={tab === "all"}
                 highlight={highlight}
-                busyId={busyId}
+                isBusy={isBusy}
                 onApprove={(r) => void decide(r, "approve")}
                 onRevoke={(r) => void decide(r, "revoke")}
                 onReject={(r) => {
@@ -264,7 +265,7 @@ function AdminLeaveView() {
         open={rejecting !== null}
         onOpenChange={(open) => !open && setRejecting(null)}
         title="Reject leave request"
-        busy={busy}
+        busy={rejectBusy}
         description={
           rejecting
             ? `${rejecting.applicant.name}, ${formatLeaveDayRange(rejecting.start_date, rejecting.end_date)}`
@@ -283,10 +284,10 @@ function AdminLeaveView() {
           <p className="text-xs text-muted">Required. They will see it.</p>
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => setRejecting(null)} disabled={busy}>
+          <Button variant="ghost" onClick={() => setRejecting(null)} disabled={rejectBusy}>
             Cancel
           </Button>
-          <Button onClick={() => void submitRejection()} disabled={!rejectReason.trim() || busy}>
+          <Button onClick={() => void submitRejection()} disabled={!rejectReason.trim() || rejectBusy}>
             Reject request
           </Button>
         </DialogFooter>
@@ -304,7 +305,7 @@ function RequestTable({
   requests,
   showStatus,
   highlight,
-  busyId,
+  isBusy,
   onApprove,
   onReject,
   onRevoke,
@@ -314,7 +315,7 @@ function RequestTable({
   /** Only under All, where it differs from row to row. */
   showStatus: boolean;
   highlight: { id: string } | null;
-  busyId: string | null;
+  isBusy: (id: string) => boolean;
   onApprove: (r: ApiAdminLeaveRequest) => void;
   onReject: (r: ApiAdminLeaveRequest) => void;
   onRevoke: (r: ApiAdminLeaveRequest) => void;
@@ -402,7 +403,7 @@ function RequestTable({
                     <div className="flex flex-wrap gap-2 @[640px]:justify-end">
                       <Button
                         size="sm"
-                        disabled={busyId === r.id}
+                        disabled={isBusy(r.id)}
                         // The second press of a double one would land on the request that took this one's place.
                         onClick={(e) => e.detail < 2 && onApprove(r)}
                         aria-label={`Approve ${r.applicant.name}, ${dates}`}
@@ -412,7 +413,7 @@ function RequestTable({
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={busyId === r.id}
+                        disabled={isBusy(r.id)}
                         onClick={() => onReject(r)}
                         aria-label={`Reject ${r.applicant.name}, ${dates}`}
                       >
@@ -422,7 +423,12 @@ function RequestTable({
                   </Cell>
                 ) : revocable(r) ? (
                   <RowActions>
-                    <RowAction danger disabled={busyId === r.id} onClick={() => onRevoke(r)}>
+                    <RowAction
+                      danger
+                      disabled={isBusy(r.id)}
+                      onClick={() => onRevoke(r)}
+                      aria-label={`Revoke ${r.applicant.name}, ${dates}`}
+                    >
                       Revoke
                     </RowAction>
                   </RowActions>

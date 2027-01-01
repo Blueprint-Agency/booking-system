@@ -214,7 +214,8 @@ test("ADM-07 when the count of Unlimited Plans calling a location home cannot be
     })
 
     await page.goto(portalUrl('/admin/locations'))
-    await page.getByRole('button', { name: 'Archive', exact: true }).first().click()
+    const archive = page.getByRole('button', { name: /^Archive / }).first()
+    await archive.click()
 
     const question = page.getByRole('dialog', { name: /^Archive .+\?$/ })
     await expect(question).toHaveAccessibleDescription(
@@ -225,7 +226,7 @@ test("ADM-07 when the count of Unlimited Plans calling a location home cannot be
     await expect(question).toHaveCount(0)
     // Still active, and nothing was on its way.
     await page.waitForLoadState('networkidle')
-    await expect(page.getByRole('button', { name: 'Archive', exact: true }).first()).toBeVisible()
+    await expect(archive).toBeVisible()
     expect(archives, 'declining sent no archive request').toEqual([])
   } finally {
     await page.close()
