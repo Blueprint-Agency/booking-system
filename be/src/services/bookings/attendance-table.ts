@@ -7,7 +7,7 @@
  *
  * A fixed number of queries however many sessions and members it covers.
  */
-import { and, asc, count, eq, inArray, or, sql } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { db } from '../../db'
 import type { BookingSeat, BookingSource, ClientPackageKind } from '../../db/enums'
@@ -278,6 +278,8 @@ async function ledgerNoShows(
         eq(creditMovements.cause, 'no_show'),
         // An imported one is the `system`'s: nobody here marked it.
         eq(creditMovements.actor, 'staff'),
+        // Nor one a Package change wrote: it names who moved the class.
+        isNull(creditMovements.note),
       ),
     )
     .orderBy(creditMovements.bookingId, sql`${creditMovements.createdAt} desc`)

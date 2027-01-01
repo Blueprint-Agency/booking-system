@@ -860,6 +860,43 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.equal(closed!.status, 'cancelled')
   })
 
+  test('PAY-111 PKG-126 a confirmation is undone once the no-show it paid for was moved to another package, and not before', async () => {
+    const mia = await member()
+    const id = await buyBundle(mia)
+    await submit(mia, id)
+    await confirm(id)
+    const [pkg] = await packagesOf(mia)
+    const other = await fixtures.insertRow('client_packages', one.id, {
+      client_id: mia.clientId,
+      credits_or_sessions_remaining: 5,
+      expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      active: true,
+    })
+    const held = await fixtures.insertRow('classes', one.id, {
+      starts_at: new Date(Date.now() - 7_200_000).toISOString(),
+      ends_at: new Date(Date.now() - 3_600_000).toISOString(),
+      capacity_online: 5,
+      credit_cost: 1,
+    })
+    const booked = await call(admin.headers, 'POST', `/portal/admin/schedule/classes/${held.id}/bookings`, {
+      client_id: mia.clientId,
+      client_package_id: pkg!.id,
+    })
+    assert.equal(booked.status, 201, booked.text)
+    const bookingId = booked.body.booking_id as string
+    assert.equal((await call(admin.headers, 'POST', `/portal/admin/bookings/${bookingId}/no-show`)).status, 200)
+    assert.equal((await undo(id)).body.error, 'paynow_undo_refused')
+
+    const moved = await call(admin.headers, 'POST', `/portal/admin/bookings/${bookingId}/package-change`, {
+      current_client_package_id: pkg!.id,
+      client_package_id: other.id,
+      reason: 'Paid for on the other package',
+    })
+    assert.equal(moved.status, 200, moved.text)
+    const undone = await undo(id)
+    assert.equal(undone.status, 200, undone.text)
+  })
+
   test('PAY-111 a plan is not undone while an Add-On for it is being paid for, and an Add-On is not confirmed onto a plan taken back since', async () => {
     const mia = await member()
     const home = await fixtures.insertRow('locations', one.id, { name: `PayNow home ${run}` })
