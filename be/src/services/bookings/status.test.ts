@@ -24,7 +24,7 @@ const facts = (over: Partial<StatusFacts> = {}): StatusFacts => ({
 const options = (over: Partial<StatusFacts>, now = at(MINUTE), mayCancel = true) => statusOptions(facts(over), { now, mayCancel })
 const offered = (over: Partial<StatusFacts>, now?: Date, mayCancel?: boolean) => options(over, now, mayCancel).choices.map(c => c.to)
 
-test('CHK-61 what a booking may become, once its class has started', () => {
+test('CHK-81what a booking may become, once its class has started', () => {
   const matrix: Record<BookingStatus, BookingStatus[]> = {
     booked: ['attended', 'no_show', 'late_cancel', 'cancelled'],
     attended: ['booked', 'no_show', 'late_cancel', 'cancelled'],
@@ -35,7 +35,7 @@ test('CHK-61 what a booking may become, once its class has started', () => {
   for (const [status, to] of Object.entries(matrix)) assert.deepEqual(offered({ status: status as BookingStatus }), to, status)
 })
 
-test('CHK-61 attended opens to the minute and never closes; a no-show waits for the start', () => {
+test('CHK-81attended opens to the minute and never closes; a no-show waits for the start', () => {
   assert.deepEqual(offered({}, at(-30 * MINUTE - 1)), ['late_cancel', 'cancelled'])
   assert.deepEqual(options({}, at(-30 * MINUTE - 1)).blocked, [
     { to: 'attended', reason: 'attendance_not_open', at: at(-30 * MINUTE) },
@@ -47,7 +47,7 @@ test('CHK-61 attended opens to the minute and never closes; a no-show waits for 
   assert.deepEqual(offered({ status: 'attended' }, at(-DAY)), ['booked', 'late_cancel', 'cancelled'], 'a mark can always be taken back')
 })
 
-test('CHK-62 a private session and a ClassPass booking offer only what they allow; a cancelled class nothing but a Late cancel’s credit', () => {
+test('CHK-82a private session and a ClassPass booking offer only what they allow; a cancelled class nothing but a Late cancel’s credit', () => {
   assert.deepEqual(offered({ kind: 'pt' }), ['attended', 'no_show'])
   assert.deepEqual(offered({ kind: 'pt', status: 'attended' }), ['booked', 'no_show'])
   assert.deepEqual(offered({ source: 'classpass', creditsUsed: 0, package: null }), ['attended', 'no_show', 'cancelled'])
@@ -55,7 +55,7 @@ test('CHK-62 a private session and a ClassPass booking offer only what they allo
   assert.deepEqual(offered({ status: 'late_cancel', sessionActive: false }), ['cancelled'])
 })
 
-test('CHK-63 without Manage rosters, attendance is offered and no cancel is', () => {
+test('CHK-83without Manage rosters, attendance is offered and no cancel is', () => {
   assert.deepEqual(offered({}, undefined, false), ['attended', 'no_show'])
   assert.deepEqual(options({ status: 'late_cancel' }, undefined, false), { choices: [], blocked: [] })
 })
@@ -90,7 +90,7 @@ test('CXL-97 a Late cancel whose credit can’t go back says why; one that spent
 
 const nothing: StatusEvidence = { checkIn: null, cancellation: null, noShow: null, imported: false, startsAt }
 
-test('CHK-66 an older booking says only what its rows show', () => {
+test('CHK-86an older booking says only what its rows show', () => {
   assert.equal(changeFromEvidence('booked', nothing), null)
   const unknown = { from: 'booked', method: null, actor: null, staffName: null, at: null }
   for (const to of ['attended', 'no_show', 'late_cancel', 'cancelled'] as const) {
@@ -110,7 +110,7 @@ test('CHK-66 an older booking says only what its rows show', () => {
   assert.deepEqual(cancelled('classpass'), ['system', 'system', null, at(5).getTime()])
 })
 
-test('CHK-66 an imported visit’s stand-ins are not read as facts', () => {
+test('CHK-86an imported visit’s stand-ins are not read as facts', () => {
   assert.equal(isImported({ bookedAt: startsAt, cancelledAt: null, startsAt }), true)
   assert.equal(isImported({ bookedAt: at(-DAY), cancelledAt: at(-DAY), startsAt }), true)
   assert.equal(isImported({ bookedAt: at(-DAY), cancelledAt: at(-5), startsAt }), false)
@@ -123,7 +123,7 @@ test('CHK-66 an imported visit’s stand-ins are not read as facts', () => {
   assert.equal(late(startsAt).at, null, 'dated at the class when no report said when')
 })
 
-test('CHK-67 the table is one row per member, the live booking before a late cancel, the latest of two', () => {
+test('CHK-87the table is one row per member, the live booking before a late cancel, the latest of two', () => {
   const b = (bookingId: string, name: string, status: BookingStatus, cancelledAt?: Date) =>
     ({ bookingId, clientId: name, name, status, cancellation: cancelledAt ? { cancelledAt } : null }) as unknown as RosterBooking
   const t = attendanceTable([

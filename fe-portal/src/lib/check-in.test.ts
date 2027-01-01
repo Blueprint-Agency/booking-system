@@ -5,14 +5,11 @@ import {
   checkInErrorMessage,
   createScanGate,
   deskHref,
-  emptyRosterLine,
+  expectedCount,
   notMarkedCount,
   nowLineIndex,
   parseDeskParams,
   pickActiveSession,
-  rosterCounts,
-  rosterFilterMatches,
-  rosterRowMatches,
   sessionPhase,
   type CheckInSession,
 } from "./check-in";
@@ -31,7 +28,7 @@ function session(id: string, start: string, end: string, opensBefore = 30): Chec
     location: null,
     room: null,
     instructor: null,
-    roster: [],
+    attendance: { totals: { booked: 0, attended: 0, no_show: 0, late_cancel: 0 }, rows: [], cancelled: [] },
   };
 }
 
@@ -118,41 +115,14 @@ test("nowLineIndex: the line falls after the sessions that have started", () => 
   assert.equal(nowLineIndex([], at("09:00")), 0);
 });
 
-test("rosterRowMatches: part of the name or the booking code, ignoring case", () => {
-  const row = { name: "Lew Ee Ling", code: "RT-3Q9YFT" };
-  assert.equal(rosterRowMatches(row, ""), true);
-  assert.equal(rosterRowMatches(row, "  "), true);
-  assert.equal(rosterRowMatches(row, "ee li"), true);
-  assert.equal(rosterRowMatches(row, "rt-3q9"), true);
-  assert.equal(rosterRowMatches(row, " ling "), true);
-  assert.equal(rosterRowMatches(row, "zou"), false);
-});
-
-const STATES = ["pending", "attended", "no_show", "pending", "attended", "pending"] as const;
-const mixed = STATES.map((check_in_state) => ({ check_in_state }));
-
-test("CHK-46 the roster's filters split everyone into attended and not attended, a no-show being not attended", () => {
-  assert.deepEqual(rosterCounts(mixed), { all: 6, out: 4, in: 2 });
-  for (const filter of ["all", "out", "in"] as const) {
-    assert.equal(mixed.filter((r) => rosterFilterMatches(r, filter)).length, rosterCounts(mixed)[filter]);
-  }
-  assert.equal(rosterFilterMatches({ check_in_state: "no_show" }, "out"), true);
-  assert.deepEqual(rosterCounts([]), { all: 0, out: 0, in: 0 });
-});
-
-test("CHK-46 an emptied list says why it is empty", () => {
-  assert.equal(emptyRosterLine("out", ""), "Everyone is marked attended.");
-  assert.equal(emptyRosterLine("in", "  "), "No one is marked attended yet.");
-  assert.equal(emptyRosterLine("all", " ana "), "No one here matches “ana”.");
-  assert.equal(emptyRosterLine("out", "ana"), "No one under Not attended matches “ana”.");
-});
-
 test("CHK-47 a started class counts who was never marked, and a no-show is a mark", () => {
-  const s = { ...noon, roster: mixed as unknown as CheckInSession["roster"] };
+  const totals = { booked: 3, attended: 2, no_show: 1, late_cancel: 4 };
+  const s = { ...noon, attendance: { ...noon.attendance, totals } };
   assert.equal(notMarkedCount(s, at("11:59")), 0);
   assert.equal(notMarkedCount(s, at("12:00")), 3);
   assert.equal(notMarkedCount(s, at("21:00")), 3);
   assert.equal(notMarkedCount(noon, at("12:30")), 0);
+  assert.equal(expectedCount(s), 6, "of everyone who still holds a place: a late cancel gave theirs up");
 });
 
 test("parseDeskParams: reads ?date= and ?session= from a link, and drops what isn't one", () => {

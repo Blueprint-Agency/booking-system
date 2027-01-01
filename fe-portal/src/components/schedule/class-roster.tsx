@@ -1,30 +1,15 @@
 "use client";
-// The class session page's roster, shared by the admin and instructor portals
-// (spec-waitlist.md §10): seat stats, the booked members each tagged with the
-// seat they hold, whether each is checked in (checking in is the check-in
-// desk's alone; taking a mark back is offered here too), No-show,
-// Cancel, and Add member. Everything that differs
-// between the two roles is the `role` prop — which routes it calls, whether a
-// member's name links to their profile, and whether a full class may be
-// overbooked.
+// The class page's seats and its attendance table, shared by the admin and
+// instructor portals (spec-waitlist.md §10). The table is the Attendance page's
+// own (components/attendance); everything that differs between the two roles is
+// the `role` prop and what the server sends each.
 
-import { useEffect, useState } from "react";
-import { Link } from "@/components/ui/link";
-import { Check, ChevronRight, Loader2 } from "lucide-react";
-import { Badge, Button } from "@/components/ui";
-import { AddMember } from "@/components/schedule/add-member";
-import { CancelBookingDialog, type StaffCancelTarget } from "@/components/bookings/cancel-booking-dialog";
-import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
+import { useState } from "react";
+import { AttendanceTable } from "@/components/attendance/attendance-table";
 import { DeskLink } from "@/components/check-in/desk-link";
-import { RosterMemberDetails } from "@/components/check-in/roster-member-details";
-import { markRefusal, offersNoShow, undoMark } from "@/lib/attendance";
-import { useWorkspace } from "@/lib/workspace-context";
-import { cn } from "@/lib/utils";
+import type { AttendanceTable as AttendanceTableData } from "@/lib/attendance-table";
 import { seatsSummary, type ClassSeats, type StaffRole } from "@/lib/class-seats";
 import { waitlistStat, type ClassWaitlist } from "@/lib/class-waitlist";
-import type { ScheduleClassAttendee, ScheduleClassCancelled } from "@/lib/schedule";
-import { formatDate, formatTime } from "@/lib/formatters";
-import { useStudioZone } from "@/components/brand/brand-provider";
 
 export function Stat({
   label,
@@ -107,267 +92,71 @@ export function SeatStats({ seats }: { seats: ClassSeats & Pick<ClassWaitlist, "
   );
 }
 
-/** The clock, read every half minute, so No-show appears once the class starts. */
-function useNow(): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(new Date()), 30_000);
-    return () => window.clearInterval(t);
-  }, []);
-  return now;
-}
-
-/** A row's quieter actions. Thumb-sized below `lg`. */
-const ROW_BUTTON = "h-[44px] px-3 lg:h-9";
-
 export function ClassRoster({
   role,
-  classId,
-  startsAt,
-  locationId,
-  attendees,
-  cancelledBookings,
-  cancelled,
+  data,
   canAdd,
-  canCancel,
   onChanged,
 }: {
   role: StaffRole;
-  classId: string;
-  /** From here on a no-show may be marked. */
-  startsAt: string;
-  locationId: string | null;
-  attendees: ScheduleClassAttendee[];
-  /** Bookings cancelled off the class: listed apart, with no check-in or cancel. */
-  cancelledBookings: ScheduleClassCancelled[];
-  cancelled: boolean;
+  data: {
+    id: string;
+    lifecycle: "active" | "cancelled";
+    starts_at: string;
+    class_type: { name: string } | null;
+    instructor: { name: string } | null;
+    location: { id: string; name: string } | null;
+    room: { name: string } | null;
+    attendance_opens_at: string;
+    attendance: AttendanceTableData;
+  };
   /** Whether Add member is offered (`offersAddMember`): on any class but a cancelled one, started or not. */
   canAdd: boolean;
-  /** Whether a booking's Cancel is offered at all (an Instructor needs Manage rosters). */
-  canCancel: boolean;
   /**
-   * A booking was added, cancelled or marked, or a change to one was refused as
-   * out of date: re-read the class in place, so the stats and roster agree and
-   * an open dialog keeps what it says.
+   * A booking was added or changed, or a change to one was refused as out of
+   * date: re-read the class in place, so the seats and the table agree.
    */
   onChanged: () => void;
 }) {
-  const rows = attendees;
-  /** The booking whose cancel is waiting on the Return / Keep credit choice. */
-  const [cancelling, setCancelling] = useState<StaffCancelTarget | null>(null);
-
-  // Checking someone in is the check-in desk's job alone. A wrong mark is put
-  // right here too, so a booking checked in by mistake can be cancelled from
-  // the page that refuses to cancel it; who never came is marked here as well.
-  const { api } = useWorkspace();
-  const now = useNow();
-  const [undoing, setUndoing] = useState<string | null>(null);
-  const [undoError, setUndoError] = useState<string | null>(null);
-  const [noShowFor, setNoShowFor] = useState<NoShowTarget | null>(null);
-
-  async function undo(a: ScheduleClassAttendee) {
-    if (!api || undoing) return;
-    setUndoing(a.booking_id);
-    setUndoError(null);
-    try {
-      await undoMark(api, role, a.booking_id);
-    } catch (err) {
-      setUndoError(`${a.client.name}: ${markRefusal(err)}`);
-    } finally {
-      setUndoing(null);
-      // Refused or not, the row may have moved on: read it again.
-      onChanged();
-    }
-  }
-
-  const attendedCount = rows.filter((r) => r.check_in_state === "attended").length;
-
+  // A change answers with the table as it now is: shown until the class itself
+  // has been read again, so the row moves at once.
+  const [answered, setAnswered] = useState<{ over: AttendanceTableData; table: AttendanceTableData } | null>(null);
+  const table = answered?.over === data.attendance ? answered.table : data.attendance;
+  const cancelled = data.lifecycle === "cancelled";
   return (
-    <section className="mt-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <h2 className="text-base font-semibold text-ink">Booked customers ({rows.length})</h2>
-        {rows.length > 0 && (
-          <div className="flex items-center gap-3 text-xs text-muted">
-            <span>{attendedCount} attended</span>
-            {!cancelled && (
-              <DeskLink role={role} session={`class:${classId}`} startsAt={startsAt} locationId={locationId} />
-            )}
-          </div>
-        )}
-      </div>
-      {undoError && (
-        <p role="alert" className="mb-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-          {undoError}
-        </p>
-      )}
-      {canAdd && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <AddMember role={role} classId={classId} startsAt={startsAt} onBooked={onChanged} />
-        </div>
-      )}
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted">
-          {cancelled && cancelledBookings.length > 0
-            ? "The class was cancelled. Who was booked is under Cancelled below."
-            : "No bookings yet."}
-        </p>
-      ) : (
-        <ul className="@container divide-y divide-border">
-          {rows.map((a) => {
-            const attended = a.check_in_state === "attended";
-            const noShow = a.check_in_state === "no_show";
-            return (
-              <li
-                key={a.booking_id}
-                className="flex flex-wrap items-center gap-x-2 py-2 text-sm @[560px]:flex-nowrap @[560px]:gap-x-4"
-              >
-                <RosterMemberDetails
-                  member={{
-                    name: a.client.name,
-                    photoUrl: a.client.photo_url,
-                    code: a.code,
-                    pkg: a.package,
-                    source: a.source,
-                    contact: a.contact,
-                    seat: a.seat,
-                    promoted: a.promoted_from_waitlist,
-                    noShow,
-                  }}
-                  profile={role === "admin" ? { href: `/admin/customers/${a.client.id}`, newTab: false } : null}
-                />
-                {/* On a narrow roster they drop under the member when there is no room beside. */}
-                <div className="ml-auto flex shrink-0 items-center justify-end gap-1 @[560px]:min-w-[150px]">
-                  {attended &&
-                    (cancelled ? (
-                      <Badge tone="sage">
-                        <Check className="mr-1 h-3 w-3" />
-                        Attended
-                      </Badge>
-                    ) : (
-                      <UndoButton
-                        name={a.client.name}
-                        bookingId={a.booking_id}
-                        busy={undoing === a.booking_id}
-                        locked={undoing !== null}
-                        onUndo={() => void undo(a)}
-                      />
-                    ))}
-                  {noShow && !cancelled && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className={ROW_BUTTON}
-                      aria-label={`Undo no-show for ${a.client.name}`}
-                      disabled={undoing !== null}
-                      onClick={() => void undo(a)}
-                    >
-                      {undoing === a.booking_id && <Loader2 className="h-4 w-4 animate-spin" />}
-                      Undo no-show
-                    </Button>
-                  )}
-                  {!cancelled && offersNoShow(a, startsAt, now) && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className={ROW_BUTTON}
-                      aria-label={`Mark ${a.client.name} as a no-show`}
-                      onClick={() => setNoShowFor({ bookingId: a.booking_id, name: a.client.name })}
-                    >
-                      No-show
-                    </Button>
-                  )}
-                  {/* Confirmed and not attended: the backend sends a preview only then. */}
-                  {canCancel && !cancelled && a.cancel_preview && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className={cn(ROW_BUTTON, "text-error hover:bg-error/10 hover:text-error")}
-                      aria-label={`Cancel the booking for ${a.client.name}`}
-                      onClick={() =>
-                        setCancelling({ bookingId: a.booking_id, name: a.client.name, preview: a.cancel_preview! })
-                      }
-                    >
-                      Cancel
-                    </Button>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {cancelledBookings.length > 0 && (
-        <CancelledSection role={role} rows={cancelledBookings} open={cancelled && rows.length === 0} />
-      )}
-      <CancelBookingDialog
+    <div className="mt-6">
+      <AttendanceTable
         role={role}
-        target={cancelling}
-        onClose={() => setCancelling(null)}
-        onCancelled={() => {
-          setCancelling(null);
+        session={{
+          kind: "class",
+          id: data.id,
+          name: data.class_type?.name ?? "Class",
+          starts_at: data.starts_at,
+          attendance_opens_at: data.attendance_opens_at,
+          instructor: data.instructor?.name ?? null,
+          place: [data.room?.name, data.location?.name].filter(Boolean).join(", ") || null,
+          cancelled,
+        }}
+        table={table}
+        canAdd={canAdd}
+        link={
+          !cancelled &&
+          table.rows.length > 0 && (
+            <DeskLink
+              role={role}
+              session={`class:${data.id}`}
+              startsAt={data.starts_at}
+              locationId={data.location?.id ?? null}
+            />
+          )
+        }
+        onChanged={(t) => {
+          setAnswered({ over: data.attendance, table: t });
           onChanged();
         }}
         onRefused={onChanged}
+        onAdded={onChanged}
       />
-      <NoShowDialog
-        audience={role}
-        target={noShowFor}
-        onClose={() => setNoShowFor(null)}
-        onMarked={() => {
-          setNoShowFor(null);
-          onChanged();
-        }}
-        onRefused={onChanged}
-      />
-    </section>
-  );
-}
-
-/**
- * The bookings cancelled off the class, collapsed under the roster:
- * who, when it was cancelled and by whom, and where the credit went, a Late
- * cancel marked. Open from the start on a cancelled class, where it is the
- * whole of who was booked. Never checked in, never cancelled again.
- */
-function CancelledSection({ role, rows, open }: { role: StaffRole; rows: ScheduleClassCancelled[]; open: boolean }) {
-  const timezone = useStudioZone();
-  return (
-    <details open={open} className="group mt-4 border-t border-border pt-3">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-sm font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="h-4 w-4 text-muted transition-transform group-open:rotate-90" aria-hidden />
-        Cancelled ({rows.length})
-      </summary>
-      <ul className="divide-y divide-border">
-        {rows.map((b) => {
-          const when = b.cancelled_at
-            ? formatDate(timezone, b.cancelled_at, "d MMM, h:mma").replace(/(AM|PM)/, (m) => m.toLowerCase())
-            : null;
-          return (
-            <li
-              key={b.booking_id}
-              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 text-sm"
-            >
-              <div className="min-w-0 flex-1">
-                {role === "admin" ? (
-                  <Link href={`/admin/customers/${b.client.id}`} className="min-w-0 truncate text-ink hover:text-accent">
-                    {b.client.name}
-                  </Link>
-                ) : (
-                  <span className="min-w-0 truncate text-ink">{b.client.name}</span>
-                )}
-                <div className="text-xs text-muted">
-                  {when ? `Cancelled ${when}` : "Cancelled"} by {b.who_line}
-                  {b.checked_in_at && ` · was marked attended at ${formatTime(timezone, b.checked_in_at)}`}
-                </div>
-              </div>
-              <div className="ml-auto flex shrink-0 items-center gap-2">
-                {/* A Late cancel reads "Late cancel · credit not returned", toned as a warning. */}
-                <Badge tone={b.late ? "warning" : "neutral"}>{b.outcome_line}</Badge>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </details>
+    </div>
   );
 }

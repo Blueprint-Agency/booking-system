@@ -359,7 +359,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
   /* ── Booked, Attended, No-show ──────────────────────────────────────── */
 
   for (const role of ['admin', 'instructor'] as const) {
-    test(`CHK-60 an ${role} changes Booked to Attended to No-show and back, each in one step, the credit never moving, and the history says so`, async () => {
+    test(`CHK-80an ${role} changes Booked to Attended to No-show and back, each in one step, the credit never moving, and the history says so`, async () => {
       const t0 = aWeekOut()
       harness.clock.set(t0)
       const classId = await addClass(one, shifted(t0, 2 * DAY))
@@ -402,7 +402,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     })
   }
 
-  test('CHK-61 Attended waits for attendance to open and No-show for the start, and the table offers neither before', async () => {
+  test('CHK-81Attended waits for attendance to open and No-show for the start, and the table offers neither before', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const classId = await addClass(one, shifted(t0, 3 * HOUR))
@@ -644,7 +644,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
 
   /* ── What is never offered ──────────────────────────────────────────── */
 
-  test('CHK-62 a cancelled booking never comes back, a ClassPass booking has no Late cancel, a private session no cancel, a workshop no Status', async () => {
+  test('CHK-82a cancelled booking never comes back, a ClassPass booking has no Late cancel, a private session no cancel, a workshop no Status', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const startsAt = shifted(t0, 2 * DAY)
@@ -703,7 +703,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     )
   })
 
-  test('CHK-63 an instructor changes only the classes they lead, and cancels only with Manage rosters; another studio’s booking is not found', async () => {
+  test('CHK-83an instructor changes only the classes they lead, and cancels only with Manage rosters; another studio’s booking is not found', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const classId = await addClass(one, shifted(t0, 2 * DAY))
@@ -742,7 +742,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
 
   /* ── History ────────────────────────────────────────────────────────── */
 
-  test('CHK-64 the history names whoever or whatever made each change: a scan, a typed code, the member, a whole-class cancel, a moved class, the waitlist', async () => {
+  test('CHK-84the history names whoever or whatever made each change: a scan, a typed code, the member, a whole-class cancel, a moved class, the waitlist', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const startsAt = shifted(t0, 2 * DAY)
@@ -800,7 +800,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.deepEqual(await lines(byStaff.booking_id), ['booked · manual · Mei Front'])
   })
 
-  test('CHK-65 the older portal’s check-in, no-show and cancel routes still work, and write the same history', async () => {
+  test('CHK-85the older portal’s check-in, no-show and cancel routes still work, and write the same history', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const classId = await addClass(one, shifted(t0, 2 * DAY))
@@ -824,7 +824,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.deepEqual(page.cancelled_bookings.map((x: any) => x.booking_id), [b.bookingId])
   })
 
-  test('CHK-66 a booking from before the history shows what its other rows say, keeps a mark that is then taken back, and an imported visit names nobody', async () => {
+  test('CHK-86a booking from before the history shows what its other rows say, keeps a mark that is then taken back, and an imported visit names nobody', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const startsAt = shifted(t0, 2 * DAY)
@@ -869,7 +869,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
 
   /* ── The table ──────────────────────────────────────────────────────── */
 
-  test('CHK-67 one row per member on both pages, the totals adding up to the rows, Late cancels last, and the rest under Cancelled', async () => {
+  test('CHK-87one row per member on both pages, the totals adding up to the rows, Late cancels last, and the rest under Cancelled', async () => {
     const t0 = new Date(Math.floor(Date.now() / MINUTE) * MINUTE)
     harness.clock.set(t0)
     const startsAt = shifted(t0, 2 * MINUTE)
@@ -919,7 +919,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     }
   })
 
-  test('CHK-68 Visits counts every class and private session a member has attended here, and no workshop, no-show or other studio’s', async () => {
+  test('CHK-88Visits counts every class and private session a member has attended here, and no workshop, no-show or other studio’s', async () => {
     harness.clock.set(new Date())
     const classId = await addClass(one, shifted(new Date(), 5 * MINUTE))
     const who = await member(one)
@@ -938,7 +938,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.equal(rowOf(await classPage(one, classId), row).visits, 5)
   })
 
-  test('CHK-69 an instructor is sent no phone or email anywhere, on the page or in the answer to a change; an admin is', async () => {
+  test('CHK-89an instructor is sent no phone or email anywhere, on the page or in the answer to a change; an admin is', async () => {
     harness.clock.set(new Date())
     const classId = await addClass(one, shifted(new Date(), 5 * MINUTE))
     const { who, bookingId } = await booked(one, classId)
@@ -959,7 +959,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     }
   })
 
-  test('CHK-70 twelve members take as many queries as two, on both pages', async () => {
+  test('CHK-90twelve members take as many queries as two, on both pages', async () => {
     harness.clock.set(new Date())
     const startsAt = shifted(new Date(), 5 * MINUTE)
     const fill = async (classId: string, n: number) => {
@@ -996,7 +996,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     }
   })
 
-  test('CHK-71 no booking, visit or history of another studio is on a table, and its database rows are out of reach', async () => {
+  test('CHK-91no booking, visit or history of another studio is on a table, and its database rows are out of reach', async () => {
     harness.clock.set(new Date())
     const startsAt = shifted(new Date(), 5 * MINUTE)
     const theirs = await booked(two, await addClass(two, startsAt))

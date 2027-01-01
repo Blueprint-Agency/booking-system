@@ -60,7 +60,7 @@ const row = (name: string, status: BookingStatus, over: Partial<AttendanceRow> =
   ...over,
 });
 
-test("CHK-60 each choice says what it does with the place and the credit", () => {
+test("CHK-80each choice says what it does with the place and the credit", () => {
   assert.equal(choiceDetail(choice("no_show"), "credit"), "Credit stays used");
   assert.equal(choiceDetail(choice("late_cancel", { frees_place: true }), "credit"), "Frees the place, credit stays used");
   const returned = { credit: "returned", frees_place: true } as const;
@@ -74,7 +74,7 @@ test("CHK-60 each choice says what it does with the place and the credit", () =>
   assert.equal(choiceDetail(choice("no_show", { credits: 2 }), "session"), "Sessions stay used");
 });
 
-test("CHK-61 what can't be chosen yet says why", () => {
+test("CHK-81what can't be chosen yet says why", () => {
   const blocked = (reason: Parameters<typeof blockedDetail>[0]["reason"], at: string | null = null) =>
     blockedDetail({ to: "attended", reason, at }, ZONE, new Date("2026-12-31T04:00:00.000Z"));
   assert.equal(blocked("attendance_not_open", "2026-12-31T05:00:00.000Z"), "Opens at 1:00pm");
@@ -84,7 +84,7 @@ test("CHK-61 what can't be chosen yet says why", () => {
   assert.match(blocked("no_package"), /no package is recorded/);
 });
 
-test("CHK-60 the question before a change names the member and the package, and what happens to the credit", () => {
+test("CHK-80the question before a change names the member and the package, and what happens to the credit", () => {
   const pkg = { name: "20 Group Classes" } as AttendanceRow["package"];
   const ask = (status: BookingStatus, c: StatusChoice) => confirmCopy({ name: "Ada", status, package: pkg }, c, "credit");
 
@@ -110,7 +110,7 @@ test("CHK-60 the question before a change names the member and the package, and 
   assert.match(nothing.body, /nothing to return/);
 });
 
-test("CHK-64 Method and Updated by: who and when, the date only on another day than the class's", () => {
+test("CHK-84Method and Updated by: who and when, the date only on another day than the class's", () => {
   assert.deepEqual(
     (["qr", "code", "manual", "client_app", "system"] as const).map(methodLabel),
     ["QR scan", "Booking code", "Manual", "Client app", "System"],
@@ -125,7 +125,7 @@ test("CHK-64 Method and Updated by: who and when, the date only on another day t
   assert.equal(by(null), "–");
 });
 
-test("CHK-66 what nobody recorded is a dash, never a name", () => {
+test("CHK-86what nobody recorded is a dash, never a name", () => {
   const unknown = change({ method: null, by: null, staff_name: null, at: null });
   assert.equal(updatedByText(ZONE, unknown, CLASS_AT), "–");
   assert.equal(methodLabel(unknown.method), "–");
@@ -133,7 +133,7 @@ test("CHK-66 what nobody recorded is a dash, never a name", () => {
   assert.equal(updatedByText(ZONE, change({ method: null, by: null, staff_name: null }), CLASS_AT), "1:22pm", "only when is known");
 });
 
-test("CHK-64 the history says from what to what, how, who and when", () => {
+test("CHK-84the history says from what to what, how, who and when", () => {
   const now = new Date("2026-12-31T09:00:00.000Z");
   assert.equal(historyTitle(change({ from: "attended", to: "no_show" })), "Attended to No-show");
   assert.equal(historyTitle(change({ from: null, to: "booked" })), "Booked");
@@ -144,7 +144,7 @@ test("CHK-64 the history says from what to what, how, who and when", () => {
   );
 });
 
-test("CHK-67 by name or in attended order, late cancels last either way", () => {
+test("CHK-87by name or in attended order, late cancels last either way", () => {
   const rows = [
     row("Zed", "attended", { attended_at: "2026-12-31T05:20:00.000Z" }),
     row("Amy", "late_cancel"),
@@ -166,7 +166,7 @@ test("the search finds part of a name or the booking code, ignoring case", () =>
   assert.equal(rowMatches(r, "zou"), false);
 });
 
-test("CHK-60 a change is sent with what the page showed, to the portal it was made in", async () => {
+test("CHK-80a change is sent with what the page showed, to the portal it was made in", async () => {
   const calls: unknown[] = [];
   const api = {
     post: async (path: string, body?: unknown) => void calls.push([path, body]),

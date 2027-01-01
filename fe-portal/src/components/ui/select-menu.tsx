@@ -60,6 +60,11 @@ export interface SelectMenuProps {
   triggerContent?: ReactNode;
   /** A search box over the list. Left out, a long list has one. */
   search?: boolean;
+  /**
+   * False where choosing acts at once: a letter typed on the closed select
+   * then does nothing, where it would pick the option it starts.
+   */
+  typeToPick?: boolean;
   /** As wide as the longest option, so choosing another never moves what is beside it. For `w-auto`. */
   fitOptions?: boolean;
   name?: string;
@@ -103,6 +108,7 @@ export function SelectMenu({
   triggerClassName,
   triggerContent,
   search,
+  typeToPick = true,
   fitOptions,
   name,
   required,
@@ -312,6 +318,7 @@ export function SelectMenu({
 
     if (letter && !inSearch && (e.key !== " " || typing)) {
       e.preventDefault();
+      if (!open && !typeToPick) return;
       typed.current = { text: typing ? typed.current.text + e.key : e.key, at: now };
       const hit = jumpTarget(options, open ? active : selectedIndex, typed.current.text);
       if (!open) pick(hit);

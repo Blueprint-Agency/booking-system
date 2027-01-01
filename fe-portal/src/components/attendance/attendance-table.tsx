@@ -1,0 +1,583 @@
+"use client";
+// A session's attendance: one row per member, each with an editable Status.
+// The same table on the Attendance page and the class page, in both portals.
+//
+// Sized by its own width (an `@container`), never the screen's: the sidebar
+// takes some of it. From 1100px it is the whole table. Below that Method and
+// Updated by go under Status; below 900px the package's date and what is left
+// go under its name; below 600px, a phone, each row is the name over its
+// package with Status at the right. One row in the document at every width, so
+// what is read aloud and what is tabbed through are what is seen.
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronRight, Mail, Phone } from "lucide-react";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { BookingHistoryDialog } from "@/components/attendance/booking-history";
+import { StatusDialog, StatusMenu, type PendingChange } from "@/components/attendance/status-menu";
+import { AddMember } from "@/components/schedule/add-member";
+import { Input } from "@/components/ui";
+import { Link } from "@/components/ui/link";
+import {
+  changeRefusal,
+  changeStatus,
+  methodLabel,
+  NONE,
+  rowMatches,
+  sortRows,
+  STATUS_LABEL,
+  updatedByText,
+  type AttendanceRow,
+  type AttendanceSort,
+  type AttendanceTable as Table,
+  type StatusChoice,
+  type Unit,
+} from "@/lib/attendance-table";
+import type { StaffRole } from "@/lib/class-seats";
+import { formatDate, formatTime } from "@/lib/formatters";
+import { expirationDate, leftAndExpiry, paymentType, remainingText, telHref } from "@/lib/roster-package";
+import { cn } from "@/lib/utils";
+import { useWorkspace } from "@/lib/workspace-context";
+
+/** The class or private session a table is of. */
+export interface AttendanceSession {
+  kind: "class" | "pt";
+  id: string;
+  name: string;
+  starts_at: string;
+  attendance_opens_at: string;
+  instructor: string | null;
+  place: string | null;
+  cancelled: boolean;
+}
+
+/**
+ * The columns at each width, an Instructor's without Email and Phone. Every row
+ * is a grid of the same template, so the columns line up however long a name is:
+ * the name and the package share what the fixed ones leave, and wrap.
+ */
+const COLUMNS: Record<StaffRole, string> = {
+  admin: cn(
+    "grid-cols-[24px_minmax(0,1fr)_132px]",
+    "@[600px]:grid-cols-[24px_minmax(0,1fr)_44px_44px_112px_minmax(0,1.25fr)_136px]",
+    "@[900px]:grid-cols-[24px_minmax(0,1fr)_44px_44px_112px_minmax(0,1.1fr)_96px_76px_136px]",
+    "@[1100px]:grid-cols-[28px_minmax(0,1fr)_48px_44px_116px_minmax(0,1.25fr)_98px_80px_132px_96px_minmax(0,0.95fr)]",
+  ),
+  instructor: cn(
+    "grid-cols-[24px_minmax(0,1fr)_132px]",
+    "@[600px]:grid-cols-[24px_minmax(0,1fr)_44px_minmax(0,1.25fr)_136px]",
+    "@[900px]:grid-cols-[24px_minmax(0,1fr)_44px_minmax(0,1.1fr)_96px_76px_136px]",
+    "@[1100px]:grid-cols-[28px_minmax(0,1fr)_48px_minmax(0,1.25fr)_98px_80px_132px_96px_minmax(0,0.95fr)]",
+  ),
+};
+const ROW = "grid items-center gap-x-3 px-3";
+/** Cells of their own only from the width named; the row says the same another way below it. */
+const FROM_600 = "hidden @[600px]:block";
+const FROM_900 = "hidden @[900px]:block";
+const FROM_1100 = "hidden @[1100px]:block";
+
+const NAME_LINK =
+  "tap-area break-words rounded-sm font-medium text-accent underline underline-offset-[3px] hover:text-accent-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+
+export function AttendanceTable({
+  role,
+  session,
+  table,
+  canAdd,
+  profileInNewTab = false,
+  link,
+  children,
+  onChanged,
+  onRefused,
+  onAdding,
+  onAdded,
+}: {
+  role: StaffRole;
+  session: AttendanceSession;
+  table: Table;
+  /** Whether Add member is offered (`offersAddMember`). */
+  canAdd: boolean;
+  /** The Attendance page opens a member's profile beside it, so the desk keeps its place. */
+  profileInNewTab?: boolean;
+  /** A link beside Add member. */
+  link?: ReactNode;
+  /** Under the table and its cancelled bookings: who is waiting for a place. */
+  children?: ReactNode;
+  /** A status was changed: the session's table as the server now has it. */
+  onChanged: (table: Table) => void;
+  /** A change was refused, so what is on screen may be out of date: read it again. */
+  onRefused: () => void;
+  onAdding?: () => void;
+  onAdded: () => void;
+}) {
+  const { api } = useWorkspace();
+  const timezone = useStudioZone();
+  const [sort, setSort] = useState<AttendanceSort>("name");
+  const [query, setQuery] = useState("");
+  const [pending, setPending] = useState<PendingChange | null>(null);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; inDialog: boolean } | null>(null);
+  const [announced, setAnnounced] = useState("");
+  const [historyOf, setHistoryOf] = useState<AttendanceRow | null>(null);
+
+  const isClass = session.kind === "class";
+  const unit: Unit = isClass ? "credit" : "session";
+  const rows = sortRows(table.rows, sort).map((row, i) => ({ row, number: i + 1 }));
+  const shown = rows.filter(({ row }) => rowMatches(row, query));
+
+  // A saved change can take its row elsewhere: down to the late cancels, or into
+  // the closed Cancelled list. Keyboard focus that went with it comes back.
+  const section = useRef<HTMLElement>(null);
+  const savedId = useRef<string | null>(null);
+  useEffect(() => {
+    const id = savedId.current;
+    savedId.current = null;
+    if (!id || (document.activeElement && document.activeElement !== document.body)) return;
+    const row = section.current?.querySelector(`[data-booking-id="${id}"]`);
+    const control = row?.querySelector<HTMLElement>("[role=combobox]");
+    const list = section.current?.querySelector<HTMLElement>("summary");
+    (control?.checkVisibility?.() ? control : list)?.focus({ preventScroll: true });
+  }, [table]);
+
+  async function save({ row, choice }: PendingChange) {
+    if (!api || savingId) return;
+    setSavingId(row.booking_id);
+    setError(null);
+    try {
+      const res = await changeStatus(api, role, row, choice.to);
+      savedId.current = row.booking_id;
+      setPending(null);
+      setAnnounced(`${row.name} is now ${STATUS_LABEL[res.status]}.`);
+      onChanged(res.attendance);
+    } catch (e) {
+      const inDialog = choice.confirm;
+      setError({ text: inDialog ? changeRefusal(e) : `${row.name}: ${changeRefusal(e)}`, inDialog });
+      onRefused();
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  function choose(row: AttendanceRow, choice: StatusChoice) {
+    setError(null);
+    if (choice.confirm) setPending({ row, choice });
+    else void save({ row, choice });
+  }
+
+  const cells = (row: AttendanceRow, number?: number) => ({
+    role,
+    row,
+    number,
+    unit,
+    startsAt: session.starts_at,
+    profileInNewTab,
+    busy: savingId === row.booking_id,
+    locked: savingId !== null,
+    onChoose: (choice: StatusChoice) => choose(row, choice),
+    onHistory: () => setHistoryOf(row),
+  });
+  const notOpen = !session.cancelled && table.rows.some((r) => r.blocked.some((b) => b.reason === "attendance_not_open"));
+
+  return (
+    <section
+      ref={section}
+      className="@container min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-soft"
+      aria-label={`Attendance for ${session.name}`}
+      data-testid="attendance-table"
+    >
+      <DetailsBar session={session} table={table} />
+
+      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1.5 px-3 py-2.5 empty:hidden">
+        {isClass && table.rows.length > 1 && <SortBy value={sort} onChange={setSort} />}
+        {link}
+        {isClass && table.rows.length > 0 && (
+          <Input
+            type="search"
+            aria-label={`Search ${session.name}`}
+            placeholder="Search this class"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="w-auto min-w-[140px] flex-1 @[600px]:max-w-[220px]"
+          />
+        )}
+        {canAdd && (
+          <AddMember
+            role={role}
+            classId={session.id}
+            startsAt={session.starts_at}
+            onOpen={onAdding}
+            onBooked={() => {
+              // A search left typed could hide the row just added.
+              setQuery("");
+              onAdded();
+            }}
+          />
+        )}
+      </div>
+
+      {notOpen && (
+        <p className="px-3 pb-2.5 text-sm text-muted">
+          Attendance opens at {formatTime(timezone, session.attendance_opens_at)}.
+        </p>
+      )}
+      {error && !error.inDialog && (
+        <p
+          role="alert"
+          data-testid="attendance-error"
+          className="mx-3 mb-2.5 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-sm text-error"
+        >
+          {error.text}
+        </p>
+      )}
+
+      {shown.length === 0 ? (
+        <p className="border-t border-border px-3 py-10 text-center text-sm text-muted">
+          {query.trim()
+            ? `No one here matches “${query.trim()}”.`
+            : session.cancelled
+              ? `This ${isClass ? "class" : "session"} was cancelled.`
+              : "No one is booked yet."}
+        </p>
+      ) : (
+        // Rows of a grid are not rows of a table to a screen reader, so each part says what it is.
+        <table role="table" aria-label={`Members booked on ${session.name}`} className="block text-[14px] text-ink">
+          <thead role="rowgroup" className={cn(FROM_600, "border-y border-border text-sm font-bold")}>
+            <tr role="row" className={cn(ROW, COLUMNS[role], "min-h-[42px] py-2")}>
+              <Head>#</Head>
+              <Head>Client name</Head>
+              <Head className="text-right">Visits</Head>
+              {role === "admin" && <Head className="text-center">Email</Head>}
+              {role === "admin" && <Head>Phone</Head>}
+              <Head>Payment type</Head>
+              <Head className={FROM_900}>Expiration date</Head>
+              <Head className={FROM_900}>Remaining</Head>
+              <Head>Status</Head>
+              <Head className={FROM_1100}>Method</Head>
+              <Head className={FROM_1100}>Updated by</Head>
+            </tr>
+          </thead>
+          <tbody role="rowgroup" className="block border-t border-border @[600px]:border-t-0">
+            {shown.map(({ row, number }) => (
+              <Row key={row.booking_id} {...cells(row, number)} />
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {table.cancelled.length > 0 && (
+        <Cancelled rows={table.cancelled} open={session.cancelled && table.rows.length === 0} cells={cells} />
+      )}
+      {children}
+
+      <StatusDialog
+        pending={pending}
+        unit={unit}
+        busy={savingId !== null}
+        error={error?.inDialog ? error.text : null}
+        onConfirm={() => pending && void save(pending)}
+        onClose={() => {
+          setPending(null);
+          setError(null);
+        }}
+      />
+      <BookingHistoryDialog role={role} row={historyOf} onClose={() => setHistoryOf(null)} />
+      <p role="status" className="sr-only">
+        {announced}
+      </p>
+    </section>
+  );
+}
+
+/** The class, when and where, and how many rows hold each status. */
+function DetailsBar({ session: s, table }: { session: AttendanceSession; table: Table }) {
+  const timezone = useStudioZone();
+  const time = formatTime(timezone, s.starts_at);
+  const totals: [string, number][] = [
+    ["Booked", table.totals.booked],
+    ["Attended", table.totals.attended],
+    ["No-show", table.totals.no_show],
+    ["Late cancel", table.totals.late_cancel],
+  ];
+  return (
+    <header className="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 bg-paper px-3 py-3 text-[14px] text-ink">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-0.5">
+        <h3 className="break-words text-[16px] font-bold tracking-normal">{s.name}</h3>
+        <span className="hidden @[900px]:inline">
+          {formatDate(timezone, s.starts_at, "EEEE, d MMMM yyyy")}, {time}
+        </span>
+        <span className="@[900px]:hidden">
+          {formatDate(timezone, s.starts_at, "EEE d MMM")}, {time}
+        </span>
+        {s.instructor && <span>{s.instructor}</span>}
+        {s.place && <span>{s.place}</span>}
+      </div>
+      <dl className="flex flex-wrap gap-x-4 gap-y-0.5" data-testid="attendance-totals">
+        {totals.map(([label, n]) => (
+          <div key={label} className="flex gap-1.5">
+            <dt>{label}</dt>
+            <dd className="font-bold tabular-nums">{n}</dd>
+          </div>
+        ))}
+      </dl>
+    </header>
+  );
+}
+
+const SORTS: [AttendanceSort, string][] = [
+  ["name", "Name"],
+  ["attended", "Attended order"],
+];
+
+function SortBy({ value, onChange }: { value: AttendanceSort; onChange: (v: AttendanceSort) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Sort by" className="mr-auto flex flex-wrap items-center gap-x-4 text-[14px] text-ink">
+      <span aria-hidden>Sort by:</span>
+      {SORTS.map(([sort, label]) => (
+        <label key={sort} className="flex min-h-[34px] cursor-pointer items-center gap-2">
+          <input
+            type="radio"
+            name="attendance-sort"
+            checked={value === sort}
+            onChange={() => onChange(sort)}
+            className="h-[18px] w-[18px] shrink-0 accent-[var(--color-accent)]"
+          />
+          {label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function Head({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <th role="columnheader" scope="col" className={cn("text-left font-bold", className)}>
+      {children}
+    </th>
+  );
+}
+
+function Cell({ className, children }: { className?: string; children?: ReactNode }) {
+  return (
+    <td role="cell" className={cn("min-w-0", className)}>
+      {children}
+    </td>
+  );
+}
+
+interface RowProps {
+  role: StaffRole;
+  row: AttendanceRow;
+  number?: number;
+  unit: Unit;
+  startsAt: string;
+  profileInNewTab: boolean;
+  busy: boolean;
+  locked: boolean;
+  onChoose: (choice: StatusChoice) => void;
+  onHistory: () => void;
+}
+
+function Row({ role, row, number, unit, startsAt, profileInNewTab, busy, locked, onChoose, onHistory }: RowProps) {
+  const timezone = useStudioZone();
+  const expiry = expirationDate(timezone, row.package);
+  const admin = role === "admin";
+  const phone = row.contact?.phone;
+  const email = row.contact?.email;
+  return (
+    <tr
+      role="row"
+      data-testid="attendance-row"
+      data-booking-id={row.booking_id}
+      data-booking-code={row.code}
+      data-status={row.status}
+      className={cn(ROW, COLUMNS[role], "border-b border-border/70 py-3 last:border-b-0 @[600px]:min-h-[53px] @[600px]:py-2")}
+    >
+      <Cell className="tabular-nums text-muted @max-[600px]:row-span-3">{number}</Cell>
+      <Cell className="@max-[600px]:self-end">
+        <ClientName row={row} role={role} newTab={profileInNewTab} />
+      </Cell>
+      <Cell className={cn(FROM_600, "text-right tabular-nums")}>{row.visits}</Cell>
+      {/* On a phone the two share the line under the package. */}
+      {admin && (
+        <Cell className="@max-[600px]:col-start-2 @max-[600px]:row-start-3 @max-[600px]:ml-[44px] @max-[600px]:w-[44px] @[600px]:text-center">
+          {email ? (
+            <a href={`mailto:${email}`} aria-label={`Email ${row.name}`} title={email} className={cn(CONTACT, "w-[44px] justify-center @[600px]:w-[34px]")}>
+              <Mail aria-hidden className="h-[19px] w-[19px]" />
+            </a>
+          ) : (
+            <span className={FROM_600}>{NONE}</span>
+          )}
+        </Cell>
+      )}
+      {admin && (
+        <Cell className="tabular-nums @max-[600px]:col-start-2 @max-[600px]:row-start-3 @max-[600px]:w-[44px]">
+          {phone ? (
+            <a href={telHref(phone)} aria-label={`Call ${row.name}, ${phone}`} className={cn(CONTACT, "max-w-full @max-[600px]:w-[44px] @max-[600px]:-ml-3 @max-[600px]:justify-center")}>
+              <Phone aria-hidden className="h-[18px] w-[18px] @[600px]:hidden" />
+              <span className="hidden break-words @[600px]:inline">{phone}</span>
+            </a>
+          ) : (
+            <span className={FROM_600}>{NONE}</span>
+          )}
+        </Cell>
+      )}
+      <Cell className="@max-[600px]:col-start-2 @max-[600px]:row-start-2">
+        <PaymentType row={row} />
+      </Cell>
+      <Cell className={cn(FROM_900, "tabular-nums", expiry.warn && "font-semibold text-error")}>{expiry.text}</Cell>
+      <Cell className={cn(FROM_900, "tabular-nums")}>{remainingText(row.package)}</Cell>
+      <Cell className="@max-[600px]:col-start-3 @max-[600px]:row-span-3 @max-[600px]:row-start-1">
+        <StatusMenu row={row} unit={unit} busy={busy} locked={locked} onChoose={onChoose} />
+        <div className="mt-0.5 text-sm text-muted @[1100px]:hidden">
+          {row.change?.method && <div>{methodLabel(row.change.method)}</div>}
+          <UpdatedBy row={row} startsAt={startsAt} onOpen={onHistory} compact />
+        </div>
+      </Cell>
+      <Cell className={FROM_1100}>{methodLabel(row.change?.method)}</Cell>
+      <Cell className={FROM_1100}>
+        <UpdatedBy row={row} startsAt={startsAt} onOpen={onHistory} />
+      </Cell>
+    </tr>
+  );
+}
+
+const CONTACT =
+  "inline-flex min-h-[34px] items-center rounded-md text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent @max-[600px]:min-h-[44px] pointer-coarse:min-h-tap";
+
+/** An Admin opens their profile; an Instructor has none to open. */
+function ClientName({ row, role, newTab }: { row: AttendanceRow; role: StaffRole; newTab: boolean }) {
+  if (role !== "admin") return <span className="break-words font-medium">{row.name}</span>;
+  const href = `/admin/customers/${row.client_id}`;
+  if (!newTab) {
+    return (
+      <Link href={href} className={NAME_LINK}>
+        {row.name}
+      </Link>
+    );
+  }
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`${row.name}, opens their profile in a new tab`}
+      data-testid="check-in-member-link"
+      className={NAME_LINK}
+    >
+      {row.name}
+    </a>
+  );
+}
+
+/** What paid, and, where the table is narrow, what is left on it and when it ends. */
+function PaymentType({ row }: { row: AttendanceRow }) {
+  const timezone = useStudioZone();
+  const line = leftAndExpiry(timezone, row.package);
+  return (
+    <>
+      <div className="break-words @max-[600px]:text-sm @max-[600px]:text-muted">
+        {paymentType(row.source, row.package, row.covered_by)}
+      </div>
+      {line && (
+        <div className="text-sm text-muted @[900px]:hidden">
+          {line.left && `${line.left}, `}
+          <span className={cn(line.expiry.warn && "font-semibold text-error")}>{line.expiry.text}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * Who last changed the status and when. It opens the booking's history, which
+ * also holds its booking code, so a row nobody has marked opens it too.
+ */
+function UpdatedBy({
+  row,
+  startsAt,
+  onOpen,
+  compact = false,
+}: {
+  row: AttendanceRow;
+  startsAt: string;
+  onOpen: () => void;
+  /** Under Status, where a dash alone would say nothing. */
+  compact?: boolean;
+}) {
+  const timezone = useStudioZone();
+  const text = updatedByText(timezone, row.change, startsAt);
+  const shown = compact && text === NONE ? "History" : text;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      data-testid="booking-history-open"
+      aria-label={shown === "History" || shown === NONE ? `History for ${row.name}` : `${shown}, history for ${row.name}`}
+      title="Booking code and history"
+      className={cn(
+        "-mx-1 min-h-[28px] max-w-full break-words rounded-sm px-1 text-left hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+        shown === NONE ? "min-w-[44px]" : "underline underline-offset-[3px]",
+      )}
+    >
+      {shown}
+    </button>
+  );
+}
+
+/**
+ * The bookings cancelled off the session, closed under the table: who, when and
+ * by whom, and where the credit went. An older late cancel of a member who has
+ * another row is here too, its credit still theirs to be returned.
+ */
+function Cancelled({
+  rows,
+  open,
+  cells,
+}: {
+  rows: AttendanceRow[];
+  open: boolean;
+  cells: (row: AttendanceRow) => RowProps;
+}) {
+  return (
+    <details open={open} className="group border-t border-border" data-testid="attendance-cancelled">
+      <summary className="flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 px-3 text-[14px] font-semibold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="h-4 w-4 text-muted transition-transform group-open:rotate-90" aria-hidden />
+        Cancelled ({rows.length})
+      </summary>
+      <ul className="border-t border-border/70 text-[14px]">
+        {rows.map((row) => (
+          <CancelledRow key={row.booking_id} {...cells(row)} />
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function CancelledRow({ role, row, unit, startsAt, profileInNewTab, busy, locked, onChoose, onHistory }: RowProps) {
+  const c = row.cancellation;
+  const changeable = row.choices.length + row.blocked.length > 0;
+  return (
+    <li
+      data-testid="attendance-cancelled-row"
+      data-booking-id={row.booking_id}
+      data-status={row.status}
+      className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-border/70 px-3 py-2.5 last:border-b-0"
+    >
+      <div className="min-w-0 flex-[1_1_180px]">
+        <ClientName row={row} role={role} newTab={profileInNewTab} />
+      </div>
+      <div className="min-w-0 flex-[2_1_240px] text-sm text-muted">
+        {c?.outcome_line}
+        {/* A whole class cancelled while they were there. */}
+        {row.change?.from === "attended" && ". Was marked attended"}
+      </div>
+      <div className="text-sm text-muted">
+        <UpdatedBy row={row} startsAt={startsAt} onOpen={onHistory} compact />
+      </div>
+      {changeable && (
+        <div className="w-[136px]">
+          <StatusMenu row={row} unit={unit} busy={busy} locked={locked} onChoose={onChoose} />
+        </div>
+      )}
+    </li>
+  );
+}

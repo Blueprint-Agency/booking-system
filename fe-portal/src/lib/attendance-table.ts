@@ -16,6 +16,7 @@ import type { BookingSeat, BookingSource, StaffRole } from "./class-seats";
 import { formatDate, formatTime } from "./formatters";
 import { localDay } from "./local-day";
 import type { RosterContact, RosterPackage } from "./roster-package";
+import type { SelectMenuOption } from "./select-menu";
 
 export type BookingStatus = "booked" | "attended" | "no_show" | "late_cancel" | "cancelled";
 export type ChangeMethod = "qr" | "code" | "manual" | "client_app" | "system";
@@ -114,14 +115,33 @@ const counted = (n: number, unit: Unit) => (n === 1 ? unit : `${unit}s`);
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** What a choice does with the credit and the place, under its name in the menu. */
-export function choiceDetail(c: StatusChoice, unit: Unit): string {
+export function choiceDetail(c: StatusChoice, unit: Unit): string | undefined {
+  // Coming is what the credit was spent on: nothing changes, and nothing is said.
+  if (c.to === "attended") return undefined;
   const credit =
     c.credit === "none"
       ? `no ${unit} was spent`
       : c.credit === "kept"
         ? `${counted(c.credits, unit)} ${c.credits === 1 ? "stays" : "stay"} used`
         : `${counted(c.credits, unit)} returned${c.package_ended ? ", but the package has ended" : ""}`;
+  if (c.to === "booked") return `Takes the mark back, ${credit}`;
   return upper(c.frees_place ? `Frees the place, ${credit}` : credit);
+}
+
+/** The order the menu lists them in, whatever is offered. */
+const STATUS_ORDER: readonly BookingStatus[] = ["booked", "attended", "no_show", "late_cancel", "cancelled"];
+
+/** The Status menu: what may be chosen now, and what may not yet with the reason. */
+export function statusMenuOptions(
+  row: Pick<AttendanceRow, "choices" | "blocked">,
+  unit: Unit,
+  timezone: string,
+  now?: Date,
+): SelectMenuOption[] {
+  return [
+    ...row.choices.map((c) => ({ value: c.to, label: STATUS_LABEL[c.to], detail: choiceDetail(c, unit) })),
+    ...row.blocked.map((b) => ({ value: b.to, label: STATUS_LABEL[b.to], detail: blockedDetail(b, timezone, now), disabled: true })),
+  ].sort((a, b) => STATUS_ORDER.indexOf(a.value) - STATUS_ORDER.indexOf(b.value));
 }
 
 /** Why a change can't be made now, under its name in the menu. */

@@ -14,7 +14,6 @@ import { Button, Input, LoadFailure, SelectMenu } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { memberCountLine, searchMembersForClass, type ClassMemberMatch } from "@/lib/member-search";
-import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
   addedMemberLine,
@@ -101,7 +100,6 @@ export function AddMember({
   role,
   classId,
   startsAt,
-  iconOnly = false,
   onOpen,
   onBooked,
 }: {
@@ -109,8 +107,6 @@ export function AddMember({
   classId: string;
   /** Once past, a refusal is worded for a class that has started. */
   startsAt: string;
-  /** The button is its plus sign alone where the `@container` around it is under 560px. */
-  iconOnly?: boolean;
   /** Staff began adding someone. */
   onOpen?: () => void;
   /** Someone was booked, or put in the line: read the roster again. */
@@ -270,8 +266,8 @@ export function AddMember({
     <Button
       ref={opener}
       type="button"
-      variant="secondary"
-      className={cn("h-[44px] lg:h-10", iconOnly && "w-[44px] px-0 @[560px]:w-auto @[560px]:px-4")}
+      variant="ghost"
+      className="h-[44px] gap-1.5 px-2 text-[14px] font-semibold text-accent lg:h-10"
       aria-expanded={open}
       onClick={() => {
         if (open) return close();
@@ -281,7 +277,7 @@ export function AddMember({
       }}
     >
       <Plus className="h-4 w-4" />
-      <span className={cn(iconOnly && "sr-only @[560px]:not-sr-only")}>Add member</span>
+      Add member
     </Button>
   );
 
