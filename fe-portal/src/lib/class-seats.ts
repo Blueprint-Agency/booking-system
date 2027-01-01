@@ -51,13 +51,6 @@ export function bookingsToCancel(totals: { booked: number; attended: number }): 
   return totals.booked + totals.attended;
 }
 
-/** The roster tag for a seat. Online seats are the ordinary case and carry none. */
-export function seatTag(seat: BookingSeat): string | null {
-  if (seat === "buffer") return "Buffer";
-  if (seat === "overbook") return "Overbook";
-  return null;
-}
-
 /**
  * How a booking reached the studio: `classpass` is a ClassPass booking,
  * which ClassPass paid for — no package, no credits.

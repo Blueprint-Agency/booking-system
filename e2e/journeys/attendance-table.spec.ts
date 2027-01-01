@@ -24,8 +24,12 @@ test.beforeAll(async ({ playwright }) => {
 })
 
 const rows = (page: Page) => page.getByTestId('attendance-row')
-const rowOf = (page: Page, name: string): Locator => rows(page).filter({ has: page.getByRole('button', { name, exact: true }) })
+const rowOf = (page: Page, name: string): Locator => rows(page).filter({ has: page.getByText(name, { exact: true }) })
 const names = (page: Page) => rows(page).evaluateAll(all => all.map(r => r.querySelector('button')!.textContent!))
+/** Every column, on a list wide enough for them all. */
+const COLUMNS = ['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Visits', 'Status', 'Method', 'Updated']
+/** A row's cell under one of them. */
+const cellOf = (row: Locator, column: string) => row.getByRole('cell').nth(COLUMNS.indexOf(column))
 
 /** One of the filters over the list, by its name. */
 const filter = (page: Page, name: string) =>
@@ -37,12 +41,12 @@ async function choose(row: Locator, to: string) {
   await row.page().getByRole('option', { name: new RegExp(`^${to}`) }).click()
 }
 
-/** The client's details, from their name. */
-async function openPanel(page: Page, name: string): Promise<Locator> {
+/** What a narrow list has no room for, opened under the row from the client's name. */
+async function openDetails(page: Page, name: string): Promise<Locator> {
   await rowOf(page, name).getByRole('button', { name, exact: true }).click()
-  const panel = page.getByRole('dialog', { name })
-  await expect(panel).toBeVisible()
-  return panel
+  const details = page.getByTestId('client-details')
+  await expect(details).toBeVisible()
+  return details
 }
 
 const classPath = (who: 'admin' | 'instructor' = 'admin') =>
@@ -66,7 +70,7 @@ async function openAttendancePage(page: Page, request: APIRequestContext, who: '
   await expect(rows(page).first()).toBeVisible()
 }
 
-test('CHK-15, CHK-47 a change of status shows on the class page, the Attendance page and the schedule alike, and its history says who made it', async ({
+test('CHK-15, CHK-47 a change of status shows on the class page, the Attendance page and the schedule alike, and the row says how, who made it and when', async ({
   page,
   request,
 }) => {
@@ -99,21 +103,19 @@ test('CHK-15, CHK-47 a change of status shows on the class page, the Attendance 
   await openAttendancePage(page, request)
   await expect(page.getByTestId('client-list')).toHaveAccessibleName(`Clients of ${catalogue.attendanceClassType}`)
   await expect(alex).toHaveAttribute('data-status', 'no_show')
-  const panel = await openPanel(page, 'Alex Morgan')
-  await panel.getByRole('button', { name: 'History' }).click()
-  const history = page.getByTestId('booking-history')
-  await expect(history.getByRole('listitem')).toHaveText([/^Attended to No-show/, /^Booked to Attended/, /^Booked/])
-  await expect(history.getByRole('listitem').first()).toContainText(`Manual, ${staff.admin.name}`)
-  await page.keyboard.press('Escape')
-  await expect(history).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await expect(panel).toHaveCount(0)
+  await expect(cellOf(alex, 'Method')).toHaveText('Manual')
+  await expect(cellOf(alex, 'Updated')).toHaveText(new RegExp(`^${staff.admin.name}.*\\d{1,2}:\\d{2}[ap]m$`))
+  // The teacher and the room are on the class's own page.
+  await expect(page.getByTestId('session-facts')).toHaveCount(0)
 
   // Taken back here at once, since an undo asks nothing, and the class page has it.
   await choose(alex, 'Booked')
   await expect(alex).toHaveAttribute('data-status', 'booked')
-  await page.getByRole('link', { name: `Details of ${catalogue.attendanceClassType}` }).click()
+  const classDetails = page.getByRole('link', { name: `Class details of ${catalogue.attendanceClassType}`, exact: true })
+  await expect(classDetails).toHaveText('Class details')
+  await classDetails.click()
   await page.waitForURL(/\/schedule\/class\//)
+  await expect(page.getByTestId('session-facts')).toContainText(staff.instructor.name)
   await page.getByRole('tab', { name: 'Attendance' }).click()
   await expect(alex).toHaveAttribute('data-status', 'booked')
 
@@ -153,9 +155,14 @@ test('CXL-95 a late cancel stays where it is until the list is asked for again, 
   await filter(page, 'Cancelled').click()
   await expect(rows(page)).toHaveCount(1)
   await expect(bea.getByRole('combobox')).toHaveCount(0)
-  const panel = await openPanel(page, 'Bea Lindqvist')
-  await expect(panel).toContainText('credit returned')
-  await page.keyboard.press('Escape')
+  // Where the credit went is in the row, and on a phone in its details.
+  await expect(bea.getByTestId('client-outcome')).toContainText('credit returned')
+  await expect(bea.getByTestId('client-outcome')).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const details = await openDetails(page, 'Bea Lindqvist')
+  await expect(details.getByRole('term').last()).toHaveText('Cancelled')
+  await expect(details.getByRole('definition').last()).toContainText('credit returned')
+  await page.setViewportSize({ width: 1280, height: 720 })
 
   // Back on the class the only way there is: added again, the live booking is her row.
   await page.getByRole('button', { name: 'Add member' }).click()
@@ -190,7 +197,7 @@ async function expectNothingCutOff(page: Page) {
   }
 }
 
-test('CHK-92 the list has seven columns on a desktop and two lines a client on a phone, and nothing is cut off or scrolls sideways between', async ({
+test('CHK-92 the list has all nine columns on a desktop and two lines a client on a phone, and nothing is cut off or scrolls sideways between', async ({
   page,
   request,
 }) => {
@@ -201,12 +208,13 @@ test('CHK-92 the list has seven columns on a desktop and two lines a client on a
   await expectNothingCutOff(page)
 
   const heads = page.getByRole('columnheader').locator('visible=true')
-  for (const width of [1440, 1600]) {
+  for (const width of [1280, 1440, 1600]) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(heads).toHaveText(['Client', 'Booking code','Package', 'Expires', 'Left', 'Status', 'Updated'])
-    const heights = await rows(page).evaluateAll(all => all.map(r => r.getBoundingClientRect().height))
-    expect(Math.max(...heights), `${width}px`).toBeLessThan(64)
+    await expect(heads).toHaveText(COLUMNS)
   }
+  // At most the name, the phone and this long an email on two lines, with nothing taller beside them.
+  const tall = await rowOf(page, 'Cleo Marsh').evaluate(r => r.getBoundingClientRect().height)
+  expect(tall).toBeLessThan(102)
   await page.setViewportSize({ width: 1024, height: 768 })
   await expect(heads).toHaveText(['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Status'])
   // Always with its year.
@@ -215,13 +223,14 @@ test('CHK-92 the list has seven columns on a desktop and two lines a client on a
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(heads).toHaveCount(0)
   const cleo = rowOf(page, 'Cleo Marsh')
-  await expect(cleo.getByRole('cell').locator('visible=true')).toHaveText([/^Cleo Marsh.*, \d+ left$/, /^Booked$/])
+  await expect(cleo.getByRole('cell').locator('visible=true')).toHaveText([/^Cleo Marsh\s+\S.*, \d+ left$/, /^Booked$/], { useInnerText: true })
   const [name, status] = [(await cleo.getByRole('cell').first().boundingBox())!, (await cleo.getByRole('combobox').boundingBox())!]
   expect(status.x).toBeGreaterThanOrEqual(name.x + name.width)
   expect(status.height).toBeGreaterThanOrEqual(43.5)
   // The whole left of the row opens the client, the line under the name too.
   await page.mouse.click(name.x + 40, name.y + name.height - 14)
-  await expect(page.getByRole('dialog', { name: 'Cleo Marsh' })).toBeVisible()
+  await expect(page.getByTestId('client-details')).toBeVisible()
+  await expectNothingCutOff(page)
 })
 
 test('CHK-94 a filter narrows the list to its status, and a row changed meanwhile stays, with the keyboard on it, until the filter is pressed again', async ({
@@ -333,50 +342,122 @@ test('CHK-100 a list past ten has pages: a change keeps the page, and a filter, 
   await expect(pages).toHaveCount(0)
 })
 
-test('CHK-101 a client’s name opens their details: the status can be changed there, and the keyboard goes in and comes back', async ({ page }) => {
-  const { catalogue } = studio()
+test('CHK-101 every fact about a client is in their row on a desktop; narrower, their name opens the rest under it, by keyboard too, and closes it again', async ({
+  page,
+}) => {
+  const { catalogue, staff } = studio()
   await holdAdminSession(page, admin)
   await openClassPage(page)
   await page.setViewportSize({ width: 1440, height: 900 })
   const gus = rowOf(page, 'Gus Oyelaran')
+  const code = (await gus.getAttribute('data-booking-code'))!
+  const EMAIL = /^delivered\+.+@resend\.dev$/
+  const DAY = /^\d{1,2} \w{3} \d{4}$/
+
+  const client = cellOf(gus, 'Client')
+  const profile = client.getByRole('link', { name: 'Gus Oyelaran, profile, opens in a new tab' })
+  await expect(profile).toHaveAttribute('href', /^\/admin\/customers\//)
+  await expect(profile).toHaveAttribute('target', '_blank')
+  await expect(client.getByRole('link', { name: /^Call/ })).toHaveAttribute('href', /^tel:\+?\d+$/)
+  await expect(client.getByText(EMAIL)).toBeVisible()
+  await expect(client.getByRole('link')).toHaveCount(2)
+  await expect(client.getByRole('button')).toHaveCount(0)
+  await expect(cellOf(gus, 'Booking code')).toHaveText(code)
+  await expect(cellOf(gus, 'Package')).toHaveText(catalogue.packageName)
+  await expect(cellOf(gus, 'Expires')).toHaveText(DAY)
+  await expect(cellOf(gus, 'Left')).toHaveText(String(catalogue.packageCredits - 1))
+  await expect(cellOf(gus, 'Visits')).toHaveText('0')
+  await expect(cellOf(gus, 'Method')).toHaveText('–')
+  await expect(cellOf(gus, 'Updated')).toHaveText('–')
+
+  // Changed by keyboard, and the keyboard is still on it after.
+  const status = gus.getByRole('combobox')
+  await status.focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await expect(status).toHaveAccessibleName('Attended, status for Gus Oyelaran')
+  await expect(status).toBeFocused()
+  await expect(cellOf(gus, 'Visits')).toHaveText('1')
+  await expect(cellOf(gus, 'Method')).toHaveText('Manual')
+  await expect(cellOf(gus, 'Updated')).toContainText(staff.admin.name)
+
+  // On a tablet the details hold only what the columns do not.
   const name = gus.getByRole('button', { name: 'Gus Oyelaran', exact: true })
+  const details = page.getByTestId('client-details')
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await expect(name).toHaveAttribute('aria-expanded', 'false')
   await name.focus()
   await page.keyboard.press('Enter')
-  const panel = page.getByRole('dialog', { name: 'Gus Oyelaran' })
-  await expect(panel).toBeFocused()
-  await expect(panel.getByRole('term')).toHaveText(['Status', 'Package', 'Left', 'Expires', 'Booking code', 'Visits', 'Phone', 'Email', 'Updated'])
-  await expect(panel).toContainText(catalogue.packageName)
-  await expect(panel).toContainText((await gus.getAttribute('data-booking-code'))!)
-  await expect(panel.getByRole('link', { name: /^Call/ })).toHaveAttribute('href', /^tel:\+?\d+$/)
-  await expect(panel.getByRole('link', { name: 'Send email' })).toHaveAttribute('href', /^mailto:/)
-  await expect(panel.getByRole('link', { name: /^Profile/ })).toHaveAttribute('href', /^\/admin\/customers\//)
-  // From the right, the height of the screen, over a page that stays still.
-  const side = (await panel.boundingBox())!
-  expect(side.x + side.width).toBeCloseTo(1440, 0)
-  expect(side.height).toBeCloseTo(900, 0)
-  await expect.poll(() => page.evaluate(() => document.body.style.overflow)).toBe('hidden')
+  await expect(name).toHaveAttribute('aria-expanded', 'true')
+  await expect(details).toHaveId((await name.getAttribute('aria-controls'))!)
+  await expect(details.getByRole('term')).toHaveText(['Visits', 'Phone', 'Email', 'Method', 'Updated'])
 
-  await panel.getByRole('combobox').click()
-  await page.getByRole('option', { name: 'Attended' }).click()
-  await expect(panel.getByRole('combobox')).toHaveAccessibleName('Attended, status for Gus Oyelaran')
-  await expect(panel.getByRole('combobox')).toBeFocused()
-  await expect(panel).toContainText('Manual, ')
-  // Tab stays in it.
-  for (let i = 0; i < 9; i++) await page.keyboard.press('Tab')
-  expect(await panel.evaluate(el => el.contains(document.activeElement))).toBe(true)
-  await page.keyboard.press('Escape')
-  await expect(panel).toHaveCount(0)
-  await expect(name).toBeFocused()
-  await expect(gus).toHaveAttribute('data-status', 'attended')
-
-  // On a phone it rises from the foot of the screen.
+  // On a phone they hold everything but the name and the Status.
   await page.setViewportSize({ width: 390, height: 844 })
-  await name.click()
-  const sheet = (await panel.boundingBox())!
-  expect(sheet.width).toBeCloseTo(390, 0)
-  expect(sheet.y).toBeGreaterThan(60)
-  await panel.getByRole('button', { name: 'Close' }).click()
-  await expect(panel).toHaveCount(0)
+  await expect(details.getByRole('term')).toHaveText([
+    'Package', 'Left', 'Expires', 'Booking code', 'Visits', 'Phone', 'Email', 'Method', 'Updated',
+  ])
+  await expect(details.getByRole('definition')).toHaveText([
+    new RegExp(`^${catalogue.packageName}\\s*Change$`),
+    String(catalogue.packageCredits - 1),
+    DAY,
+    code,
+    '1',
+    /^\+?[\d ]+$/,
+    EMAIL,
+    'Manual',
+    new RegExp(`^${staff.admin.name}, `),
+  ])
+  await expect(details.getByRole('link', { name: /^Call/ })).toHaveAttribute('href', /^tel:\+?\d+$/)
+  const phoneProfile = details.getByRole('link', { name: 'Profile, opens in a new tab' })
+  await expect(phoneProfile).toHaveAttribute('href', /^\/admin\/customers\//)
+  await expect(phoneProfile).toHaveAttribute('target', '_blank')
+  // Right under the row they belong to.
+  const [row, under] = [(await gus.boundingBox())!, (await details.boundingBox())!]
+  expect(under.y).toBeCloseTo(row.y + row.height, 0)
+
+  // Another name opens in its place, and the same one pressed again closes.
+  await openDetails(page, 'Cleo Marsh')
+  await expect(details).toHaveCount(1)
+  await expect(name).toHaveAttribute('aria-expanded', 'false')
+  await name.focus()
+  await page.keyboard.press('Enter')
+  await expect(name).toHaveAttribute('aria-expanded', 'true')
+  await page.keyboard.press('Enter')
+  await expect(details).toHaveCount(0)
+  await expect(name).toBeFocused()
+})
+
+test('CHK-107 a change that is refused says so under the client’s row, in view, and leaves the keyboard on their Status', async ({ page }) => {
+  await holdAdminSession(page, admin)
+  await openClassPage(page)
+  await page.route(
+    url => /\/bookings\/[^/]+\/status$/.test(url.pathname),
+    route =>
+      route.request().method() === 'POST'
+        ? route.fulfill({
+            status: 409,
+            contentType: 'application/json',
+            headers: { 'access-control-allow-origin': route.request().headers().origin ?? '*', vary: 'Origin' },
+            body: JSON.stringify({ error: 'status_changed', message: 'Someone else changed this.' }),
+          })
+        : route.fallback(),
+  )
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 700 })
+    const last = rows(page).last()
+    const status = last.getByRole('combobox')
+    await status.scrollIntoViewIfNeeded()
+    await status.focus()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    const error = page.getByTestId('attendance-error')
+    await expect(error).toContainText('Someone else changed this.')
+    await expect(status).toBeFocused()
+    const [row, said] = [(await last.boundingBox())!, (await error.boundingBox())!]
+    expect(said.y - (row.y + row.height), `${width}px`).toBeLessThan(20)
+    expect(said.y).toBeGreaterThanOrEqual(row.y + row.height)
+  }
 })
 
 test('CHK-106 on a phone a class whose clients fit one page shows how many there are and Add; a longer one, or one with a waitlist, keeps Search and the filters', async ({
@@ -543,15 +624,22 @@ test('CHK-97 an instructor has the same list and pages without a client’s emai
   await openClassPage(page, 'instructor')
   await expectNothingCutOff(page)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await expect(page.getByRole('columnheader').locator('visible=true')).toHaveText(['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Status', 'Updated'])
+  await expect(page.getByRole('columnheader').locator('visible=true')).toHaveText(COLUMNS)
   await page.getByRole('tab', { name: 'Details' }).click()
   await expect(page.getByText('Accepts', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0)
 
   await openAttendancePage(page, request, 'instructor')
-  const panel = await openPanel(page, 'Cleo Marsh')
-  await expect(panel.getByRole('term')).toHaveText(['Status', 'Package', 'Left', 'Expires', 'Booking code', 'Visits', 'Updated'])
-  await expect(panel.getByRole('link')).toHaveCount(0)
-  await expect(panel.getByRole('button', { name: 'Change package' })).toHaveCount(0)
-  await expect(panel.getByRole('button', { name: 'History' })).toBeVisible()
+  const list = page.getByTestId('client-list')
+  const nothingOfAnAdmins = async () => {
+    await expect(list.getByRole('link')).toHaveCount(0)
+    await expect(list.getByText('@')).toHaveCount(0)
+    await expect(list.getByRole('button', { name: 'Change package' })).toHaveCount(0)
+  }
+  await expect(cellOf(rowOf(page, 'Cleo Marsh'), 'Package')).toHaveText(studio().catalogue.packageName)
+  await nothingOfAnAdmins()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const details = await openDetails(page, 'Cleo Marsh')
+  await expect(details.getByRole('term')).toHaveText(['Package', 'Left', 'Expires', 'Booking code', 'Visits', 'Method', 'Updated'])
+  await nothingOfAnAdmins()
 })

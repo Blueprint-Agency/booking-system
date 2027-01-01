@@ -1,7 +1,7 @@
 "use client";
 // Change package: which of a member's packages pays for one class. An Admin
-// opens it from the client's details (`client-panel.tsx`), and it holds the
-// whole of it: what pays now, the choice, what the change would do, and why.
+// opens it from the package on the client's row (`client-list.tsx`), and it holds
+// the whole of it: what pays now, the choice, what the change would do, and why.
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";

@@ -8,7 +8,6 @@ import {
   memberSearchNotice,
   offersAddMember,
   packagePick,
-  seatTag,
   seatsSummary,
   sourceBadge,
   staffBookingRefusal,
@@ -52,12 +51,6 @@ test("SEAT-07 cancelling a class counts everyone booked but the no-shows, whose 
 test("CPS-05 a ClassPass booking carries a ClassPass badge; a direct booking carries none", () => {
   assert.strictEqual(sourceBadge("classpass"), "ClassPass");
   assert.strictEqual(sourceBadge("direct"), null);
-});
-
-test("roster rows tag buffer and overbook seats; an online seat carries no tag", () => {
-  assert.strictEqual(seatTag("online"), null);
-  assert.strictEqual(seatTag("buffer"), "Buffer");
-  assert.strictEqual(seatTag("overbook"), "Overbook");
 });
 
 test("SEAT-01 Add member's confirmation names the seat the booking took", () => {
