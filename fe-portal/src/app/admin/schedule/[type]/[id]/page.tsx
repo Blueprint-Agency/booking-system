@@ -1059,7 +1059,7 @@ function CorporateDetail({ id }: { id: string }) {
         />
       )}
       <div className="grid gap-3 sm:grid-cols-3">
-        <Stat label="Customer" value={data.client_name} />
+        <Stat label="Customer" value={data.client_name} name />
         <Stat
           label="Supporting instructors"
           value={
@@ -1075,7 +1075,7 @@ function CorporateDetail({ id }: { id: string }) {
               : undefined
           }
         />
-        <Stat label="Room" value={roomName} sub={locationName} />
+        <Stat label="Room" value={roomName} sub={locationName} name />
       </div>
       <CorporateEditor
         session={data}
