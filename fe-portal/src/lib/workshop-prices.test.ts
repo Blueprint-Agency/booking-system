@@ -52,8 +52,10 @@ test("WSP-77 a tier reads its price, Free at 0, what lowered it and until when, 
   assert.equal(tierPrice("120.00"), "S$120");
   assert.equal(tierPrice("112.50"), "S$112.50");
   assert.equal(tierPrice("0.00"), "Free");
-  assert.equal(reductionText(SG, { by: "early_bird", until: "2027-01-05T10:00:00Z" }), "Early bird until 5 Jan, 6:00pm");
+  const now = "2027-01-02T00:00:00Z";
+  assert.equal(reductionText(SG, { by: "early_bird", until: "2027-01-05T10:00:00Z" }, now), "Early bird until 5 Jan, 6:00pm");
   // The last second of 5 January in Singapore.
-  assert.equal(reductionText(SG, { by: "promotion", until: "2027-01-05T15:59:59Z" }), "Promotion until 5 Jan");
+  assert.equal(reductionText(SG, { by: "promotion", until: "2027-01-05T15:59:59Z" }, now), "Promotion until 5 Jan");
+  assert.equal(reductionText(SG, { by: "promotion", until: "2028-01-05T15:59:59Z" }, now), "Promotion until 5 Jan 2028");
   assert.deepEqual([0, 1, 8].map(placesText), ["Full", "1 place left", "8 places left"]);
 });

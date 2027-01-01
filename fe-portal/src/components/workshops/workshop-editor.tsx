@@ -301,12 +301,19 @@ export function WorkshopEditor({
 
   // Opened at its prices ("Edit prices"). The browser looked for the section
   // before the workshop had loaded, so it is brought into view here, and again
-  // once the attendees above it have.
+  // once the attendees above it have, unless the admin is already moving about.
   const pricing = useRef<HTMLDivElement>(null);
+  const moving = useRef(false);
   const showPricing = useCallback(() => {
-    if (window.location.hash === `#${PRICING_ANCHOR}`) pricing.current?.scrollIntoView();
+    if (!moving.current && window.location.hash === `#${PRICING_ANCHOR}`) pricing.current?.scrollIntoView();
   }, []);
-  useEffect(showPricing, [showPricing]);
+  useEffect(() => {
+    showPricing();
+    const moved = () => (moving.current = true);
+    const signs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    signs.forEach((sign) => window.addEventListener(sign, moved, { passive: true }));
+    return () => signs.forEach((sign) => window.removeEventListener(sign, moved));
+  }, [showPricing]);
 
   // The locations, instructors or rooms could not be read: the form says so
   // instead of drawing empty selects, "Unknown" coaches and "No rooms".
@@ -497,7 +504,7 @@ export function WorkshopEditor({
                 </Button>
               )
             ) : (
-              // Opened straight from the timetable, the editor is where a cancelled workshop says so.
+              // A workshop has no page of its own, so the editor is where a cancelled workshop says so.
               <StatusBadge status="cancelled" />
             )
           }

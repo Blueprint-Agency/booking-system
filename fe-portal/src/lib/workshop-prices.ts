@@ -97,9 +97,14 @@ export function workshopDates(timezone: string, w: Pick<PricedWorkshop, "starts_
 
 export const tierPrice = (sgd: string) => (Number(sgd) === 0 ? "Free" : formatSgd(Number(sgd)));
 
-/** An early bird ends at a time of day; a Promotion runs to the end of its last day. */
-export function reductionText(timezone: string, r: NonNullable<PricedTier["reduction"]>): string {
-  const day = formatDate(timezone, r.until, "d MMM");
+/** An early bird ends at a time of day; a Promotion runs to the end of its last day. The year only when it isn't this one. */
+export function reductionText(
+  timezone: string,
+  r: NonNullable<PricedTier["reduction"]>,
+  now: string = new Date().toISOString(),
+): string {
+  const thisYear = formatDate(timezone, r.until, "yyyy") === formatDate(timezone, now, "yyyy");
+  const day = formatDate(timezone, r.until, thisYear ? "d MMM" : "d MMM yyyy");
   return r.by === "early_bird" ? `Early bird until ${day}, ${formatTime(timezone, r.until)}` : `Promotion until ${day}`;
 }
 

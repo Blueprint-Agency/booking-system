@@ -17,6 +17,7 @@ import {
 import { Link } from "@/components/ui/link";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
+import { answeredElsewhere } from "@/lib/failed-read";
 import { cn } from "@/lib/utils";
 import { PRICING_ANCHOR } from "@/lib/workshop-form";
 import {
@@ -91,8 +92,9 @@ function WorkshopPriceList() {
         setFailed(false);
         setAnswered(asked);
       },
-      () => {
-        if (cancelled) return;
+      (err) => {
+        if (cancelled || answeredElsewhere(err)) return;
+        setResult(null);
         setFailed(true);
         setAnswered(asked);
       },
