@@ -2,9 +2,17 @@ import { Hono } from 'hono'
 import { zValidator } from '@hono/zod-validator'
 import type { z } from 'zod'
 import { staffBookClass, staffPackagesForClass } from '../../services/bookings/book'
+import { searchMembersForClass } from '../../services/bookings/class-members'
 import type { StaffRole } from '../../services/waitlist/staff'
 import { tenantId } from '../../middleware/tenant'
-import { staffBookingJson, staffBookingSchema, staffPackagesJson, staffPackagesQuery } from './class-seats'
+import {
+  classMembersJson,
+  classMembersQuery,
+  staffBookingJson,
+  staffBookingSchema,
+  staffPackagesJson,
+  staffPackagesQuery,
+} from './class-seats'
 import { idParam } from './parse'
 import type { Surface } from './surface'
 
@@ -15,6 +23,9 @@ import type { Surface } from './surface'
  * Admin and the Instructor portal. The role is the mount's, never the body's;
  * an Instructor reaches only the classes they teach (the service checks).
  *
+ *   GET  /classes/:id/members   — Add member's search: members matching `q`,
+ *                                 each with whether they are on the class and
+ *                                 what would pay, or why nothing can.
  *   GET  /classes/:id/packages  — the member's class packages for this class,
  *                                 each Eligible or with its reason: what Add
  *                                 member's package select lists.
@@ -38,6 +49,15 @@ const SURFACES: Record<
 export function classBookingRoutes(surface: Surface) {
   const { role, overbook } = SURFACES[surface]
   return new Hono()
+    .get('/classes/:id/members', zValidator('param', idParam), zValidator('query', classMembersQuery), async c => {
+      const res = await searchMembersForClass(tenantId(c), {
+        classId: c.req.valid('param').id,
+        q: c.req.valid('query').q,
+        role,
+        actorStaffId: c.get('staffUserId'), // never from the query
+      })
+      return c.json(classMembersJson(res, { admin: role === 'admin' }))
+    })
     .get('/classes/:id/packages', zValidator('param', idParam), zValidator('query', staffPackagesQuery), async c => {
       const { id } = c.req.valid('param')
       const res = await staffPackagesForClass(tenantId(c), {
