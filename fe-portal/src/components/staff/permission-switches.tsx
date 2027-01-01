@@ -31,7 +31,8 @@ export function PermissionSwitches({
   }
 
   return (
-    <div className={compact ? "flex flex-wrap gap-x-4 gap-y-1" : "space-y-2"}>
+    // Far enough apart on a touch screen that one switch's hit area never covers the next's.
+    <div className={compact ? "flex flex-wrap gap-x-4 gap-y-1 pointer-coarse:gap-y-7" : "space-y-2"}>
       {INSTRUCTOR_PERMISSIONS.map(key => {
         const id = `${idPrefix}-${key}`;
         return (

@@ -383,13 +383,13 @@ function CustomersList() {
                   >
                     <Avatar name={c.name} src={c.photo_url} size={36} />
                     <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="truncate font-medium text-ink">{c.name}</span>
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="min-w-0 break-words font-medium text-ink">{c.name}</span>
                         <span className="shrink-0">
                           <StatusCell client={c} showTrials={showTrials} />
                         </span>
                       </div>
-                      <div className="truncate text-xs text-muted">{c.email}</div>
+                      <div className="break-words text-xs text-muted">{c.email}</div>
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
                         <span className="tabular-nums">{c.phone || "—"}</span>
                         {showTrials && (
@@ -398,7 +398,10 @@ function CustomersList() {
                           </span>
                         )}
                         <span>
-                          {showTrials ? trialStarted(timezone, c) : formatDate(timezone, c.joined_at, "d MMM yyyy")}
+                          {/* Its column says which date it is; here the line has to. */}
+                          {showTrials
+                            ? `Trial ${trialStarted(timezone, c)}`
+                            : `Joined ${formatDate(timezone, c.joined_at, "d MMM yyyy")}`}
                         </span>
                       </div>
                     </div>
@@ -441,7 +444,7 @@ function CustomersList() {
                       <td className="px-5 py-3">
                         <Link
                           href={`/admin/customers/${c.id}`}
-                          className="flex min-w-0 max-w-[22rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="pointer-coarse:min-h-tap flex min-w-0 max-w-[22rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           <Avatar name={c.name} src={c.photo_url} size={32} />
                           <div className="min-w-0">

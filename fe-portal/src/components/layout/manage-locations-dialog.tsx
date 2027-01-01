@@ -56,7 +56,7 @@ export function ManageLocationsDialog({ onClose }: { onClose: () => void }) {
                     <span className="min-w-0 break-words font-medium">{loc.name}</span>
                     {loc.archivedAt && <Badge tone="neutral">Archived</Badge>}
                   </div>
-                  <div className="truncate text-xs text-muted">{loc.address}</div>
+                  <div className="break-words text-xs text-muted sm:truncate">{loc.address}</div>
                 </div>
                 <div className="ml-auto flex shrink-0 flex-wrap justify-end gap-1">
                   <Button size="sm" variant="ghost" onClick={() => setEditing(loc)}>

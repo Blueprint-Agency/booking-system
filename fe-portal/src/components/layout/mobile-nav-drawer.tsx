@@ -69,7 +69,7 @@ function Drawer({ brand, top, children, onClose }: NavContents & { onClose: () =
         aria-modal="true"
         aria-label="Menu"
         tabIndex={-1}
-        className="absolute left-0 top-0 bottom-0 flex w-[280px] max-w-[85vw] flex-col bg-card shadow-modal outline-none"
+        className="absolute left-0 top-0 bottom-0 flex w-[280px] max-w-[85vw] flex-col bg-card pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] shadow-modal outline-none"
       >
         <div className="flex items-center justify-between border-b border-border pr-2">
           {brand}
@@ -77,7 +77,7 @@ function Drawer({ brand, top, children, onClose }: NavContents & { onClose: () =
             type="button"
             onClick={onClose}
             aria-label="Close menu"
-            className="rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink"
+            className="inline-flex items-center justify-center rounded-md p-2.5 text-muted hover:bg-paper hover:text-ink"
           >
             <X className="h-5 w-5" />
           </button>

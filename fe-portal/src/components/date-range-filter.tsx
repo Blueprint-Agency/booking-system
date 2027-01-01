@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { showChip } from "@/components/ui/filter-chips";
 import { dropDrafts, noDrafts, shownDay, typeDay } from "@/lib/date-range-draft";
 import { presetRange, sameRange, type DateRange, type PresetKey } from "@/lib/date-range";
 import { EARLIEST_DATE, LATEST_DATE } from "@/lib/formatters";
@@ -57,12 +58,15 @@ export function DateRangeFilter({
   return (
     <div className="space-y-2">
       <span className="block text-xs font-medium text-muted">Period</span>
-      <div className="flex flex-wrap gap-1.5 text-xs">
+      {/* One row that scrolls sideways on a phone, as `FilterChips`: ten chips wrapped took a
+          third of the screen. The margin and padding give the focus ring room in the scroll area. */}
+      <div className="no-scrollbar flex flex-wrap gap-1.5 text-xs max-sm:-mx-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-1 max-sm:py-0.5">
         {PRESETS.map((p) => {
           const active = activeKey === p.key;
           return (
             <button
               key={p.key}
+              ref={active ? showChip : undefined}
               type="button"
               aria-pressed={active}
               onClick={() => {
@@ -70,7 +74,7 @@ export function DateRangeFilter({
                 setDrafts(dropDrafts(value));
                 onChange(presetRange(timezone, p.key));
               }}
-              className={`min-h-9 rounded-full px-3 py-1.5 font-medium transition sm:min-h-0 ${
+              className={`min-h-9 shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 font-medium transition sm:min-h-0 ${
                 active
                   ? "bg-accent text-white"
                   : "bg-paper text-muted hover:text-ink"
@@ -84,8 +88,9 @@ export function DateRangeFilter({
           type="button"
           aria-pressed={isCustom}
           aria-expanded={showDates}
+          ref={isCustom ? showChip : undefined}
           onClick={() => setCustomOpen(true)}
-          className={`min-h-9 rounded-full px-3 py-1.5 font-medium transition sm:min-h-0 ${
+          className={`min-h-9 shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 font-medium transition sm:min-h-0 ${
             isCustom ? "bg-accent text-white" : "bg-paper text-muted hover:text-ink"
           }`}
         >

@@ -35,7 +35,7 @@ export default function GlobalError({
             <button
               type="button"
               onClick={() => retry()}
-              className="mt-6 inline-flex h-10 items-center justify-center rounded-lg bg-accent px-5 text-sm font-medium text-white transition-colors hover:bg-accent-deep"
+              className="mt-6 inline-flex h-10 pointer-coarse:min-h-tap items-center justify-center rounded-lg bg-accent px-5 text-sm font-medium text-white transition-colors hover:bg-accent-deep"
             >
               Try again
             </button>

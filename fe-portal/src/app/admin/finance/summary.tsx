@@ -28,7 +28,7 @@ import { ticketHref } from "@/lib/workshop-places";
 export const CARD = "min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-soft";
 const TITLE = "text-base font-semibold text-ink";
 const ACTION =
-  "inline-flex min-h-9 shrink-0 items-center gap-1 rounded-md text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+  "inline-flex min-h-9 pointer-coarse:min-h-tap shrink-0 items-center gap-1 rounded-md text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 export function Summary({
   overview,
@@ -367,6 +367,8 @@ function Trend({ row }: { row: ClassPopularity & { previous: number } }) {
     >
       <Icon aria-hidden className="h-3 w-3" />
       {delta === 0 ? "level" : `${delta > 0 ? "+" : "−"}${Math.abs(delta)}`}
+      {/* The tooltip's figure, where nothing hovers. */}
+      {delta !== 0 && <span className="hidden text-muted pointer-coarse:inline">from {row.previous}</span>}
     </span>
   );
 }

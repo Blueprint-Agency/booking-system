@@ -198,21 +198,23 @@ export function ScheduleFromCorporateRequestDialog({
               options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
             />
           </div>
-          <div className="space-y-1.5">
-            <Label>Start time</Label>
-            <Input
-              type="time"
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-            />
-          </div>
-          <div className="space-y-1.5">
-            <Label>End time</Label>
-            <Input
-              type="time"
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-            />
+          <div className="grid grid-cols-2 gap-3 sm:contents">
+            <div className="space-y-1.5">
+              <Label>Start time</Label>
+              <Input
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>End time</Label>
+              <Input
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+              />
+            </div>
           </div>
         </div>
 
@@ -276,7 +278,8 @@ export function ScheduleFromCorporateRequestDialog({
 
         <div className="space-y-1.5">
           <Label>Supporting instructors</Label>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Far enough apart on a touch screen that one × never answers for the next. */}
+          <div className="flex flex-wrap items-center gap-2 pointer-coarse:gap-4">
             {supportingInstructorIds.map((sid) => {
               const name =
                 instructors.find((i) => i.id === sid)?.name ?? "Unknown";
@@ -288,12 +291,13 @@ export function ScheduleFromCorporateRequestDialog({
                   {name}
                   <button
                     type="button"
+                    data-compact
                     onClick={() =>
                       setSupportingInstructorIds((prev) =>
                         prev.filter((x) => x !== sid),
                       )
                     }
-                    className="-my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink"
+                    className="tap-area -my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink"
                     aria-label={`Remove ${name}`}
                   >
                     ×

@@ -190,7 +190,7 @@ function WorkshopCard({ workshop, list }: { workshop: PricedWorkshop; list: Work
       <h2 className="break-words text-base font-semibold text-ink">
         <Link
           href={href}
-          className="rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="tap-area rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           {workshop.name}
         </Link>

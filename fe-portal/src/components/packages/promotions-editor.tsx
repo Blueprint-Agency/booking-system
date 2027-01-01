@@ -19,10 +19,13 @@ export function PromotionsEditor({
   basePriceSgd,
   value,
   onChange,
+  titled = true,
 }: {
   basePriceSgd: number;
   value: Promotion[];
   onChange: (next: Promotion[]) => void;
+  /** False in a section already headed "Promotions". */
+  titled?: boolean;
 }) {
   const timezone = useStudioZone();
   function add() {
@@ -58,7 +61,7 @@ export function PromotionsEditor({
 
   return (
     <div className="space-y-3">
-      <div className="text-xs font-semibold uppercase tracking-wider text-muted">Promotions</div>
+      {titled && <div className="text-xs font-semibold uppercase tracking-wider text-muted">Promotions</div>}
       {value.length === 0 && (
         <div className="text-xs text-muted">No promotions.</div>
       )}
@@ -91,7 +94,7 @@ export function PromotionsEditor({
             <button
               type="button"
               onClick={() => remove(p.id)}
-              className="shrink-0 rounded p-2.5 text-muted hover:text-error"
+              className="inline-flex shrink-0 items-center justify-center rounded p-2.5 text-muted hover:text-error"
               aria-label="Remove promotion"
             >
               <Trash2 className="h-4 w-4" />

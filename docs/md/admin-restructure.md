@@ -69,6 +69,8 @@ Every staff page looks and measures the same, from a phone to a wide monitor:
 - **Full width.** The shell's padding is the only margin: a page never sets a width of its own (`page-layout.test.ts` holds it to that). What fills the width is the layout inside: cards in a `CardGrid` (as many to a row as fit), lists with columns from `lg` (`ListHeader`), forms in `FormSection`s (the name beside the fields) with their fields in a `FieldGrid`. No text box runs the width of the screen.
 - **No descriptions.** A page is its title and its actions, and a section its title: labels, column names and empty states have to say what a thing is. What stays is a hint under one field, where the label can't carry it (a unit, what blank means), and what a dialog's action will do before it is done.
 - **One look for each part:** `FilterChips` for a list's filter, `Tabs` for Active and Archived, `EmptyState` for a list with nothing in it.
+- **A thumb can hit it.** On a touch screen, whatever its width, every button and typed field is at least 44px and every typed field is set at 16px or more, so focusing one never zooms an iPhone. `globals.css` floors them in one place (the 90% root makes `h-10` 36px); a mouse keeps the compact sizes. A link drawn as a button takes `pointer-coarse:min-h-tap`, a name in a line of text `tap-area`.
+- **Nothing is missing on a phone.** A list that drops its columns says what they said on the row itself: a transaction its type and how it was paid, a receipt its kind and the member's email, a customer when they joined. Names, titles and emails wrap rather than being cut, since a phone has no hover to read the rest with.
 
 ### Dropdowns
 
