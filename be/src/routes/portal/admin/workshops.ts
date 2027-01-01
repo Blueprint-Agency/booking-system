@@ -7,6 +7,7 @@ import * as tiersSvc from '../../../services/workshops/tiers'
 import * as scheduleSvc from '../../../services/workshops/schedule'
 import * as cancelSvc from '../../../services/workshops/cancel'
 import { getWorkshopAttendees, workshopAttendeesJson } from '../../../services/workshops/attendees'
+import { listWorkshopPrices, PRICE_LIST_VIEWS, type PricedWorkshop } from '../../../services/workshops/price-list'
 import { firstPay, payEdits } from '../../../services/payroll/history'
 import { workshopDescription } from '../../../services/workshops/description'
 import { tenantId } from '../../../middleware/tenant'
@@ -125,6 +126,12 @@ const scheduleSchema = z.object({
 
 const listQuery = z.object({ lifecycle: lifecycleEnum.optional() })
 
+const priceListQuery = z.object({
+  view: z.enum(PRICE_LIST_VIEWS).default('upcoming'),
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  page_size: z.coerce.number().int().min(1).max(100).default(25),
+})
+
 const replacePromotionsSchema = z.object({ promotions: promotionsField })
 
 function toScheduleInput(body: z.infer<typeof scheduleSchema>) {
@@ -219,6 +226,25 @@ function tierRow(t: tiersSvc.TierWithDays) {
   }
 }
 
+function pricedWorkshopRow(w: PricedWorkshop) {
+  return {
+    id: w.id,
+    name: w.name,
+    location_name: w.locationName,
+    starts_at: w.startsAt,
+    ends_at: w.endsAt,
+    days_count: w.daysCount,
+    tiers: w.tiers.map(t => ({
+      id: t.id,
+      name: t.name,
+      regular_price_sgd: t.regularPriceSgd,
+      price_sgd: t.priceSgd,
+      reduction: t.reduction,
+      places_left: t.placesLeft,
+    })),
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Route table
 // ---------------------------------------------------------------------------
@@ -247,6 +273,22 @@ const app = new Hono()
           instructor_ids,
         }
       }),
+    })
+  })
+  // The Workshops & Retreats page. Ahead of `/:id`, which would take its name for an id.
+  .get('/price-list', zValidator('query', priceListQuery), async c => {
+    const q = c.req.valid('query')
+    const { workshops, counts } = await listWorkshopPrices(tenantId(c), {
+      view: q.view,
+      page: q.page,
+      pageSize: q.page_size,
+    })
+    return c.json({
+      workshops: workshops.map(pricedWorkshopRow),
+      counts,
+      total: counts[q.view],
+      page: q.page,
+      page_size: q.page_size,
     })
   })
   .get('/:id', zValidator('param', idParam), async c => {

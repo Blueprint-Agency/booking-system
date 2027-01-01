@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Save, Ban, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, FormSection, Input, Label, LoadFailure, namedOptions, PageHeader, SelectMenu, StatusBadge } from "@/components/ui";
@@ -21,7 +21,7 @@ import {
 } from "@/lib/catalog";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { refusalMessage } from "@/lib/refusal-message";
-import { dayFromApi, dayTimesOk, dayToApi, inferMode, workshopEnded } from "@/lib/workshop-form";
+import { dayFromApi, dayTimesOk, dayToApi, inferMode, PRICING_ANCHOR, workshopEnded } from "@/lib/workshop-form";
 import type { Slot } from "@/lib/schedule";
 import { workshopSaveError } from "@/lib/workshop-save-error";
 import { defaultWorkshopLocationId } from "@/lib/workshop-location";
@@ -299,6 +299,22 @@ export function WorkshopEditor({
 
   const isEdit = !!initial;
 
+  // Opened at its prices ("Edit prices"). The browser looked for the section
+  // before the workshop had loaded, so it is brought into view here, and again
+  // once the attendees above it have, unless the admin is already moving about.
+  const pricing = useRef<HTMLDivElement>(null);
+  const moving = useRef(false);
+  const showPricing = useCallback(() => {
+    if (!moving.current && window.location.hash === `#${PRICING_ANCHOR}`) pricing.current?.scrollIntoView();
+  }, []);
+  useEffect(() => {
+    showPricing();
+    const moved = () => (moving.current = true);
+    const signs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    signs.forEach((sign) => window.addEventListener(sign, moved, { passive: true }));
+    return () => signs.forEach((sign) => window.removeEventListener(sign, moved));
+  }, [showPricing]);
+
   // The locations, instructors or rooms could not be read: the form says so
   // instead of drawing empty selects, "Unknown" coaches and "No rooms".
   const [catalogFailed, setCatalogFailed] = useState(false);
@@ -488,14 +504,14 @@ export function WorkshopEditor({
                 </Button>
               )
             ) : (
-              // Opened straight from the timetable, the editor is where a cancelled workshop says so.
+              // A workshop has no page of its own, so the editor is where a cancelled workshop says so.
               <StatusBadge status="cancelled" />
             )
           }
         />
       </div>
 
-      {initial && <AdminWorkshopAttendees workshopId={initial.id} />}
+      {initial && <AdminWorkshopAttendees workshopId={initial.id} onShown={showPricing} />}
 
       <Section title="Basics" step="1">
         {catalogFailed && (
@@ -632,14 +648,17 @@ export function WorkshopEditor({
         />
       </Section>
 
-      <Section title="Pricing tiers" step="3">
-        <WorkshopTiersEditor
-          workshopId={initial?.id ?? "new"}
-          days={days}
-          tiers={tiers}
-          onChange={setTiers}
-        />
-      </Section>
+      {/* The margin clears the sticky top bar. */}
+      <div id={PRICING_ANCHOR} ref={pricing} className="scroll-mt-20">
+        <Section title="Pricing tiers" step="3">
+          <WorkshopTiersEditor
+            workshopId={initial?.id ?? "new"}
+            days={days}
+            tiers={tiers}
+            onChange={setTiers}
+          />
+        </Section>
+      </div>
 
       <Section title="Promotions" step="4">
         <PromotionsEditor

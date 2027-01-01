@@ -12,6 +12,9 @@ import { daysBetween, localClock, localDate } from "./studio-time";
 
 export type WorkshopMode = "range" | "individual";
 
+/** The editor's Pricing tiers section, as a link's `#…`. */
+export const PRICING_ANCHOR = "pricing";
+
 /** One consecutive run of days is a Date range; anything with a gap is Individual dates. */
 export function inferMode(days: WorkshopDay[]): WorkshopMode {
   if (days.length <= 1) return "range";
