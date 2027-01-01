@@ -276,7 +276,7 @@ function BookingRow({
       <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
         <Link
           href={`/admin/customers/${b.client.id}`}
-          className={`flex items-center break-words font-medium hover:text-accent pointer-coarse:min-h-tap sm:block sm:truncate ${cancelled ? "text-muted line-through" : "text-ink"}`}
+          className={`flex items-center wrap-anywhere font-medium hover:text-accent pointer-coarse:min-h-tap sm:block sm:truncate ${cancelled ? "text-muted line-through" : "text-ink"}`}
         >
           {name}
         </Link>
@@ -288,7 +288,7 @@ function BookingRow({
           {b.class.location_name && ` · ${b.class.location_name}`}
         </Link>
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 sm:shrink-0 sm:flex-nowrap">
         {b.seat === "overbook" && !cancelled && <Badge tone="warning">Overbook seat</Badge>}
         {status.detail && <span className="text-xs tabular-nums text-muted">{status.detail}</span>}
         {(waitlisted || status.label !== "Confirmed") && <Badge tone={status.tone}>{status.label}</Badge>}

@@ -469,7 +469,7 @@ function Bar({
         dimmed && "opacity-25",
       )}
     >
-      <span className={cn("flex min-w-0 items-center gap-1", view === "week" && "text-xs font-semibold")}>
+      <span className={cn("flex min-w-0 items-center gap-1", view === "week" && "text-xs font-semibold pointer-coarse:hidden")}>
         {/* Only ever on a row whose detail this viewer may see. */}
         {e.detail?.over_cap && (
           <span aria-label="Breaches a leave conflict or the study leave cap">⚠️</span>
@@ -479,7 +479,13 @@ function Bar({
         {half && <span className="shrink-0 text-[11px] font-medium text-ink/75">{half}</span>}
       </span>
       {view === "week" && detailLine && (
-        <span className="truncate text-xs text-ink/75">{detailLine}</span>
+        <span className="truncate text-xs text-ink/75 pointer-coarse:hidden">{detailLine}</span>
+      )}
+      {/* No hover on a touch screen, so the week writes the tooltip out. A date in the month opens its week. */}
+      {view === "week" && (
+        <span className="hidden whitespace-pre-line first-line:font-semibold first-line:text-ink wrap-anywhere text-xs text-ink/75 pointer-coarse:block">
+          {tooltip(e)}
+        </span>
       )}
       <span className="sr-only">
         {`, ${pending ? "pending" : "approved"}, ${formatLeaveDayRange(e.start_date, e.end_date)}`}

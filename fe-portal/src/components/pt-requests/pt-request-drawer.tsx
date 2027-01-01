@@ -38,7 +38,7 @@ export function PtRequestDrawer({
   const panel = useRef<HTMLDivElement>(null);
   useModalFocus(panel, { onEscape: onClose });
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
+    <div className="fixed inset-0 z-40 flex justify-end pr-[env(safe-area-inset-right)]">
       <div className="absolute inset-0 bg-black/30" onClick={onClose} aria-hidden="true" />
       <div
         ref={panel}
@@ -132,7 +132,7 @@ export function PtRequestDrawer({
               </div>
               <Link
                 href={`/admin/schedule/pt/${request.session.id}`}
-                className="mt-1 inline-block text-xs text-accent hover:underline"
+                className="tap-area mt-1 inline-block text-xs text-accent hover:underline"
               >
                 Open session
               </Link>

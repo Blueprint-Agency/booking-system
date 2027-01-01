@@ -173,14 +173,14 @@
 }
 
 /* A name in a line of text, or a date in a grid: it stays the size it is, and
-   answers a touch 13px past its edge. */
+   answers a touch 14px past its edge. */
 @utility tap-area {
   @media (pointer: coarse) {
     position: relative;
     &::after {
       content: "";
       position: absolute;
-      inset: -13px;
+      inset: -14px;
     }
   }
 }

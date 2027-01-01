@@ -671,7 +671,7 @@ function StaffView() {
           description={
             stillAssigned
               ? `${archiveTarget.name} can't be archived yet. Give each of these to someone else or cancel it, then try again.`
-              : `This will archive ${archiveTarget.name} (${archiveTarget.email}) and immediately sign them out. Their audit trail is preserved — this cannot be hard-deleted.`
+              : `${archiveTarget.name} (${archiveTarget.email}) is signed out straight away.`
           }
         >
           {stillAssigned && (
@@ -680,7 +680,7 @@ function StaffView() {
                 <li key={`${s.kind}-${s.id}`}>
                   <Link
                     href={assignedSessionHref(s)}
-                    className="flex flex-wrap items-baseline justify-between gap-x-3 px-3 py-2 text-sm hover:bg-warm"
+                    className="flex flex-wrap content-center items-baseline justify-between gap-x-3 px-3 py-2 text-sm hover:bg-warm pointer-coarse:min-h-tap"
                   >
                     <span className="min-w-0 break-words text-ink">{assignedSessionLabel(s)}</span>
                     <span className="text-xs text-muted">{formatDateTime(timezone, s.starts_at)}</span>

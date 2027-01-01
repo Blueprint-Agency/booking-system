@@ -65,7 +65,7 @@ function OpenDialog({
   return (
     <>
       {createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] animate-fade-in sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 animate-fade-in sm:p-4">
           <div className="absolute inset-0 bg-overlay" onClick={requestClose} aria-hidden="true" />
           <div
             ref={panel}
@@ -80,9 +80,10 @@ function OpenDialog({
               if (e.currentTarget.contains(e.target as Node)) setTouched(true);
             }}
             // dvh, not vh: on mobile Safari the URL bar eats into vh, so a vh-sized
-            // dialog puts its own footer under the browser chrome.
+            // dialog puts its own footer under the browser chrome. The inset comes off
+            // twice because the dialog is centred: once for each end.
             className={cn(
-              "relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col rounded-xl bg-card shadow-modal outline-none animate-fade-up sm:max-h-[calc(100dvh-2rem)]",
+              "relative flex max-h-[calc(100dvh-1.5rem-2*env(safe-area-inset-bottom))] w-full max-w-lg flex-col rounded-xl bg-card shadow-modal outline-none animate-fade-up sm:max-h-[calc(100dvh-2rem-2*env(safe-area-inset-bottom))]",
               className
             )}
           >

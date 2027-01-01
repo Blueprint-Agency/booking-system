@@ -367,6 +367,8 @@ function Trend({ row }: { row: ClassPopularity & { previous: number } }) {
     >
       <Icon aria-hidden className="h-3 w-3" />
       {delta === 0 ? "level" : `${delta > 0 ? "+" : "−"}${Math.abs(delta)}`}
+      {/* The tooltip's figure, where nothing hovers. */}
+      {delta !== 0 && <span className="hidden text-muted pointer-coarse:inline">from {row.previous}</span>}
     </span>
   );
 }

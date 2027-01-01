@@ -837,7 +837,8 @@ export default function ClientProfilePage({
                           showPastPackages && "rotate-90",
                         )}
                       />
-                      Past packages ({profile.past_packages.length})                    </button>
+                      Past packages ({profile.past_packages.length})
+                    </button>
                     {showPastPackages && (
                       <div className="border-t border-border">
                         <PackageList
@@ -1470,7 +1471,7 @@ function DetailsCard({ profile }: { profile: ApiProfile }) {
         {rows.map((r) => (
           <div key={r.label} className="flex items-baseline justify-between gap-3 py-1.5">
             <dt className="text-muted">{r.label}</dt>
-            <dd className="min-w-0 truncate text-right text-ink">{r.value}</dd>
+            <dd className="min-w-0 break-words text-right text-ink sm:truncate">{r.value}</dd>
           </div>
         ))}
       </dl>

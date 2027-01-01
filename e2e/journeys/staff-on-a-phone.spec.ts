@@ -45,8 +45,11 @@ const INSTRUCTOR_PAGES = ['schedule', 'check-in', 'pt-requests', 'payroll', 'lea
 function misfits(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const wrong: string[] = []
-    const sideways = document.documentElement.scrollWidth - document.documentElement.clientWidth
-    if (sideways > 0) wrong.push(`scrolls ${sideways}px sideways`)
+    // `main` scrolls on its own, so a page too wide for it never widens the document.
+    for (const el of [document.documentElement, document.querySelector('main')!]) {
+      const sideways = el.scrollWidth - el.clientWidth
+      if (sideways > 0) wrong.push(`${el.tagName} scrolls ${sideways}px sideways`)
+    }
     // A switch is as big as its row, and `data-compact` widens its own hit area.
     for (const el of document.querySelectorAll<HTMLElement>('button:not([role=switch], [data-compact])')) {
       const { width, height } = el.getBoundingClientRect()

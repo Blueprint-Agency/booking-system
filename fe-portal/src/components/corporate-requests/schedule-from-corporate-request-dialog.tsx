@@ -299,12 +299,13 @@ export function ScheduleFromCorporateRequestDialog({
                   {name}
                   <button
                     type="button"
+                    data-compact
                     onClick={() =>
                       setSupportingInstructorIds((prev) =>
                         prev.filter((x) => x !== sid),
                       )
                     }
-                    className="-my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink"
+                    className="tap-area -my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink"
                     aria-label={`Remove ${name}`}
                   >
                     ×

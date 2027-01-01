@@ -228,6 +228,7 @@ function PtRequestsView() {
             refreshAttention();
           }}
         />
-      )}    </div>
+      )}
+    </div>
   );
 }

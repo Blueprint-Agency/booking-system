@@ -1329,13 +1329,14 @@ function CorporateEditor({
                   {name}
                   <button
                     type="button"
+                    data-compact
                     disabled={cancelled || saving}
                     onClick={() =>
                       setSupportingInstructorIds((prev) =>
                         prev.filter((x) => x !== sid),
                       )
                     }
-                    className="-my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink disabled:opacity-50"
+                    className="tap-area -my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink disabled:opacity-50"
                     aria-label={`Remove ${name}`}
                   >
                     ×
