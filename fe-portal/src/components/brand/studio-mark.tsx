@@ -35,14 +35,14 @@ export function StudioMark({
   badge?: string;
 }) {
   const brand = useBrand();
-  const box = size === "auth" ? "h-10 w-10 text-base" : "h-8 w-8 text-[11px]";
+  const box = size === "auth" ? "h-10 w-10 text-base" : "h-8 w-8 text-label";
   const gradient =
     size === "auth"
       ? "bg-accent shadow-soft"
       : "bg-gradient-to-br from-accent to-accent-deep shadow-sm transition-transform group-hover:scale-105";
 
   const pill = badge ? (
-    <span className="rounded-full bg-card px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-muted">
+    <span className="rounded-full bg-card px-2 py-0.5 text-label font-semibold text-muted">
       {badge}
     </span>
   ) : null;
@@ -71,7 +71,7 @@ export function StudioMark({
         {studioInitials(brand.name)}
       </span>
       {size === "auth" ? (
-        <div className="flex items-center gap-2 text-lg font-semibold tracking-tight text-ink">
+        <div className="flex items-center gap-2 text-base font-semibold text-ink">
           {brand.name}
           {pill}
         </div>

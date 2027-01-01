@@ -40,8 +40,8 @@ export function MaintenanceGate({ children }: { children: React.ReactNode }) {
         <div className="flex flex-wrap items-center justify-center gap-3">
           <StudioMark size="auth" />
         </div>
-        <p className="mt-8 text-xs uppercase tracking-widest text-muted">Maintenance</p>
-        <h1 className="mt-3 text-2xl font-bold text-ink">{message}</h1>
+        <p className="mt-8 text-xs text-muted">Maintenance</p>
+        <h1 className="mt-1 text-title font-semibold text-ink">{message}</h1>
         <p className="mt-4 inline-flex items-center gap-2 text-sm text-muted">
           <span className="h-2 w-2 animate-pulse rounded-full bg-accent" aria-hidden />
           This page will come back by itself when we&apos;re done.

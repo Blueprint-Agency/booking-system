@@ -61,8 +61,8 @@ function UnknownZoneNotice({ name }: { name: string }) {
   return (
     <main className="flex min-h-dvh items-center justify-center px-6 py-16">
       <div className="max-w-md text-center" role="alert">
-        <p className="text-lg font-bold tracking-tight text-ink">{name}</p>
-        <h1 className="mt-6 text-2xl font-extrabold text-ink">This browser can&apos;t show the studio&apos;s times</h1>
+        <p className="text-base font-semibold text-ink">{name}</p>
+        <h1 className="mt-6 text-title font-semibold text-ink">This browser can&apos;t show the studio&apos;s times</h1>
         <p className="mt-2 text-sm text-muted">
           The studio&apos;s time zone is newer than this browser knows. Update your browser or open the portal in
           another one, and times will show as the studio keeps them.
