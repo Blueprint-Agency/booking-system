@@ -206,11 +206,6 @@ test("ADM-07 when the count of Unlimited Plans calling a location home cannot be
   const page = await adminPage(browser)
   try {
     const failing = await failRead(page, '/live-unlimited-count')
-    const asked: string[] = []
-    page.on('dialog', dialog => {
-      asked.push(dialog.message())
-      void dialog.dismiss()
-    })
     const archives: string[] = []
     page.on('request', req => {
       if (req.method() === 'POST' && req.url().endsWith('/archive')) archives.push(req.url())
@@ -219,10 +214,16 @@ test("ADM-07 when the count of Unlimited Plans calling a location home cannot be
     await page.goto(portalUrl('/admin/locations'))
     await page.getByRole('button', { name: 'Archive', exact: true }).first().click()
 
-    await expect.poll(() => asked.length).toBeGreaterThan(0)
-    expect(asked[0]).toMatch(/Couldn.t check whether any live Unlimited Plan calls/)
-    expect(asked[0]).toMatch(/Archive anyway\?$/)
+    const question = page.getByRole('dialog', { name: /^Archive .+\?$/ })
+    await expect(question).toHaveAccessibleDescription(
+      /^Couldn.t check whether any live Unlimited Plan calls .+ Archive anyway\?$/,
+    )
     expect(failing.served(), 'the journey served the 500 to the count').toBeGreaterThan(0)
+    await question.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(question).toHaveCount(0)
+    // Still active, and nothing was on its way.
+    await page.waitForLoadState('networkidle')
+    await expect(page.getByRole('button', { name: 'Archive', exact: true }).first()).toBeVisible()
     expect(archives, 'declining sent no archive request').toEqual([])
   } finally {
     await page.close()

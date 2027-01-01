@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Dialog, DialogFooter, Button, Input, Label } from "@/components/ui";
 import { locationSaveRefusal } from "@/lib/location-list";
+import { useBusy } from "@/lib/use-busy";
 import type { Location } from "@/types";
 
 export function LocationFormDialog({
@@ -17,27 +18,26 @@ export function LocationFormDialog({
   const [address, setAddress] = useState(location?.address ?? "");
   const [gmapsUrl, setGmapsUrl] = useState(location?.gmapsUrl ?? "");
   const [phone, setPhone] = useState(location?.phone ?? "");
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useBusy();
   const [refusal, setRefusal] = useState<string | null>(null);
 
-  async function handleSubmit(e: React.FormEvent) {
+  function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
-    setRefusal(null);
-    try {
-      await onSave({
-        id: location?.id ?? `loc-${Date.now().toString(36)}`,
-        name: name.trim(),
-        address: address.trim(),
-        gmapsUrl: gmapsUrl.trim(),
-        phone: phone.trim(),
-        archivedAt: location?.archivedAt ?? null,
-      });
-    } catch (err) {
-      setRefusal(locationSaveRefusal(err, "The location could not be saved. Try again."));
-    } finally {
-      setSaving(false);
-    }
+    void run(async () => {
+      setRefusal(null);
+      try {
+        await onSave({
+          id: location?.id ?? `loc-${Date.now().toString(36)}`,
+          name: name.trim(),
+          address: address.trim(),
+          gmapsUrl: gmapsUrl.trim(),
+          phone: phone.trim(),
+          archivedAt: location?.archivedAt ?? null,
+        });
+      } catch (err) {
+        setRefusal(locationSaveRefusal(err, "The location could not be saved. Try again."));
+      }
+    });
   }
 
   return (
@@ -100,7 +100,7 @@ export function LocationFormDialog({
             Cancel
           </Button>
           <Button type="submit" disabled={saving}>
-            {location ? "Save changes" : "Create"}
+            {location ? "Save changes" : "Add"}
           </Button>
         </DialogFooter>
       </form>
