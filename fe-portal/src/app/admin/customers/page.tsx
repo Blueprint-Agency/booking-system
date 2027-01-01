@@ -348,7 +348,7 @@ function CustomersList() {
           // does not jump under the admin's cursor.
           <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
             {/* Mobile cards */}
-            <ul className="divide-y divide-border sm:hidden">
+            <ul className="divide-y divide-border md:hidden">
               {rows.map((c) => (
                 <li key={c.id} className="flex items-center gap-2 pr-3 hover:bg-paper">
                   <Link
@@ -396,7 +396,7 @@ function CustomersList() {
             </ul>
 
             {/* Desktop table */}
-            <div className="hidden overflow-x-auto sm:block">
+            <div className="hidden overflow-x-auto md:block">
               {/* Tablet width still needs the scroll: min-w gives the wrapper
                   something to scroll rather than crushing the columns. */}
               <table className="w-full min-w-[720px]">

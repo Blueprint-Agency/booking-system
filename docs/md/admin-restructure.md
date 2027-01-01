@@ -664,7 +664,7 @@ Both admin and instructor can perform check-in (instructor scoped to own session
 - **A change moves nobody.** A row whose status changes, here or at another desk, stays where it is, with the keyboard on it, until the filter is pressed again or the order changes.
 - **Pages** of ten, "1–10 of 15" with arrows, only when there are more than ten. A filter, a search, another order or another class goes back to the first; a change of status or a refresh keeps the page.
 - **Order**: by name, the late cancels last. Pressing a heading sorts by it, and again turns it round.
-- **By the list's own width**, never scrolled sideways. From 930px its columns are **Client, Booking code, Package, Expires, Left, Status, Updated** (who and when). Under that Updated goes. Under 640px, a phone, a row is the name over "20 Group Classes, 6 left", or in red "Expires 4 Jan 2027" when that is soon or has passed, with Status at the right.
+- **By the list's own width**, never scrolled sideways. From 930px its columns are **Client, Booking code, Package, Expires, Left, Status, Updated** (who and when). Under that Updated goes. On a phone, a screen under 768px, a row is the name over "20 Group Classes, 6 left", or in red "Expires 4 Jan 2027" when that is soon or has passed, with Status at the right.
 - **The client's name opens their details**, from the right, or from the foot of a phone's screen: Status, Package, Left, Expires, and:
   - **Booking code** is the booking's own (`RT-XXXXXX`, the code under the member's QR), not a member number: the same member has another on their next class.
   - **Visits** is every class and private session the member has attended here, imported ones included. Workshops are not in it, as on My practice.

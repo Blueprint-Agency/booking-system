@@ -209,7 +209,7 @@ function ReceiptsList() {
         ) : (
           <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
             {/* Mobile cards */}
-            <ul className="divide-y divide-border sm:hidden">
+            <ul className="divide-y divide-border md:hidden">
               {rows.map((r) => (
                 <li key={r.id}>
                   <Link
@@ -233,7 +233,7 @@ function ReceiptsList() {
             </ul>
 
             {/* Desktop table */}
-            <div className="hidden overflow-x-auto sm:block">
+            <div className="hidden overflow-x-auto md:block">
               <table className="w-full min-w-[760px]">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted">

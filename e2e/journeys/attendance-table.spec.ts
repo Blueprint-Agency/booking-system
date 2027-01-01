@@ -9,7 +9,7 @@ import { adminHeaders, holdAdminSession, staffHeaders, studio, studioTimezone } 
  * (be/src/test/booking-status.test.ts).
  */
 
-/** The widths it is used at, a phone's first. At 690 the list is as narrow as it is with columns. */
+/** The widths it is used at, a phone's first. At 768 the list is as narrow as it is with columns. */
 const WIDTHS = [360, 390, 690, 768, 1024, 1280, 1440, 1600]
 
 /** One sign-in for the whole file: sign-ins are limited over every journey in the run. */

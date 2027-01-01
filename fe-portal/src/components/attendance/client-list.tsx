@@ -3,9 +3,10 @@
 // change. The one list, on the Attendance page and the class page, in both
 // portals. Everything else about a booking is in the panel its name opens.
 //
-// Sized by its own width (an `@container`), never the screen's: the sidebar
-// takes some of it. From 930px it has all seven columns; from 640px all but
-// Updated; below that, a phone, a row is the name over its package, and Status.
+// On a phone (a screen under `md`) a row is the name over its package, and
+// Status. Wider it is sized by its own width (an `@container`), since the sidebar
+// takes some of the screen's: from 930px all seven columns, from 640px all but
+// Updated.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
@@ -57,11 +58,11 @@ export interface ListSession {
 /** Every row is a grid of the same template, so the columns line up however long a name is. */
 const COLUMNS = cn(
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pl-4 pr-2",
-  "@[640px]:grid-cols-[minmax(0,1.3fr)_88px_minmax(0,1.2fr)_92px_70px_118px] md:px-6",
+  "md:@[640px]:grid-cols-[minmax(0,1.3fr)_88px_minmax(0,1.2fr)_92px_70px_118px] md:px-6",
   "@[930px]:grid-cols-[minmax(0,1.35fr)_96px_minmax(0,1.2fr)_96px_76px_124px_minmax(0,1fr)] @[930px]:gap-x-4",
 );
 /** Cells of their own only from the width named. */
-const WIDE = "hidden @[640px]:block";
+const WIDE = "hidden md:@[640px]:block";
 const WIDEST = "hidden @[930px]:block";
 
 export function ClientList({
@@ -417,7 +418,7 @@ function ClientRow({
       data-booking-id={row.booking_id}
       data-booking-code={row.code}
       data-status={row.status}
-      className={cn(COLUMNS, "min-h-[68px] border-b border-border/70 last:border-b-0 hover:bg-paper/60 @[640px]:min-h-[58px]")}
+      className={cn(COLUMNS, "min-h-[68px] border-b border-border/70 last:border-b-0 hover:bg-paper/60 md:@[640px]:min-h-[58px]")}
     >
       <td role="cell" className="relative min-w-0 self-stretch content-center py-2">
         {/* Its press reaches over the line under it: on a phone the whole left of the row opens the panel. */}
@@ -433,7 +434,7 @@ function ClientRow({
         </button>
         <span
           data-testid="client-package-line"
-          className={cn(CUT, "text-xs font-medium @[640px]:hidden", line.warn ? "text-error" : "text-muted")}
+          className={cn(CUT, "text-xs font-medium md:@[640px]:hidden", line.warn ? "text-error" : "text-muted")}
         >
           {line.text}
         </span>
@@ -444,7 +445,7 @@ function ClientRow({
       </td>
       <td role="cell" className={cn(WIDE, "min-w-0 whitespace-nowrap tabular-nums", expiry.warn && "font-semibold text-error")}>{expiry.text}</td>
       <td role="cell" className={cn(WIDE, "min-w-0 tabular-nums")}>{remainingText(row.package)}</td>
-      <td role="cell" className="min-w-0 @[640px]:-ml-2">{status}</td>
+      <td role="cell" className="min-w-0 md:@[640px]:-ml-2">{status}</td>
       <td role="cell" className={cn(WIDEST, "min-w-0 text-muted")}>
         {/* A long name is cut short before the time is. */}
         <span className="flex" title={updatedByText(timezone, row.change, startsAt)}>

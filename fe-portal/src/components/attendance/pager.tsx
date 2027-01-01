@@ -41,7 +41,7 @@ export function Pager({
     );
   };
   return (
-    <nav aria-label="Pages" className="flex items-center justify-center gap-2 border-t border-border px-4 py-2 @[640px]:justify-end" data-testid="client-pages">
+    <nav aria-label="Pages" className="flex items-center justify-center gap-2 border-t border-border px-4 py-2 md:justify-end" data-testid="client-pages">
       {arrow(page - 1, "Previous page", ChevronLeft)}
       <span role="status" className="text-xs tabular-nums text-muted">
         {shown.from}–{shown.to} of {total}
