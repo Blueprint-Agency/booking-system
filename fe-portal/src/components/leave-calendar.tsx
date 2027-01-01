@@ -487,7 +487,7 @@ function Bar({
           {tooltip(e)}
         </span>
       )}
-      <span className="sr-only">
+      <span className={cn("sr-only", view === "week" && "pointer-coarse:hidden")}>
         {`, ${pending ? "pending" : "approved"}, ${formatLeaveDayRange(e.start_date, e.end_date)}`}
       </span>
     </div>

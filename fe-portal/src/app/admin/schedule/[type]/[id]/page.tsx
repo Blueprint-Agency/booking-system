@@ -1283,7 +1283,8 @@ function CorporateEditor({
         </div>
         <div className="space-y-1.5">
           <Label>Supporting instructors</Label>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Far enough apart on a touch screen that one × never answers for the next. */}
+          <div className="flex flex-wrap items-center gap-2 pointer-coarse:gap-4">
             {supportingInstructorIds.map((sid) => {
               const name = instructors.find((i) => i.id === sid)?.name ?? "Unknown";
               return (

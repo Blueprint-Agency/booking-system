@@ -346,8 +346,8 @@ export function ScheduleFromRequestDialog({
             ))}
           </div>
         )}
-        {/* One column on a phone: two date/time inputs side by side in a
-            dialog that narrow clip their own values. */}
+        {/* One column on a phone, but for the two times: a date beside another
+            field in a dialog that narrow clips its own value. */}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>Date</Label>

@@ -887,7 +887,8 @@ function StaffRow({
       </div>
       {/* An Admin's row has none: the switches never gate an Admin. */}
       {staff.role === "instructor" && onPermissionsChange && (
-        <div className="basis-full sm:pl-12">
+        // Clear of View and Archive on a touch screen, where a switch answers 13px past its edge.
+        <div className="basis-full pointer-coarse:pt-2 sm:pl-12">
           <PermissionSwitches
             compact
             idPrefix={`perm-${staff.id}`}
