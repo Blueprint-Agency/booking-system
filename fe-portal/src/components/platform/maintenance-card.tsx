@@ -1,12 +1,23 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, EmptyState, Label, LoadFailure, StatusBadge, Textarea } from "@/components/ui";
+import {
+  Button,
+  confirmAction,
+  ContentLoading,
+  EmptyState,
+  FormSection,
+  Label,
+  LoadFailure,
+  Notice,
+  TableCard,
+  Textarea,
+} from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { getMaintenance, setMaintenance, type PlatformMaintenance } from "@/lib/platform";
+import { useBusy } from "@/lib/use-busy";
 
 /**
  * Maintenance mode's switch (be/CONTEXT.md § Maintenance mode). On, every
@@ -17,7 +28,7 @@ import { getMaintenance, setMaintenance, type PlatformMaintenance } from "@/lib/
 export function MaintenanceCard({ api }: { api: Api }) {
   const [state, setState] = useState<PlatformMaintenance | null>(null);
   const [message, setMessage] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useBusy();
   const [refused, setRefused] = useState(false);
   // The switch could not be read: said, with Try again, never a spinner that never ends.
   const [failed, setFailed] = useState(false);
@@ -42,70 +53,71 @@ export function MaintenanceCard({ api }: { api: Api }) {
     );
   }, [api, attempt]);
 
-  async function save(enabled: boolean) {
-    if (enabled && !state?.enabled && !window.confirm("Turn maintenance on? Every studio's member app and portal close until it is turned off.")) {
-      return;
-    }
-    setSaving(true);
-    try {
-      const m = await setMaintenance(api, { enabled, message: message.trim() });
-      setState(m);
-      setMessage(m.message);
-      toast.success(m.enabled ? "Maintenance is on." : "Maintenance is off.");
-    } catch {
-      toast.error("Could not change maintenance mode.");
-    } finally {
-      setSaving(false);
-    }
+  function save(enabled: boolean) {
+    return run(async () => {
+      if (
+        enabled &&
+        !state?.enabled &&
+        !(await confirmAction({
+          title: "Turn maintenance on?",
+          body: "Every studio's member app and portal close until it is turned off.",
+          action: "Turn maintenance on",
+        }))
+      ) {
+        return;
+      }
+      try {
+        const m = await setMaintenance(api, { enabled, message: message.trim() });
+        setState(m);
+        setMessage(m.message);
+        toast.success(m.enabled ? "Maintenance is on." : "Maintenance is off.");
+      } catch {
+        toast.error("Could not change maintenance mode.");
+      }
+    });
   }
 
-  if (refused) {
-    return <EmptyState title="Not available" description="This address isn’t available for your account." />;
-  }
-  if (!state && failed) {
-    return <LoadFailure what="the maintenance switch" onRetry={() => setAttempt(n => n + 1)} />;
-  }
+  if (refused) return <EmptyState title="This address isn’t available for your account." />;
   if (!state) {
-    return (
-      <div className="flex items-center gap-2 py-16 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Loading…
-      </div>
+    return failed ? (
+      <TableCard>
+        <LoadFailure what="the maintenance switch" onRetry={() => setAttempt(n => n + 1)} />
+      </TableCard>
+    ) : (
+      <ContentLoading label="Loading maintenance mode" />
     );
   }
   const blank = message.trim() === "";
 
   return (
-    <section className="mb-6 rounded-xl border border-border bg-white p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-medium text-ink">Maintenance mode</h2>
-        <StatusBadge status={state.enabled ? "suspended" : "active"} label={state.enabled ? "On" : "Off"} />
+    <FormSection title="Maintenance mode">
+      {state.enabled ? (
+        <Notice tone="red" role="status">
+          Maintenance is on. Every studio is closed and shows the message below. This page stays open.
+        </Notice>
+      ) : (
+        <p className="text-sm text-ink">
+          Maintenance is off. Turning it on closes every studio&apos;s member app and portal, showing the message below.
+          This page stays open.
+        </p>
+      )}
+      <div className="space-y-1.5">
+        <Label htmlFor="maintenance-message">Message</Label>
+        <Textarea
+          id="maintenance-message"
+          maxLength={500}
+          value={message}
+          onChange={e => setMessage(e.target.value)}
+        />
+        {state.updated_by && state.updated_at && (
+          <p className="break-words text-xs text-muted">
+            Last changed by {state.updated_by}, {new Date(state.updated_at).toLocaleString()}
+          </p>
+        )}
       </div>
-      <p className="mt-1 text-sm text-muted">
-        {state.enabled
-          ? "Every studio is closed and shows the message below. This page stays open."
-          : "Closes every studio's member app and portal, showing the message below. This page stays open."}
-        {state.updated_by && state.updated_at
-          ? ` Last changed by ${state.updated_by}, ${new Date(state.updated_at).toLocaleString()}.`
-          : ""}
-      </p>
-      <Label htmlFor="maintenance-message" className="mt-3 block">
-        Message
-      </Label>
-      <Textarea
-        id="maintenance-message"
-        className="mt-1"
-        maxLength={500}
-        value={message}
-        onChange={e => setMessage(e.target.value)}
-      />
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         {state.enabled ? (
           <>
-            <Button variant="primary" disabled={saving} onClick={() => void save(false)}>
-              {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-              Turn off
-            </Button>
             <Button
               variant="secondary"
               disabled={saving || blank || message.trim() === state.message}
@@ -113,14 +125,16 @@ export function MaintenanceCard({ api }: { api: Api }) {
             >
               Save message
             </Button>
+            <Button disabled={saving} onClick={() => void save(false)}>
+              Turn maintenance off
+            </Button>
           </>
         ) : (
           <Button variant="danger" disabled={saving || blank} onClick={() => void save(true)}>
-            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-            Turn on
+            Turn maintenance on
           </Button>
         )}
       </div>
-    </section>
+    </FormSection>
   );
 }

@@ -13,7 +13,7 @@ import {
   markAllReadLocally,
   markUpdateReadLocally,
   unreadCount,
-  updatesTabLabel,
+  updatesTabCount,
   type AttentionUpdate,
   bellLabel,
   bubbleText,
@@ -24,7 +24,7 @@ import {
   rowAge,
   showsDot,
   summaryUnchecked,
-  toDoTabLabel,
+  toDoTabCount,
   type AttentionSummary,
   locationFromHref,
   locationParam,
@@ -127,8 +127,8 @@ const update = (id: string, read_at: string | null = null): AttentionUpdate => (
 });
 
 test("ATN-149 the Updates tab: its label counts the unread, opening one or all marks them read in place, and an older page is appended without repeats", () => {
-  assert.equal(updatesTabLabel(0), "Updates");
-  assert.equal(updatesTabLabel(3), "Updates (3 new)");
+  assert.equal(updatesTabCount(0), undefined);
+  assert.equal(updatesTabCount(3), 3);
 
   const list = [update("a"), update("b"), update("c", "2026-10-26T00:00:00.000Z")];
   assert.equal(unreadCount(list), 2);
@@ -245,7 +245,7 @@ test("ADM-02 the bell is unchecked when the workspace in front has no summary an
 });
 
 test("ADM-02 the To do tab shows a count only when the summary loaded", () => {
-  assert.equal(toDoTabLabel(0), "To do (0)");
-  assert.equal(toDoTabLabel(4), "To do (4)");
-  assert.equal(toDoTabLabel(null), "To do");
+  assert.equal(toDoTabCount(0), 0);
+  assert.equal(toDoTabCount(4), 4);
+  assert.equal(toDoTabCount(null), undefined);
 });

@@ -1,6 +1,5 @@
 "use client";
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
@@ -121,12 +120,11 @@ export function InviteFirstAdminDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" disabled={!canSubmit}>
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            Send invitation
+            {submitting ? "Sending…" : "Send invitation"}
           </Button>
         </DialogFooter>
       </form>

@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Download, Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Notice } from "@/components/ui";
 import type { PlatformTenant } from "@/lib/platform";
 
 /**
@@ -67,20 +66,19 @@ export function ExportTenantDialog({ tenant, onOpenChange, onExport }: ExportTen
         </label>
 
         {withPasswords && (
-          <div role="note" className="rounded-lg border border-error/40 bg-error/5 p-3 text-sm text-ink">
+          <Notice tone="red" role="note">
             This file will hold every member&apos;s and staff member&apos;s password hash. Keep it private, delete it
             once it is restored, and do not keep it as a routine backup. The export is recorded in the
             studio&apos;s audit log.
-          </div>
+          </Notice>
         )}
 
         <DialogFooter>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="ghost"onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button type="submit" disabled={exporting}>
-            {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            {withPasswords ? "Export with passwords" : "Export"}
+            {exporting ? "Exporting…" : withPasswords ? "Export with passwords" : "Export archive"}
           </Button>
         </DialogFooter>
       </form>

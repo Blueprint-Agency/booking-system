@@ -20,6 +20,7 @@ export const STATUS = {
   disputed: { label: "Payment disputed", tone: "amber" },
   followUp: { label: "Follow up", tone: "amber" },
   new: { label: "New", tone: "amber" },
+  noWayIn: { label: "No way in", tone: "amber" },
   pending: { label: "Pending", tone: "amber" },
   refundProcessing: { label: "Refund processing", tone: "amber" },
   unpaid: { label: "Unpaid", tone: "amber" },
@@ -38,6 +39,7 @@ export const STATUS = {
   rejected: { label: "Rejected", tone: "red" },
   revoked: { label: "Revoked", tone: "red" },
   suspended: { label: "Suspended", tone: "red" },
+  termEnded: { label: "Term ended", tone: "red" },
 
   // Grey: nothing to do.
   archived: { label: "Archived", tone: "grey" },

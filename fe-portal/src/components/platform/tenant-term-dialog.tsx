@@ -1,6 +1,5 @@
 "use client";
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
@@ -100,18 +99,17 @@ export function TenantTermDialog({ api, tenant, onOpenChange, onSaved }: TenantT
           />
           <p className="text-xs text-muted">
             {endDate
-              ? `Ends ${formatTermDate(endDate)} — the studio is suspended from that day, on its own time zone.`
+              ? `Ends ${formatTermDate(endDate)}. The studio is suspended from that day, on its own time zone.`
               : "Pick a start date."}
           </p>
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" disabled={!valid || submitting}>
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            Save term
+            {submitting ? "Saving…" : "Save term"}
           </Button>
         </DialogFooter>
       </form>

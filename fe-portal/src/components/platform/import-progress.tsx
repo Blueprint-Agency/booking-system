@@ -1,6 +1,6 @@
 "use client";
 import type { ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, Upload, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Button } from "@/components/ui";
 import type { ImportJob, ImportPhase, ImportSummary } from "@/lib/platform";
 
@@ -152,7 +152,7 @@ export function ImportProgress({
       <Panel tone="neutral" live>
         <Line>
           <span className="font-medium text-ink">
-            {replacing ? "Replacing from" : "Importing"} {job.file_name} · {PHASE_LABELS[job.phase] ?? job.phase}
+            {replacing ? "Replacing from" : "Importing"} {job.file_name}: {PHASE_LABELS[job.phase] ?? job.phase}
           </span>
           {known && (
             <span className="tabular-nums text-muted">
@@ -170,7 +170,7 @@ export function ImportProgress({
               : PHASE_LABELS[job.phase] ?? job.phase
           }
         />
-        <p className="text-xs text-muted">Runs on the server — safe to close or reload this page.</p>
+        <p className="text-xs text-muted">Runs on the server. You can close or reload this page.</p>
       </Panel>
     );
   }
@@ -182,9 +182,8 @@ export function ImportProgress({
     );
     return (
       <Panel tone="success">
-        <Line>
-          <span className="flex items-center gap-1.5 font-medium text-ink">
-            <CheckCircle2 className="h-4 w-4 text-sage" aria-hidden />
+        <Line dismissable>
+          <span className="font-medium text-ink">
             {s.mode === "replace" ? "Replaced" : s.remapped ? "Copied" : "Restored"} {s.imported.toLocaleString()}{" "}
             records from {s.from.name}
           </span>
@@ -192,7 +191,7 @@ export function ImportProgress({
         </Line>
         {counts.length > 0 && (
           <p className="text-sm text-muted">
-            {counts.map(([label, n]) => `${n.toLocaleString()} ${label}`).join(" · ")}
+            {counts.map(([label, n]) => `${n.toLocaleString()} ${label}`).join(", ")}
           </p>
         )}
         {s.logo_left_out && <p className="text-sm text-ink">{s.logo_left_out}</p>}
@@ -211,11 +210,10 @@ export function ImportProgress({
   const interrupted = job.error_code === "upload_interrupted";
   return (
     <Panel tone="error">
-      <Line>
-        <span className="flex items-center gap-1.5 font-medium text-error">
-          <AlertTriangle className="h-4 w-4" aria-hidden />
+      <Line dismissable>
+        <span className="font-medium text-error">
           {interrupted
-            ? "Upload interrupted — choose the file again"
+            ? "Upload interrupted. Choose the file again."
             : `${replacing ? "Replace from" : "Import of"} ${job.file_name} failed`}
         </span>
         <DismissButton onClick={() => onDismiss(job)} />
@@ -223,7 +221,6 @@ export function ImportProgress({
       {job.error && <p className="text-sm text-ink">{job.error}</p>}
       <div>
         <Button size="sm" variant="secondary" onClick={onChooseFile}>
-          <Upload className="h-4 w-4" />
           Choose file
         </Button>
       </div>
@@ -257,7 +254,7 @@ function Panel({
   const border = tone === "error" ? "border-error/40" : tone === "success" ? "border-sage/40" : "border-border";
   return (
     <div
-      className={`mt-3 flex flex-col gap-2 rounded-md border ${border} bg-paper p-3`}
+      className={`flex flex-col gap-2 rounded-lg border ${border} bg-paper p-3`}
       // Finished and failed states are announced once; progress is not read out
       // on every tick — the bar carries it for anyone who asks.
       role={live ? undefined : "status"}
@@ -267,11 +264,13 @@ function Panel({
   );
 }
 
-function Line({ children }: { children: ReactNode }) {
+function Line({ children, dismissable }: { children: ReactNode; dismissable?: boolean }) {
   // wrap-anywhere: an archive's file name is one long unbroken word, and on a
   // phone it otherwise pushes the line past the edge of the row.
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 wrap-anywhere text-sm">
+    <div
+      className={`flex justify-between gap-x-3 gap-y-1 wrap-anywhere text-sm ${dismissable ? "items-start" : "flex-wrap items-center"}`}
+    >
       {children}
     </div>
   );

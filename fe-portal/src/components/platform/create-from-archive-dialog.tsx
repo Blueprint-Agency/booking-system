@@ -1,6 +1,5 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
-import { Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
 import type { Api } from "@/lib/api";
@@ -113,7 +112,7 @@ export function CreateFromArchiveDialog({ api, onOpenChange, onCreated }: Create
     <Dialog
       open
       onOpenChange={onOpenChange}
-      title="New studio from archive"
+      title="Add studio from archive"
       busy={submitting}
       description="Creates the studio an archive describes, and restores the archive into it."
     >
@@ -124,7 +123,6 @@ export function CreateFromArchiveDialog({ api, onOpenChange, onCreated }: Create
             htmlFor="archive-file"
             className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-white px-3 py-2 text-sm text-ink hover:bg-paper focus-within:ring-2 focus-within:ring-accent"
           >
-            <Upload className="h-4 w-4 shrink-0 text-muted" aria-hidden />
             <span className="min-w-0 wrap-anywhere">{file ? file.name : "Choose a .zip file"}</span>
             <input
               id="archive-file"
@@ -148,7 +146,7 @@ export function CreateFromArchiveDialog({ api, onOpenChange, onCreated }: Create
                 `${archive.members.toLocaleString()} members`,
                 `${archive.staff.toLocaleString()} staff`,
                 ...(archive.exportedAt ? [`taken ${formatTermDate(archive.exportedAt.slice(0, 10))}`] : []),
-              ].join(" · ")
+              ].join(", ")
             ) : file ? (
               "Reading the archive…"
             ) : (
@@ -239,12 +237,11 @@ export function CreateFromArchiveDialog({ api, onOpenChange, onCreated }: Create
         )}
 
         <DialogFooter>
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <Button type="button" variant="ghost"onClick={() => onOpenChange(false)} disabled={submitting}>
             Cancel
           </Button>
           <Button type="submit" disabled={!canSubmit}>
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            Create and restore
+            {submitting ? "Adding…" : "Add and restore"}
           </Button>
         </DialogFooter>
       </form>

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Copy, Loader2 } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { ErrorNote } from "@/components/auth/auth-card";
 import { OtpInput } from "@/components/auth/otp-input";
@@ -69,7 +68,6 @@ export function CodeForm({
       </div>
       <div role="alert">{error && <ErrorNote message={error} />}</div>
       <Button type="submit" className="w-full" disabled={busy || code.length < 6}>
-        {busy && <Loader2 className="h-4 w-4 animate-spin" />}
         {submit}
       </Button>
     </form>
@@ -137,7 +135,6 @@ export function TwoFactorSetup({ step, email }: { step: Exclude<SetupStep, "sign
             <>
               <div role="alert" className="mt-4">{error && <ErrorNote message={error} />}</div>
               <Button className="mt-4 w-full" disabled={busy} onClick={() => void mailCode()}>
-                {busy && <Loader2 className="h-4 w-4 animate-spin" />}
                 Email me a code
               </Button>
             </>
@@ -159,7 +156,6 @@ export function TwoFactorSetup({ step, email }: { step: Exclude<SetupStep, "sign
               void run(async () => setApp(await api.post<{ key: string; uri: string }>(`${SETUP}/authenticator`)))
             }
           >
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
             Show my QR code
           </Button>
         </>
@@ -186,7 +182,6 @@ export function TwoFactorSetup({ step, email }: { step: Exclude<SetupStep, "sign
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
             <Button variant="secondary" size="sm" onClick={() => void copyText(app.key, "Setup key copied.")}>
-              <Copy className="h-4 w-4" />
               Copy key
             </Button>
             <a href={app.uri} className="text-sm font-medium text-accent hover:text-accent-deep">

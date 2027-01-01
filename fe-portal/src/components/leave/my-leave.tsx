@@ -1,25 +1,43 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarOff, Loader2, Send } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  Badge,
+  ActionsHead,
   Button,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
   EmptyState,
+  FormSection,
   Input,
   Label,
   LoadFailure,
+  NARROW,
+  Notice,
   PageHeader,
+  Pagination,
+  RowAction,
+  RowActions,
+  Section,
   SelectMenu,
+  StatusTag,
+  TableCard,
+  TableHead,
+  TableRow,
+  tabPanelProps,
   Textarea,
+  UnderlineTabs,
+  usePaged,
+  WIDE,
 } from "@/components/ui";
-import { answeredElsewhere } from "@/lib/failed-read";
 import { LeaveCalendar } from "@/components/leave-calendar";
+import { useRequestDeepLink } from "@/components/attention/deep-links";
 import { BalanceCard } from "@/components/leave/balance-card";
-import { DocumentButton, TransitionButton } from "@/components/leave/request-buttons";
-import { useSearchParams } from "next/navigation";
+import { withWantedFirst } from "@/lib/attention";
+import { useBusy } from "@/lib/use-busy";
+import { useList } from "@/lib/use-list";
 import { useWorkspace } from "@/lib/workspace-context";
-import { requestParam } from "@/lib/attention";
 import { cn } from "@/lib/utils";
 import { openSignedUrl } from "@/lib/api";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
@@ -30,8 +48,6 @@ import {
   heldSessionLine,
   leaveErrorMessage,
   LEAVE_HALF_DAY_SUFFIX,
-  LEAVE_STATUS_LABEL,
-  LEAVE_STATUS_TONE,
   LEAVE_TYPE_LABEL,
   OWN_LEAVE_PATH,
   supportingDocumentAction,
@@ -43,7 +59,7 @@ import {
 } from "@/lib/leave";
 
 /**
- * My leave — both balances, the submission form, and my own request history.
+ * My leave — the balances, the submission form, and my own request history.
  * The same page for an instructor and an admin: leave belongs to a staff
  * member, and both roles file it through the one `/portal/leave` mount.
  *
@@ -57,10 +73,6 @@ import {
  *  convenience; the refusal that matters comes from the backend. */
 const DOCUMENT_ACCEPT = "image/jpeg,image/png,application/pdf";
 
-/** Spelled out rather than CSS-capitalised: "who's away" does not survive
- *  `text-transform: capitalize` intact. */
-const VIEW_LABEL = { requests: "Requests", away: "Who's away" } as const;
-
 interface ApiLeaveResponse {
   leave_year: number;
   balances: ApiLeaveBalance[];
@@ -70,16 +82,17 @@ interface ApiLeaveResponse {
 export function MyLeave() {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
-  const [data, setData] = useState<ApiLeaveResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const {
+    data,
+    failed,
+    loading,
+    reload: load,
+  } = useList("my-leave", (api) => api.get<ApiLeaveResponse>(OWN_LEAVE_PATH), { scope: "my-leave" });
+  const [submitting, runSubmit] = useBusy();
   /** What the last submission was told, kept on the form until the next one. */
-  const [notice, setNotice] = useState<{ tone: "error" | "info"; text: string; sessions: HeldSession[] } | null>(null);
+  const [notice, setNotice] = useState<{ tone: "red" | "amber"; text: string; sessions: HeldSession[] } | null>(null);
+  const [, runRow] = useBusy();
   const [busyId, setBusyId] = useState<string | null>(null);
-  /** Requests is the default: this page is where a staff member asks for leave
-   *  and checks what happened to it. Who's away is for judging whether asking
-   *  for a given week is realistic at all. */
   const [view, setView] = useState<"requests" | "away">("requests");
 
   const [type, setType] = useState<LeaveType>("annual");
@@ -98,37 +111,17 @@ export function MyLeave() {
   const singleDate = !endDate || endDate === startDate;
   const requestedHalf: HalfDay = singleDate ? halfDay : "none";
 
-  const load = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError(null);
-    try {
-      setData(await api.get<ApiLeaveResponse>(OWN_LEAVE_PATH));
-    } catch (err) {
-      // A `401` or maintenance is answered by the sign-in and the maintenance screen.
-      if (!answeredElsewhere(err)) setError(leaveErrorMessage(err, "Couldn't load your leave"));
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // A link from the bell (`?request=<id>`) lands on that request: it is
-  // scrolled to and highlighted. An id that isn't in the list leaves the page
-  // as it is.
-  const wanted = requestParam(`?${useSearchParams().toString()}`);
-  const focusId = wanted && data?.requests.some((r) => r.id === wanted) ? wanted : null;
-  useEffect(() => {
-    if (!focusId || view !== "requests") return;
-    // The phone list and the desktop table both render; scroll to the one on screen.
-    const shown = Array.from(document.querySelectorAll<HTMLElement>(`[data-request-id="${focusId}"]`)).find(
-      (el) => el.offsetParent !== null,
-    );
-    shown?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [focusId, view, data]);
+  /** The request a bell link named: a new object each time one is followed, so the same link scrolls again. */
+  const [highlight, setHighlight] = useState<{ id: string } | null>(null);
+  useRequestDeepLink(
+    data?.requests ?? [],
+    loading,
+    (r) => {
+      setView("requests");
+      setHighlight({ id: r.id });
+    },
+    () => void load(),
+  );
 
   /** The upload is its own call, so a document that is refused (wrong type,
    *  too big) never costs the request that was already filed. */
@@ -139,10 +132,8 @@ export function MyLeave() {
     await api.post(`${OWN_LEAVE_PATH}/${id}/document`, form);
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit() {
     if (!api) return;
-    setSubmitting(true);
     setNotice(null);
     const file = type === "annual" ? null : (documentInput.current?.files?.[0] ?? null);
     try {
@@ -160,7 +151,7 @@ export function MyLeave() {
           toast.success("Leave request submitted with your Supporting Document.");
         } catch (err) {
           // The request stands; only the file failed. Say so, and leave the
-          // "Attach" action in the history row to try again with.
+          // "Attach document" in the history row to try again with.
           toast.error(
             leaveErrorMessage(err, "Request submitted, but the document didn't upload"),
           );
@@ -170,7 +161,7 @@ export function MyLeave() {
       }
       if (created.sessions_to_cover?.length) {
         setNotice({
-          tone: "info",
+          tone: "amber",
           text: "Your request is sent. You're still down for these sessions, and the admins have been told they need a substitute:",
           sessions: created.sessions_to_cover,
         });
@@ -184,384 +175,256 @@ export function MyLeave() {
     } catch (err) {
       // On the form, not a toast: what to clear has to be read more than once.
       setNotice({
-        tone: "error",
+        tone: "red",
         text: leaveErrorMessage(err, "Couldn't submit that request"),
         sessions: clashingSessions(err),
       });
-    } finally {
-      setSubmitting(false);
     }
   }
 
   /** Attach after the fact — file the leave at 6am, produce the document later. */
-  async function handleAttachPicked(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleAttachPicked(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     const id = attachTo;
     e.target.value = "";
     setAttachTo(null);
     if (!file || !id) return;
-    setBusyId(id);
-    try {
-      await uploadDocument(id, file);
-      toast.success("Supporting Document attached.");
-      await load();
-    } catch (err) {
-      toast.error(leaveErrorMessage(err, "Couldn't attach that document"));
-    } finally {
-      setBusyId(null);
-    }
+    void runRow(async () => {
+      setBusyId(id);
+      try {
+        await uploadDocument(id, file);
+        toast.success("Supporting Document attached.");
+        await load();
+      } catch (err) {
+        toast.error(leaveErrorMessage(err, "Couldn't attach that document"));
+      } finally {
+        setBusyId(null);
+      }
+    });
   }
 
-  async function openDocument(id: string) {
-    if (!api) return;
-    try {
-      await openSignedUrl(api, `${OWN_LEAVE_PATH}/${id}/document`);
-    } catch (err) {
-      toast.error(leaveErrorMessage(err, "Couldn't open that document"));
-    }
+  function openDocument(id: string) {
+    return runRow(async () => {
+      if (!api) return;
+      try {
+        await openSignedUrl(api, `${OWN_LEAVE_PATH}/${id}/document`);
+      } catch (err) {
+        toast.error(leaveErrorMessage(err, "Couldn't open that document"));
+      }
+    });
   }
 
-  async function handleTransition(id: string, action: "withdraw" | "cancel") {
-    if (!api) return;
-    setBusyId(id);
-    try {
-      await api.post(`${OWN_LEAVE_PATH}/${id}/${action}`);
-      toast.success(action === "withdraw" ? "Request withdrawn." : "Leave cancelled.");
-      await load();
-    } catch (err) {
-      toast.error(leaveErrorMessage(err, "Couldn't update that request"));
-    } finally {
-      setBusyId(null);
-    }
+  function transition(id: string, action: "withdraw" | "cancel") {
+    return runRow(async () => {
+      if (!api) return;
+      setBusyId(id);
+      try {
+        await api.post(`${OWN_LEAVE_PATH}/${id}/${action}`);
+        toast.success(action === "withdraw" ? "Request withdrawn." : "Leave cancelled.");
+        await load();
+      } catch (err) {
+        toast.error(leaveErrorMessage(err, "Couldn't update that request"));
+      } finally {
+        setBusyId(null);
+      }
+    });
   }
-
-  // "Not started" mirrors the backend rule: a cancel is only offered for leave
-  // that begins after today. The server refuses it either way.
-  const notStarted = (r: ApiOwnLeaveRequest) => r.start_date > todayIso(timezone);
-  const canTransition = (r: ApiOwnLeaveRequest) =>
-    r.status === "pending" || (r.status === "approved" && notStarted(r));
 
   return (
     <div>
-      <PageHeader title="My leave" />
+      <PageHeader title="My leave" overTabs />
+      <UnderlineTabs
+        id="my-leave"
+        label="My leave"
+        value={view}
+        onChange={setView}
+        onPage
+        tabs={[
+          { value: "requests", label: "Requests" },
+          { value: "away", label: "Who’s away" },
+        ]}
+      />
 
-      {/* A failed re-read keeps the balances and requests already shown, and says so. */}
-      {error && data && (
-        <div className="mb-4 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
-          {error}
-        </div>
-      )}
+      {/* Kept while the other tab is looked at: a request may be half typed. */}
+      <div {...tabPanelProps("my-leave", "requests")} hidden={view !== "requests"} className="pt-4 md:pt-5">
+        {!data ? (
+          failed ? (
+            <TableCard>
+              <LoadFailure what="your leave" detail={failed.detail} onRetry={load} />
+            </TableCard>
+          ) : (
+            view === "requests" && <ContentLoading label="Loading your leave" />
+          )
+        ) : (
+          <>
+            {failed && (
+              <LoadFailure
+                what="your leave"
+                variant="inline"
+                detail={failed.detail ?? "Showing what loaded earlier."}
+                onRetry={load}
+                className="mb-4"
+              />
+            )}
+            <div className="mb-4 grid gap-3 sm:grid-cols-3">
+              {data.balances.map((b) => (
+                <BalanceCard key={b.type} balance={b} />
+              ))}
+            </div>
 
-      <div className="mb-4 flex justify-end">
-        <div className="grid w-full grid-cols-2 items-center rounded-md border border-border bg-paper p-0.5 sm:inline-flex sm:w-auto">
-          {(["requests", "away"] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              aria-pressed={view === v}
-              onClick={() => setView(v)}
-              className={`h-8 rounded-sm px-3 text-xs font-medium transition-colors md:h-7 ${
-                view === v ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink"
-              }`}
+            <form
+              className="mb-8"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runSubmit(submit);
+              }}
             >
-              {VIEW_LABEL[v]}
-            </button>
-          ))}
-        </div>
+              <FormSection title="Request leave">
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="leave-type">Type</Label>
+                    <SelectMenu
+                      id="leave-type"
+                      value={type}
+                      onChange={(v) => setType(v as LeaveType)}
+                      options={[
+                        { value: "annual", label: "Annual" },
+                        { value: "medical", label: "Medical" },
+                        { value: "study", label: "Study" },
+                      ]}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="leave-start">First day</Label>
+                    <Input
+                      id="leave-start"
+                      type="date"
+                      required
+                      max={LATEST_DATE}
+                      value={startDate}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      aria-describedby="leave-start-hint"
+                    />
+                    <p id="leave-start-hint" className="text-xs text-muted">
+                      {type === "medical" ? "Up to 7 days ago" : "From tomorrow"}
+                    </p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="leave-end">Last day</Label>
+                    <Input
+                      id="leave-end"
+                      type="date"
+                      min={startDate || undefined}
+                      max={LATEST_DATE}
+                      value={endDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      placeholder="Same day"
+                      aria-describedby="leave-end-hint"
+                    />
+                    <p id="leave-end-hint" className="text-xs text-muted">
+                      Blank for one day. Weekends count.
+                    </p>
+                  </div>
+                </div>
+
+                {singleDate && (
+                  <div className="space-y-1.5 sm:max-w-[16rem]">
+                    <Label htmlFor="leave-half">How much of the day</Label>
+                    <SelectMenu
+                      id="leave-half"
+                      value={halfDay}
+                      onChange={(v) => setHalfDay(v as HalfDay)}
+                      options={[
+                        { value: "none", label: "Full day", trailing: "1 day" },
+                        { value: "morning", label: "Morning only, until 1pm", trailing: "0.5 days" },
+                        { value: "afternoon", label: "Afternoon only, from 1pm", trailing: "0.5 days" },
+                      ]}
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="leave-reason">Reason</Label>
+                  <Textarea
+                    id="leave-reason"
+                    required
+                    maxLength={500}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="The admin sees this"
+                  />
+                </div>
+
+                {/* Medical and study only — annual leave has nothing to evidence.
+                    Optional: file the request now and attach the document later. */}
+                {type !== "annual" && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="leave-document">Supporting Document (optional)</Label>
+                    <Input
+                      id="leave-document"
+                      ref={documentInput}
+                      type="file"
+                      accept={DOCUMENT_ACCEPT}
+                      className="h-auto py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-warm file:px-2.5 file:py-1 file:text-xs file:text-ink"
+                    />
+                    <p className="text-xs text-muted">
+                      JPG, PNG or PDF, up to 5MB. Only admins can open it. You can attach one later.
+                    </p>
+                  </div>
+                )}
+
+                {notice && (
+                  <Notice tone={notice.tone} role={notice.tone === "red" ? "alert" : "status"}>
+                    <p>{notice.text}</p>
+                    {notice.sessions.length > 0 && (
+                      <ul className="mt-2 list-disc space-y-1 pl-5">
+                        {notice.sessions.map((s) => (
+                          <li key={s.id}>{heldSessionLine(timezone, s)}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </Notice>
+                )}
+
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    className="w-full sm:w-auto"
+                    disabled={submitting || !startDate || !reason.trim()}
+                  >
+                    {submitting ? "Submitting…" : "Submit request"}
+                  </Button>
+                </div>
+              </FormSection>
+            </form>
+
+            <Section title="Your requests">
+              {data.requests.length === 0 ? (
+                <EmptyState title="No leave requests yet." />
+              ) : (
+                <RequestTable
+                  requests={data.requests}
+                  highlight={highlight}
+                  busyId={busyId}
+                  onOpenDocument={(r) => void openDocument(r.id)}
+                  onAttachDocument={(r) => {
+                    setAttachTo(r.id);
+                    attachInput.current?.click();
+                  }}
+                  onTransition={(r) => void transition(r.id, r.status === "pending" ? "withdraw" : "cancel")}
+                />
+              )}
+            </Section>
+          </>
+        )}
       </div>
 
       {/* The studio's absences. Colleagues' rows arrive with no type or reason
           on them — the backend never sends those to an instructor. */}
-      {view === "away" ? (
-        <LeaveCalendar />
-      ) : loading ? (
-        <div className="flex items-center justify-center py-16 text-muted">
-          <Loader2 className="h-5 w-5 animate-spin" />
+      {view === "away" && (
+        <div {...tabPanelProps("my-leave", "away")} className="pt-4 md:pt-5">
+          <LeaveCalendar />
         </div>
-      ) : !data ? (
-        error ? (
-          <div className="rounded-xl border border-border bg-card shadow-soft">
-            <LoadFailure what="your leave" onRetry={load} />
-          </div>
-        ) : null
-      ) : (
-        <>
-          <div className="mb-4 grid gap-3 sm:grid-cols-3">
-            {data.balances.map((b) => (
-              <BalanceCard key={b.type} balance={b} />
-            ))}
-          </div>
-
-          <form
-            onSubmit={handleSubmit}
-            className="mb-6 space-y-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5"
-          >
-            <h2 className="text-base font-semibold text-ink">Request leave</h2>
-
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="leave-type">Type</Label>
-                <SelectMenu
-                  id="leave-type"
-                  value={type}
-                  onChange={(v) => setType(v as LeaveType)}
-                  options={[
-                    { value: "annual", label: "Annual" },
-                    { value: "medical", label: "Medical" },
-                    { value: "study", label: "Study" },
-                  ]}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="leave-start">First day</Label>
-                <Input
-                  id="leave-start"
-                  type="date"
-                  required
-                  max={LATEST_DATE}
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  aria-describedby="leave-start-hint"
-                />
-                <p id="leave-start-hint" className="text-xs text-muted">
-                  {type === "medical" ? "Up to 7 days ago" : "From tomorrow"}
-                </p>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="leave-end">Last day</Label>
-                <Input
-                  id="leave-end"
-                  type="date"
-                  min={startDate || undefined}
-                  max={LATEST_DATE}
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  placeholder="Same day"
-                  aria-describedby="leave-end-hint"
-                />
-                <p id="leave-end-hint" className="text-xs text-muted">
-                  Blank for one day. Weekends count.
-                </p>
-              </div>
-            </div>
-
-            {singleDate && (
-              <div className="space-y-1.5 sm:max-w-[16rem]">
-                <Label htmlFor="leave-half">How much of the day</Label>
-                <SelectMenu
-                  id="leave-half"
-                  value={halfDay}
-                  onChange={(v) => setHalfDay(v as HalfDay)}
-                  options={[
-                    { value: "none", label: "Full day", trailing: "1 day" },
-                    { value: "morning", label: "Morning only, until 1pm", trailing: "0.5 days" },
-                    { value: "afternoon", label: "Afternoon only, from 1pm", trailing: "0.5 days" },
-                  ]}
-                />
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <Label htmlFor="leave-reason">Reason</Label>
-              <Textarea
-                id="leave-reason"
-                required
-                maxLength={500}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="The admin sees this"
-              />
-            </div>
-
-            {/* Medical and study only — annual leave has nothing to evidence.
-                Optional: file the request now and attach the document later. */}
-            {type !== "annual" && (
-              <div className="space-y-1.5">
-                <Label htmlFor="leave-document">Supporting Document (optional)</Label>
-                <Input
-                  id="leave-document"
-                  ref={documentInput}
-                  type="file"
-                  accept={DOCUMENT_ACCEPT}
-                  className="h-auto py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-warm file:px-2.5 file:py-1 file:text-xs file:text-ink"
-                />
-                <p className="text-xs text-muted">
-                  JPG, PNG or PDF, up to 5MB. Only admins can open it. You can attach one later.
-                </p>
-              </div>
-            )}
-
-            {notice && (
-              <div
-                role={notice.tone === "error" ? "alert" : "status"}
-                className={cn(
-                  "rounded-lg border p-3 text-sm",
-                  notice.tone === "error"
-                    ? "border-error/30 bg-error/5 text-error"
-                    : "border-warning/30 bg-warning/5 text-ink",
-                )}
-              >
-                <p className="break-words">{notice.text}</p>
-                {notice.sessions.length > 0 && (
-                  <ul className="mt-2 list-disc space-y-1 pl-5">
-                    {notice.sessions.map((s) => (
-                      <li key={s.id} className="break-words">
-                        {heldSessionLine(timezone, s)}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-
-            <div className="flex justify-end">
-              <Button
-                type="submit"
-                className="w-full sm:w-auto"
-                disabled={submitting || !startDate || !reason.trim()}
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" /> Submitting…
-                  </>
-                ) : (
-                  <>
-                    <Send className="h-4 w-4" /> Submit request
-                  </>
-                )}
-              </Button>
-            </div>
-          </form>
-
-          {data.requests.length === 0 ? (
-            <EmptyState
-              icon={CalendarOff}
-              title="No leave requests yet"
-            />
-          ) : (
-            <div className="rounded-xl border border-border bg-card shadow-soft">
-              {/* Below md each request is a stacked row: five columns don't fit a
-                  phone, and a sideways-scrolling table hid the action off-screen. */}
-              <ul className="divide-y divide-border md:hidden">
-                {data.requests.map((r) => (
-                  <li
-                    key={r.id}
-                    data-request-id={r.id}
-                    className={cn("space-y-1.5 px-4 py-3 text-sm", focusId === r.id && "bg-accent/10")}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <span className="min-w-0 break-words text-ink">
-                        {formatLeaveDayRange(r.start_date, r.end_date)}
-                        {LEAVE_HALF_DAY_SUFFIX[r.half_day]}
-                      </span>
-                      <Badge tone={LEAVE_STATUS_TONE[r.status]}>
-                        {LEAVE_STATUS_LABEL[r.status]}
-                      </Badge>
-                    </div>
-                    <div className="text-xs text-muted">
-                      {LEAVE_TYPE_LABEL[r.type]} · {r.days} {r.days === 1 ? "day" : "days"}
-                    </div>
-                    <p className="break-words text-xs text-muted">{r.reason}</p>
-                    {r.decision_reason && (
-                      <p className="break-words text-xs text-muted">Admin: {r.decision_reason}</p>
-                    )}
-                    {(supportingDocumentAction(r) || canTransition(r)) && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                        {supportingDocumentAction(r) ? (
-                          <DocumentButton
-                            request={r}
-                            className="-ml-1 min-h-10 px-1"
-                            onOpen={() => void openDocument(r.id)}
-                            onAttach={() => {
-                              setAttachTo(r.id);
-                              attachInput.current?.click();
-                            }}
-                          />
-                        ) : (
-                          <span />
-                        )}
-                        {canTransition(r) && (
-                          <TransitionButton
-                            request={r}
-                            busy={busyId === r.id}
-                            className="h-10"
-                            onClick={() =>
-                              handleTransition(r.id, r.status === "pending" ? "withdraw" : "cancel")
-                            }
-                          />
-                        )}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              <table className="hidden w-full text-sm md:table">
-                <thead>
-                  <tr className="border-b border-border text-left text-xs text-muted">
-                    <th className="px-3 py-2.5 font-medium">Dates</th>
-                    <th className="px-3 py-2.5 font-medium">Type</th>
-                    <th className="px-3 py-2.5 font-medium">Days</th>
-                    <th className="px-3 py-2.5 font-medium">Status</th>
-                    <th className="px-3 py-2.5 text-right font-medium">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {data.requests.map((r) => (
-                    <tr
-                      key={r.id}
-                      data-request-id={r.id}
-                      className={cn("align-top hover:bg-warm/40", focusId === r.id && "bg-accent/10")}
-                    >
-                      <td className="px-3 py-2.5">
-                        <span className="text-ink">
-                          {formatLeaveDayRange(r.start_date, r.end_date)}
-                          {LEAVE_HALF_DAY_SUFFIX[r.half_day]}
-                        </span>
-                        <p className="mt-0.5 max-w-xs truncate text-xs text-muted">{r.reason}</p>
-                        {r.decision_reason && (
-                          <p className="mt-0.5 max-w-xs text-xs text-muted">
-                            Admin: {r.decision_reason}
-                          </p>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-muted">
-                        {LEAVE_TYPE_LABEL[r.type]}
-                        <DocumentButton
-                          request={r}
-                          className="mt-0.5"
-                          onOpen={() => void openDocument(r.id)}
-                          onAttach={() => {
-                            setAttachTo(r.id);
-                            attachInput.current?.click();
-                          }}
-                        />
-                      </td>
-                      <td className="px-3 py-2.5 tabular-nums text-muted">{r.days}</td>
-                      <td className="px-3 py-2.5">
-                        <Badge tone={LEAVE_STATUS_TONE[r.status]}>
-                          {LEAVE_STATUS_LABEL[r.status]}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-2.5 text-right">
-                        {canTransition(r) ? (
-                          <TransitionButton
-                            request={r}
-                            busy={busyId === r.id}
-                            onClick={() =>
-                              handleTransition(r.id, r.status === "pending" ? "withdraw" : "cancel")
-                            }
-                          />
-                        ) : (
-                          <span className="text-muted">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
       )}
 
       {/* One picker for every "Attach document" in the table above — the row it
@@ -573,7 +436,112 @@ export function MyLeave() {
         hidden
         onChange={handleAttachPicked}
       />
+    </div>
+  );
+}
 
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_4.5rem_3rem_6rem_10rem] @[900px]:grid-cols-[minmax(0,1fr)_6rem_4rem_7rem_18rem]";
+
+function RequestTable({
+  requests,
+  highlight,
+  busyId,
+  onOpenDocument,
+  onAttachDocument,
+  onTransition,
+}: {
+  requests: ApiOwnLeaveRequest[];
+  highlight: { id: string } | null;
+  busyId: string | null;
+  onOpenDocument: (r: ApiOwnLeaveRequest) => void;
+  onAttachDocument: (r: ApiOwnLeaveRequest) => void;
+  /** Withdraws a pending request, or cancels approved leave. */
+  onTransition: (r: ApiOwnLeaveRequest) => void;
+}) {
+  const timezone = useStudioZone();
+  const { visible, pagination } = usePaged(withWantedFirst(requests, highlight?.id ?? null), highlight, {
+    keepPage: true,
+  });
+  const table = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (highlight)
+      table.current
+        ?.querySelector(`[data-request-id="${highlight.id}"]`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [highlight]);
+
+  // Mirrors the backend's rule: approved leave is only cancelled before it begins.
+  const canTransition = (r: ApiOwnLeaveRequest) =>
+    r.status === "pending" || (r.status === "approved" && r.start_date > todayIso(timezone));
+
+  return (
+    <div ref={table}>
+      <TableCard>
+        <DataTable label="Your leave requests">
+          <TableHead columns={COLUMNS}>
+            <ColumnHead>Dates</ColumnHead>
+            <ColumnHead>Type</ColumnHead>
+            <ColumnHead end>Days</ColumnHead>
+            <ColumnHead>Status</ColumnHead>
+            <ActionsHead />
+          </TableHead>
+          {visible.map((r) => {
+            const document = supportingDocumentAction(r);
+            return (
+              <TableRow
+                key={r.id}
+                columns={COLUMNS}
+                data-request-id={r.id}
+                className={cn(r.id === highlight?.id && "bg-accent/5 ring-1 ring-inset ring-accent")}
+              >
+                <Cell>
+                  <p className="font-semibold">
+                    {formatLeaveDayRange(r.start_date, r.end_date)}
+                    {LEAVE_HALF_DAY_SUFFIX[r.half_day]}
+                  </p>
+                  <p className={cn(NARROW, "text-xs text-muted")}>
+                    {LEAVE_TYPE_LABEL[r.type]}, {r.days} {r.days === 1 ? "day" : "days"}
+                  </p>
+                  {r.reason && <p className="text-xs text-muted">{r.reason}</p>}
+                  {r.decision_reason && <p className="text-xs text-muted">Admin: {r.decision_reason}</p>}
+                </Cell>
+                <Cell className={WIDE}>{LEAVE_TYPE_LABEL[r.type]}</Cell>
+                <Cell end className={WIDE}>
+                  {r.days}
+                </Cell>
+                <Cell>
+                  <StatusTag status={r.status} />
+                </Cell>
+                {document || canTransition(r) ? (
+                  <RowActions>
+                    {document && (
+                      <RowAction
+                        disabled={busyId === r.id}
+                        onClick={() => (document === "open" ? onOpenDocument(r) : onAttachDocument(r))}
+                      >
+                        {document === "open" ? "Open document" : "Attach document"}
+                      </RowAction>
+                    )}
+                    {canTransition(r) && (
+                      <RowAction
+                        danger={r.status === "approved"}
+                        disabled={busyId === r.id}
+                        onClick={() => onTransition(r)}
+                      >
+                        {r.status === "pending" ? "Withdraw" : "Cancel leave"}
+                      </RowAction>
+                    )}
+                  </RowActions>
+                ) : (
+                  <Cell className={WIDE} />
+                )}
+              </TableRow>
+            );
+          })}
+        </DataTable>
+        <Pagination {...pagination} noun="leave requests" />
+      </TableCard>
     </div>
   );
 }

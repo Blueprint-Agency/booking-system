@@ -61,27 +61,6 @@ export const LEAVE_TYPE_LABEL: Record<LeaveType, string> = {
   study: "Study",
 };
 
-export const LEAVE_STATUS_LABEL: Record<LeaveStatus, string> = {
-  pending: "Pending",
-  approved: "Approved",
-  rejected: "Rejected",
-  withdrawn: "Withdrawn",
-  cancelled: "Cancelled",
-  revoked: "Revoked",
-};
-
-export const LEAVE_STATUS_TONE: Record<
-  LeaveStatus,
-  "warning" | "sage" | "error" | "neutral"
-> = {
-  pending: "warning",
-  approved: "sage",
-  rejected: "error",
-  withdrawn: "neutral",
-  cancelled: "neutral",
-  revoked: "error",
-};
-
 export const STATUSES_TAKING_A_DOCUMENT: readonly LeaveStatus[] = ["pending", "approved"];
 
 export function supportingDocumentAction(
@@ -96,8 +75,8 @@ export function supportingDocumentAction(
  *  backend enforces when it decides what a booking clashes with. */
 export const LEAVE_HALF_DAY_SUFFIX: Record<HalfDay, string> = {
   none: "",
-  morning: " · morning",
-  afternoon: " · afternoon",
+  morning: ", morning",
+  afternoon: ", afternoon",
 };
 
 /** The same marker where there is no room for a word — a calendar chip. */
