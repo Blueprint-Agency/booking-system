@@ -183,6 +183,25 @@ test('ADM-26 on a phone a long form keeps Save at the foot of the screen, above 
   await expect(page.getByText('Profile saved')).toBeVisible()
   await page.reload()
   await expect(bio).toHaveValue(words)
+
+  // Typed in again, and Save scrolled only partly into view: the tap takes the
+  // focus, which pins the bar again, and must still land on Save.
+  const more = `${words} Back soon.`
+  await bio.fill(more)
+  await expect(bar).toHaveCSS('position', 'static')
+  const showing = 12
+  const edge = (await page.getByRole('navigation', { name: 'Main' }).boundingBox())!.y - showing
+  // Again until it stays: focusing the field may still be scrolling the page.
+  await expect(async () => {
+    const off = (await save.boundingBox())!.y - edge
+    await page.evaluate(top => window.scrollBy({ top, behavior: 'instant' }), off)
+    expect(Math.abs(off)).toBeLessThan(2)
+  }).toPass()
+  const peeking = (await save.boundingBox())!
+  await page.touchscreen.tap(peeking.x + peeking.width / 2, peeking.y + showing / 2)
+  await expect(page.getByText('Profile saved')).toBeVisible()
+  await page.reload()
+  await expect(bio).toHaveValue(more)
 })
 
 test('FIN-115 on a phone a transaction still says its type and where it was, and a receipt whose it is', async ({

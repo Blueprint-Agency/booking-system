@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { useModalFocus } from "@/lib/use-modal-focus";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
-import { useRevealError } from "./form-actions";
+import { useHeldWhilePressed, useRevealError } from "./form-actions";
 
 export interface DialogProps {
   open: boolean;
@@ -167,6 +167,7 @@ export function DiscardChangesDialog({
 export function DialogFooter({ children, className }: { children: React.ReactNode; className?: string }) {
   const footer = useRef<HTMLDivElement>(null);
   useRevealError(footer);
+  useHeldWhilePressed(footer);
   // Stacked and full-width on a phone (primary action on top, thumb-reachable),
   // right-aligned inline from sm up. On a phone, in a dialog long enough to
   // scroll, it stays at the foot (`globals.css`).

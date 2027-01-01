@@ -283,6 +283,13 @@
   }
 }
 
+/* Unpinned as it was pressed, it stays so until the tap is over (`useHeldWhilePressed`). */
+@media (max-width: 767px) {
+  :is([data-pinned-actions], [data-pinned-footer])[data-held] {
+    position: static;
+  }
+}
+
 @keyframes fadeUp {
   from {
     opacity: 0;

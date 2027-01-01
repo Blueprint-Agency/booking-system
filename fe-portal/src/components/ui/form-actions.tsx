@@ -43,6 +43,38 @@ export function useRevealError(bar: RefObject<HTMLElement | null>) {
 }
 
 /**
+ * Keeps an unpinned bar where it is through a tap on it. The tap takes focus
+ * from the field being typed in, which pins the bar again before the finger's
+ * click lands: Save would move away from under it, and the tap do nothing.
+ */
+export function useHeldWhilePressed(bar: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    let letGo: number | undefined;
+    const release = () => el.removeAttribute("data-held");
+    const onDown = () => {
+      window.clearTimeout(letGo);
+      if (getComputedStyle(el).position === "static") el.setAttribute("data-held", "");
+    };
+    // A touch's focus change and click come after the finger has lifted.
+    const onUp = () => {
+      window.clearTimeout(letGo);
+      letGo = window.setTimeout(release, 400);
+    };
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", release);
+    return () => {
+      window.clearTimeout(letGo);
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", release);
+    };
+  }, [bar]);
+}
+
+/**
  * A long form's main actions: Save or Create, with their Cancel or Reset. From
  * `md` up a row at the end of the form. On a phone it stays at the foot of the
  * screen while the form is scrolled, above the instructor's tab bar and the
@@ -54,6 +86,7 @@ export function useRevealError(bar: RefObject<HTMLElement | null>) {
 export function FormActions({ children, className }: { children: ReactNode; className?: string }) {
   const bar = useRef<HTMLDivElement>(null);
   useRevealError(bar);
+  useHeldWhilePressed(bar);
   return (
     <div ref={bar} data-pinned-actions className={cn("flex justify-end gap-2", className)}>
       {children}
