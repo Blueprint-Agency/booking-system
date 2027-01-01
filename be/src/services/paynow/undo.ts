@@ -133,7 +133,7 @@ async function isInUse(tenantId: string, purchase: PurchaseRow): Promise<boolean
     .limit(1)
   if (ptRequest) return true
 
-  // A credit a late cancel or a no-show kept, unless staff returned it since, or
+  // A credit a late cancel or a no-show kept, unless it was returned since, or
   // a balance staff have changed: confirming again would grant the whole
   // package afresh.
   const [movement] = await db

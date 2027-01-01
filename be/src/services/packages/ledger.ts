@@ -385,9 +385,11 @@ export async function keepCredit(
 }
 
 /**
- * Whether a forfeit (`kept` or `no_show`) still holds its credit: staff can
- * return a Late cancel's later, or cancel a No-show with the credit returned, and
- * the forfeit stays in the history beside the return. `m` is the name
+ * Whether a forfeit (`kept` or `no_show`) still holds its credit. The forfeit
+ * stays in the history for good, so one whose credit went back to the same
+ * package afterwards is told by the later return beside it: a No-show booking
+ * moved to another package (`services/bookings/package-change.ts`) forfeits
+ * that one's credit, and this one's no longer. `m` is the name
  * `credit_movements` goes by in the query, never user input.
  */
 export const forfeitStandsSql = (m: string) => {
@@ -395,8 +397,10 @@ export const forfeitStandsSql = (m: string) => {
   return sql<boolean>`not exists (
     select 1 from ${creditMovements} back
     where back.tenant_id = ${movement}.tenant_id
+      and back.client_package_id = ${movement}.client_package_id
       and back.booking_id = ${movement}.booking_id
       and back.cause = 'returned'
+      and back.created_at > ${movement}.created_at
   )`
 }
 

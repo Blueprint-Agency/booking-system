@@ -446,6 +446,15 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.equal(await lateCancelCount(who), 1)
     const seats = async () => (await get('admin', one.admin, `/schedule/classes/${classId}`)).attending
     assert.equal(await seats(), 0, 'the place was freed')
+    // What the one-trial rule and a PayNow undo ask of a package: was any of it used?
+    const { forfeitStandsSql } = await import('../services/packages/ledger')
+    const standing = async () =>
+      (
+        await harness.db.execute<{ cause: string }>(
+          sql`SELECT m.cause FROM credit_movements m WHERE m.booking_id = ${bookingId} AND m.cause IN ('kept', 'no_show') AND ${forfeitStandsSql('m')}`,
+        )
+      ).map(m => m.cause)
+    assert.deepEqual(await standing(), ['kept'])
     assert.deepEqual(rowOf(late, bookingId).choices, [
       { to: 'cancelled', credit: 'returned', credits: 2, frees_place: false, package_ended: false, confirm: true },
     ])
@@ -456,6 +465,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.equal((await bookingRow(bookingId)).refundOutcome, 'credit_returned')
     assert.equal(await seats(), 0, 'the place is not taken again')
     assert.deepEqual(await movementsOf(bookingId), ['booked -2', 'kept 0', 'returned 2'])
+    assert.deepEqual(await standing(), [], 'the package is unused again')
     assert.equal(await lateCancelCount(who), 0, 'a returned one is no longer counted')
     assert.deepEqual(rowOf(returned, bookingId).choices, [], 'a cancelled booking changes to nothing')
 

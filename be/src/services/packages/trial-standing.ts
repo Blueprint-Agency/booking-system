@@ -119,7 +119,7 @@ const confirmationUndone = sql`(
  *
  * Used is a class they came to or missed, one that ran with nobody marking it
  * (taking a package back cancels only what is still to come, so a booking left
- * standing is one of these), or a credit a late cancel kept and staff have not
+ * standing is one of these), or a credit a late cancel kept and nothing has
  * returned since.
  *
  * `cp` is the name `client_packages` goes by in the query, never user input.

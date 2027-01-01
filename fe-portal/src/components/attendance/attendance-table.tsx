@@ -569,7 +569,7 @@ function CancelledRow({ role, row, unit, startsAt, profileInNewTab, busy, locked
         {/* A whole class cancelled while they were there. */}
         {row.change?.from === "attended" && ". Was marked attended"}
       </div>
-      <div className="text-sm text-muted">
+      <div className="shrink-0 text-sm text-muted">
         <UpdatedBy row={row} startsAt={startsAt} onOpen={onHistory} compact />
       </div>
       {changeable && (
