@@ -58,7 +58,14 @@ export function WorkshopAttendeeList({
 }
 
 /** The Admin's, which reads itself: the workshop page is an edit form, and must open whether or not this does. */
-export function AdminWorkshopAttendees({ workshopId }: { workshopId: string }) {
+export function AdminWorkshopAttendees({
+  workshopId,
+  onShown,
+}: {
+  workshopId: string;
+  /** Called once the list, or its failure, has taken its place and moved what is below it. */
+  onShown?: () => void;
+}) {
   const { api } = useWorkspace();
   const [data, setData] = useState<WorkshopAttendees | null>(null);
   const [failed, setFailed] = useState(false);
@@ -76,6 +83,11 @@ export function AdminWorkshopAttendees({ workshopId }: { workshopId: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const shown = failed || data !== null;
+  useEffect(() => {
+    if (shown) onShown?.();
+  }, [shown, onShown]);
 
   if (failed) return <LoadFailure what="who is coming" onRetry={load} />;
   if (!data) {

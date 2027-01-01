@@ -41,6 +41,18 @@ export async function confirmedPlacesByDay(tenantId: string, dayIds: string[]): 
 }
 
 /**
+ * How many places a tier can still sell: what is left on the fullest day it
+ * covers, never below zero. Null when it covers no day.
+ */
+export function tierPlacesLeft(
+  days: { dayId: string; cap: number }[],
+  bookedByDay: Map<string, number>,
+): number | null {
+  if (days.length === 0) return null
+  return Math.max(0, Math.min(...days.map(d => d.cap - (bookedByDay.get(d.dayId) ?? 0))))
+}
+
+/**
  * A tier has room only while every day it covers has a seat left: its
  * capacity is the smallest of its days' (fe-client-features §4.1).
  */
@@ -48,5 +60,5 @@ export function tierHasRoom(
   days: { dayId: string; cap: number }[],
   bookedByDay: Map<string, number>,
 ): boolean {
-  return days.every(d => (bookedByDay.get(d.dayId) ?? 0) < d.cap)
+  return tierPlacesLeft(days, bookedByDay) !== 0
 }
