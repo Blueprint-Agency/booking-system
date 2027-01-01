@@ -5,16 +5,16 @@ import {
   checkInErrorMessage,
   createScanGate,
   deskHref,
-  emptyRosterLine,
+  expectedCount,
   notMarkedCount,
   nowLineIndex,
   parseDeskParams,
   pickActiveSession,
-  rosterCounts,
-  rosterFilterMatches,
-  rosterRowMatches,
+  notMarkedTitle,
+  scanDetail,
   sessionPhase,
   type CheckInSession,
+  type ScanResult,
 } from "./check-in";
 
 const at = (hhmm: string) => new Date(`2026-09-22T${hhmm}:00Z`);
@@ -31,7 +31,7 @@ function session(id: string, start: string, end: string, opensBefore = 30): Chec
     location: null,
     room: null,
     instructor: null,
-    roster: [],
+    attendance: { totals: { booked: 0, attended: 0, no_show: 0, late_cancel: 0 }, rows: [], cancelled: [] },
   };
 }
 
@@ -118,41 +118,14 @@ test("nowLineIndex: the line falls after the sessions that have started", () => 
   assert.equal(nowLineIndex([], at("09:00")), 0);
 });
 
-test("rosterRowMatches: part of the name or the booking code, ignoring case", () => {
-  const row = { name: "Lew Ee Ling", code: "RT-3Q9YFT" };
-  assert.equal(rosterRowMatches(row, ""), true);
-  assert.equal(rosterRowMatches(row, "  "), true);
-  assert.equal(rosterRowMatches(row, "ee li"), true);
-  assert.equal(rosterRowMatches(row, "rt-3q9"), true);
-  assert.equal(rosterRowMatches(row, " ling "), true);
-  assert.equal(rosterRowMatches(row, "zou"), false);
-});
-
-const STATES = ["pending", "attended", "no_show", "pending", "attended", "pending"] as const;
-const mixed = STATES.map((check_in_state) => ({ check_in_state }));
-
-test("CHK-46 the roster's filters split everyone into attended and not attended, a no-show being not attended", () => {
-  assert.deepEqual(rosterCounts(mixed), { all: 6, out: 4, in: 2 });
-  for (const filter of ["all", "out", "in"] as const) {
-    assert.equal(mixed.filter((r) => rosterFilterMatches(r, filter)).length, rosterCounts(mixed)[filter]);
-  }
-  assert.equal(rosterFilterMatches({ check_in_state: "no_show" }, "out"), true);
-  assert.deepEqual(rosterCounts([]), { all: 0, out: 0, in: 0 });
-});
-
-test("CHK-46 an emptied list says why it is empty", () => {
-  assert.equal(emptyRosterLine("out", ""), "Everyone is marked attended.");
-  assert.equal(emptyRosterLine("in", "  "), "No one is marked attended yet.");
-  assert.equal(emptyRosterLine("all", " ana "), "No one here matches “ana”.");
-  assert.equal(emptyRosterLine("out", "ana"), "No one under Not attended matches “ana”.");
-});
-
 test("CHK-47 a started class counts who was never marked, and a no-show is a mark", () => {
-  const s = { ...noon, roster: mixed as unknown as CheckInSession["roster"] };
+  const totals = { booked: 3, attended: 2, no_show: 1, late_cancel: 4 };
+  const s = { ...noon, attendance: { ...noon.attendance, totals } };
   assert.equal(notMarkedCount(s, at("11:59")), 0);
   assert.equal(notMarkedCount(s, at("12:00")), 3);
   assert.equal(notMarkedCount(s, at("21:00")), 3);
   assert.equal(notMarkedCount(noon, at("12:30")), 0);
+  assert.equal(expectedCount(s), 6, "of everyone who still holds a place: a late cancel gave theirs up");
 });
 
 test("parseDeskParams: reads ?date= and ?session= from a link, and drops what isn't one", () => {
@@ -183,4 +156,50 @@ test("deskHref: today's desk has no query, another day's names the day and the s
     deskHref("/admin/check-in", { date: "2026-10-24", session: "pt:abc", location: "loc" }),
     "/admin/check-in?date=2026-10-24&session=pt:abc&location=loc",
   );
+});
+
+const scanned = (over: Partial<ScanResult> = {}): ScanResult => ({
+  outcome: "checked_in",
+  message: "Alex Morgan is marked attended for Vinyasa.",
+  booking_id: "b1",
+  method: "qr",
+  member: { id: "m1", name: "Alex Morgan" },
+  session: {
+    kind: "class",
+    id: "c1",
+    name: "Vinyasa",
+    starts_at: "2026-12-31T05:30:00.000Z",
+    location: { id: "l1", name: "Downtown" },
+  },
+  package: {
+    name: "Unlimited 3",
+    kind: "unlimited",
+    remaining: null,
+    expires_at: "2027-01-24T04:00:00.000Z",
+    standing: "running",
+    voided: false,
+    ends_soon: false,
+    running_low: false,
+  },
+  ...over,
+});
+
+test("CHK-73 a mark's banner names the session, the package that paid and when it ends", () => {
+  const line = (res: ScanResult, showLocation = false) => scanDetail("Asia/Singapore", res, { showLocation });
+  assert.equal(line(scanned()), "Vinyasa, 1:30pm. Unlimited 3, expires 24 Jan 2027");
+  // More than one Location: the code may have found a session at another.
+  assert.equal(line(scanned(), true), "Vinyasa, 1:30pm, Downtown. Unlimited 3, expires 24 Jan 2027");
+  // ClassPass paid, or an older server: the session alone.
+  assert.equal(line(scanned({ package: null })), "Vinyasa, 1:30pm");
+  assert.equal(line(scanned({ package: undefined })), "Vinyasa, 1:30pm");
+  // A Dormant package has no end date yet.
+  assert.equal(line(scanned({ package: { ...scanned().package!, expires_at: null } })), "Vinyasa, 1:30pm. Unlimited 3");
+});
+
+test("CHK-74 a refused scan is headed by name when the server said whose it was, and by none otherwise", () => {
+  const refused = (body: unknown) => notMarkedTitle(new ApiError(422, body));
+  assert.equal(refused({ error: "check_in_not_open", member: { name: "Alex Morgan" } }), "Alex Morgan was not marked");
+  assert.equal(refused({ error: "booking_not_found" }), "Not marked attended");
+  assert.equal(refused({ error: "not_your_session", member: { name: "" } }), "Not marked attended");
+  assert.equal(notMarkedTitle(new TypeError("fetch failed")), "Not marked attended");
 });

@@ -187,6 +187,7 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/me/bookings/cancelled': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/bookings/attendance': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/bookings/:id': { gate: MEMBER_OF_THE_STUDIO },
+  'GET /api/v1/me/bookings/:id/attendance': { gate: MEMBER_OF_THE_STUDIO },
   'DELETE /api/v1/me/bookings/:id': { gate: MEMBER_OF_THE_STUDIO },
   'POST /api/v1/me/bookings/class': { gate: MEMBER_OF_THE_STUDIO },
   'GET /api/v1/me/cards': { gate: MEMBER_OF_THE_STUDIO },
@@ -384,9 +385,12 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'PUT /api/v1/portal/admin/schedule/series/:id/package-rule': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/schedule/series/:id/end': { gate: STUDIO_ADMIN },
 
-  // One booking: cancel, no-show, and which package pays for it, which is the Admin's alone.
+  // One booking: cancel, no-show, its Status and its history.
   'POST /api/v1/portal/admin/bookings/:id/cancel': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/bookings/:id/no-show': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/bookings/:id/status': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/bookings/:id/history': { gate: STUDIO_ADMIN },
+  // Which package pays for it: the Admin's alone, so the Instructor's bookings have no such route.
   'GET /api/v1/portal/admin/bookings/:id/package-options': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/bookings/:id/package-change': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/bookings/:id/package-change': { gate: STUDIO_ADMIN },
@@ -433,11 +437,17 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'GET /api/v1/portal/instructor/sessions/pt/:id/roster': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/instructor/sessions/workshop/:id/roster': { gate: STUDIO_STAFF },
   'GET /api/v1/portal/instructor/clients': { gate: STUDIO_STAFF },
+
+  // One booking on a session they lead: which, and Manage rosters, is the service's to judge.
+  'POST /api/v1/portal/instructor/bookings/:id/cancel': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/bookings/:id/no-show': { gate: STUDIO_STAFF },
+  'POST /api/v1/portal/instructor/bookings/:id/status': { gate: STUDIO_STAFF },
+  'GET /api/v1/portal/instructor/bookings/:id/history': { gate: STUDIO_STAFF },
 }
 
 /** The prefixes the matrix speaks for: every route under them needs a line above. */
 const UNDER_THE_MATRIX =
-  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/clients\/:id\/merch-orders|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/bookings|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
+  /^\/api\/v1\/(me|public|platform|portal\/admin\/receipts|portal\/admin\/clients\/:id\/merch-orders|portal\/admin\/classpass|portal\/admin\/paynow|portal\/attention|portal\/admin\/schedule|portal\/admin\/bookings|portal\/admin\/pt-sessions|portal\/instructor\/schedule|portal\/instructor\/bookings|portal\/instructor\/pt-requests|portal\/instructor\/sessions|portal\/instructor\/clients)(\/|$)/
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH'])
 
 describe('authorization matrix', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {

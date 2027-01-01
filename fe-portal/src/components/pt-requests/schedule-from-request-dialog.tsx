@@ -341,7 +341,7 @@ export function ScheduleFromRequestDialog({
                 }}
                 className="min-h-9 rounded-full border border-border bg-card px-2.5 py-1 text-xs hover:border-accent/40 sm:min-h-0"
               >
-                {ptSlotLabel(s)}
+                {ptSlotLabel(timezone, s)}
               </button>
             ))}
           </div>

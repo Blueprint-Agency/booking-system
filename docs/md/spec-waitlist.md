@@ -213,7 +213,7 @@ My Bookings (`class-bookings.tsx`) gains a "Waitlisted" group above Upcoming: cl
 Session detail (`[type]/[id]/page.tsx`):
 
 - Stats: **Booked** `attending / attendance_capacity` (e.g. 8 / 16); **Seats** `online_used / capacity_online online · buffer_used / capacity_buffer buffer` and, if any, `N overbooked`; **Waitlist** `waiting / capacity_waitlist`.
-- Roster: unchanged, plus a seat tag per row (`buffer` / `overbook`; online rows carry no tag) and a "Promoted from waitlist" hint on rows whose booking has a `waitlist_entries.booking_id`.
+- Roster: the attendance table (`admin-restructure.md` §11). A booking's seat (Online, Buffer, Overbook), and "Promoted from waitlist" where it has a `waitlist_entries.booking_id`, are in its history, opened from Updated by.
 - New **Add member** control: client search → book → the prompt in §7 when full.
 - New **Waitlist** panel under the roster, in order: position, name, joined time, payment status "Pending: <package name>" or "Can't pay: <reason>" (computed read-time with `selectPackage`, no writes), and per row **Add to class** / **Remove**.
 

@@ -10,13 +10,13 @@ import { seedPolicy } from '../db/seed/policy'
 import { tenantOrigin } from '../lib/allowed-origins'
 import { discardedMail, transport } from '../lib/mailer'
 import { forgetAnonymousBudgets } from '../services/auth/anonymous-gate'
-import { ensureAuthUser, setFirstStaffPassword } from '../services/auth/auth-users'
+import { ensureAuthUser, ensureAuthUsers, setFirstStaffPassword } from '../services/auth/auth-users'
 import { configureProviderAccount } from '../services/billing/provider-onboarding'
 import { saleLine } from '../services/billing/purchase-lines'
 import { createClassType } from '../services/catalog/class-types'
 import { createEntity, listEntities, updateEntity } from '../services/catalog/entities'
 import { createMerch } from '../services/catalog/merch'
-import { bookClass } from '../services/bookings/book'
+import { bookClass, staffBookClass } from '../services/bookings/book'
 import { createClassPackage } from '../services/packages/class-packages'
 import { createCorporatePackage } from '../services/packages/corporate-packages'
 import { createPtPackage } from '../services/packages/pt-packages'
@@ -83,6 +83,8 @@ export type E2eStudio = {
     portalClassType: string
     /** Journey 4's class — starting minutes from now, inside the Check-in Window. */
     checkInClassType: string
+    /** The attendance table journeys' class — over, its members booked and nobody marked. */
+    attendanceClassType: string
     /** The waitlist journey's class — its one online seat taken, room for three in line. */
     waitlistClassType: string
     /**
@@ -133,6 +135,7 @@ export type E2eStudio = {
     cancel: { id: string; startsAt: string }
     lateCancel: { id: string; startsAt: string }
     checkIn: { id: string; startsAt: string }
+    attendance: { id: string; startsAt: string }
     waitlist: { id: string; startsAt: string }
     staffWaitlist: { id: string; startsAt: string }
     myBookings: { id: string; startsAt: string }
@@ -166,6 +169,11 @@ export type E2eStudio = {
      * private session, and a pending corporate request.
      */
     holder: { email: string; token: string }
+    /**
+     * Registered, holding the plan, with the check-in class booked: shows its QR
+     * and is scanned while it is open.
+     */
+    scanned: { email: string; token: string }
   }
   /** Every member's password (they choose one at sign-up), made for this run only. */
   memberPassword: string
@@ -179,6 +187,17 @@ const DAY = 24 * HOUR
 const PACKAGE_CREDITS = 5
 /** Long enough for the journey to book it before it starts, short enough to be inside the window. */
 const CHECK_IN_CLASS_STARTS_IN = 15 * 60 * 1000
+/**
+ * Over, so every change of Status is open on it, and for less than the hour
+ * after which the bell would count its attendance as unfinished.
+ */
+const ATTENDANCE_CLASS_STARTED_AGO = 80 * 60 * 1000
+/** Who is booked on it: enough for a full table, and names and numbers of the lengths a real one has. */
+const ATTENDEES = [
+  'Alex Morgan', 'Bea Lindqvist', 'Cleo Marsh', 'Dev Anand', 'Edith Van Der Westhuizen', 'Farah Binte Osman',
+  'Gus Oyelaran', 'Hugo Ferreira', 'Isolde Tan', 'Jo Park', 'Kit Nakamura', 'Lena Fitzgerald-Montgomery',
+  'Mo Haddad', 'Nia Okafor', 'Sam Lee', 'Theo Ash',
+]
 /** Well inside the policy's 24-hour cancellation window, and hours from starting. */
 const LATE_CANCEL_CLASS_STARTS_IN = 3 * HOUR
 
@@ -323,6 +342,7 @@ export async function createE2eStudio({
     lateCancelClassType: 'E2E late cancel class',
     portalClassType: 'E2E portal class',
     checkInClassType: 'E2E check-in class',
+    attendanceClassType: 'E2E attendance class',
     waitlistClassType: 'E2E waitlist class',
     staffWaitlistClassType: 'E2E staff waitlist class',
     myBookingsClassType: 'E2E my bookings class',
@@ -356,6 +376,7 @@ export async function createE2eStudio({
       lateCancel: await createClassType(tenant.id, { name: catalogue.lateCancelClassType }),
       portal: await createClassType(tenant.id, { name: catalogue.portalClassType }),
       checkIn: await createClassType(tenant.id, { name: catalogue.checkInClassType }),
+      attendance: await createClassType(tenant.id, { name: catalogue.attendanceClassType }),
       waitlist: await createClassType(tenant.id, { name: catalogue.waitlistClassType }),
       staffWaitlist: await createClassType(tenant.id, { name: catalogue.staffWaitlistClassType }),
       myBookings: await createClassType(tenant.id, { name: catalogue.myBookingsClassType }),
@@ -416,6 +437,10 @@ export async function createE2eStudio({
     // Minutes out: bookable (it has not started) and already inside the
     // seeded Check-in Window, so the desk can check its member in today.
     checkIn: await addClass(classTypes.checkIn.id, new Date(Date.now() + CHECK_IN_CLASS_STARTS_IN)),
+    attendance: await addClass(classTypes.attendance.id, new Date(Date.now() - ATTENDANCE_CLASS_STARTED_AGO), {
+      online: 20,
+      waitlist: 0,
+    }),
     // Outside the window, so its line is open; one seat, which `seated` takes below.
     waitlist: await addClass(classTypes.waitlist.id, hourFromNow(2), { online: 1, waitlist: 3 }),
     // The same, with a buffer seat for staff to add the head of the line into.
@@ -485,6 +510,7 @@ export async function createE2eStudio({
   const merchBuyer = await register('merchbuyer', 'Merch Buyer')
   const returner = await register('returner', 'Returner')
   const holder = await register('holder', 'Holder')
+  const scanned = await register('scanned', 'Scanned')
   // Not handed to the journeys: they only need the seat taken, and the line
   // filled. One seated member per waitlist class, since the two run at the same
   // hour and nobody may be booked into both.
@@ -503,6 +529,7 @@ export async function createE2eStudio({
     ...queued,
     returner,
     holder,
+    scanned,
   ]) {
     const [row] = await db
       .select({ id: schema.clients.id })
@@ -519,10 +546,43 @@ export async function createE2eStudio({
       }),
     )
   }
+  // The attendance class's members: on its table and nowhere else, so none of
+  // them signs in. Booked by staff after it started, as people who came without
+  // booking are, each paying with a plan of their own.
+  const attendees = ATTENDEES.map((name, i) => ({ name, email: addressFor(slug, `attendee${i + 1}`) }))
+  const logins = await ensureAuthUsers(db, 'client', tenant.id, attendees)
+  const attending = await db
+    .insert(schema.clients)
+    .values(
+      attendees.map((a, i) => ({
+        tenantId: tenant.id,
+        email: a.email,
+        name: a.name,
+        phone: `+658000${String(i + 1).padStart(4, '0')}`,
+        authUserId: logins[i]!,
+      })),
+    )
+    .returning({ id: schema.clients.id })
+  for (const { id: clientId } of attending) {
+    await withTenant(tenant.id, async () => {
+      await grantPackage(tenant.id, {
+        clientId,
+        purchaseId: null,
+        amountSgd: catalogue.packagePriceSgd,
+        packageKind: 'class',
+        packageId: classPackage.id,
+      })
+      await staffBookClass(tenant.id, { clientId, classId: classes.attendance.id, role: 'admin', actorStaffId: admin.id })
+    })
+  }
   // The late cancel class, booked on the member's plan: the journey starts from
   // the booking, one credit spent.
   await withTenant(tenant.id, () =>
     bookClass(tenant.id, { clientId: clientIds[lateCanceller.email]!, classId: classes.lateCancel.id }),
+  )
+  // The check-in class, booked for the member whose QR is scanned while open.
+  await withTenant(tenant.id, () =>
+    bookClass(tenant.id, { clientId: clientIds[scanned.email]!, classId: classes.checkIn.id }),
   )
   // The waitlist class's one online seat, booked the way the member would book it.
   await withTenant(tenant.id, () =>
@@ -645,7 +705,7 @@ export async function createE2eStudio({
     site,
     classes,
     staffWaitlistLine,
-    members: { buyer, canceller, lateCanceller, arriver, waiter, newcomer, shopper, merchBuyer, returner, holder },
+    members: { buyer, canceller, lateCanceller, arriver, waiter, newcomer, shopper, merchBuyer, returner, holder, scanned },
     memberPassword: password,
   }
 }

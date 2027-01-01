@@ -36,6 +36,12 @@ export function formatDate(at: Date, timezone: string): string {
   return `${p.day} ${p.month} ${p.year}`
 }
 
+/** "Tue 28 Oct", and "Tue 28 Oct 2025" in any year but the one `now` is in, in `timezone`. */
+export function formatDayNamingYear(at: Date, timezone: string, now: Date): string {
+  const year = localDate(timezone, at).slice(0, 4)
+  return year === localDate(timezone, now).slice(0, 4) ? formatDay(at, timezone) : `${formatDay(at, timezone)} ${year}`
+}
+
 /** "7:00 pm", in `timezone`. */
 export function formatClock(at: Date, timezone: string): string {
   const p = zoned(at, timezone, { hour: 'numeric', minute: '2-digit', hour12: true })

@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
-import { Button, FieldGrid, FormSection, PageHeader, Input, Label, Textarea } from "@/components/ui";
+import { Button, FieldGrid, FormSection, PageHeader, Input, Label, Textarea, FormActions } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { EntityPicker } from "@/components/packages/entity-picker";
@@ -111,7 +111,7 @@ export default function NewCorporatePackagePage() {
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2">
+        <FormActions className="items-center">
           <Link href="/admin/packages/corporate">
             <Button type="button" variant="ghost">
               Cancel
@@ -121,7 +121,7 @@ export default function NewCorporatePackagePage() {
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             Create
           </Button>
-        </div>
+        </FormActions>
       </form>
       {unsaved.dialog}
     </div>

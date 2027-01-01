@@ -138,9 +138,11 @@ function gridTop(box: HTMLElement, grid: HTMLElement): number {
   return grid.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop + box.scrollTop;
 }
 
-/** How much of the day fits in the box under its headers. */
+/** How much of the day fits in the box under its headers, which a phone's day has none of. */
 function minutesShown(box: HTMLElement): number {
-  return ((box.clientHeight - HEADER_HEIGHT) / HOUR_HEIGHT) * 60;
+  const header = box.querySelector<HTMLElement>("[data-hours] > :first-child");
+  const covered = header?.offsetHeight === 0 ? 0 : HEADER_HEIGHT;
+  return ((box.clientHeight - covered) / HOUR_HEIGHT) * 60;
 }
 
 /** Puts a time of day at the top of the grid's own box, right under the headers. */
@@ -302,7 +304,7 @@ export function ViewToggle<V extends string = View>({
           aria-pressed={value === o.v}
           onClick={() => onChange(o.v)}
           className={cn(
-            "h-8 rounded px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-7",
+            "h-8 rounded px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent max-sm:px-2 sm:h-7",
             value === o.v
               ? "bg-card text-ink shadow-soft"
               : "text-muted hover:text-ink"
@@ -327,7 +329,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
     <div
       role="group"
       aria-label="Days this week"
-      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 sm:px-3"
+      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-1 sm:px-3"
     >
       {days.map((d) => {
         const selected = d === day;
@@ -384,9 +386,11 @@ function DayView({
   const dayEntries = entries.filter((e) => startsOnDay(timezone, e.startsAt, day));
   return (
     <div className="flex">
-      <TimeGutter />
+      {/* On a phone the date and the strip of days above already say which day:
+          the header would only take a row from the timetable. */}
+      <TimeGutter headerClass="max-md:hidden" />
       <div className="relative min-w-0 flex-1 border-l border-border">
-        <DayHeader day={day} />
+        <DayHeader day={day} className="max-md:hidden" />
         <div className="relative" style={{ height: TOTAL_HEIGHT }}>
           {onPickSlot && <SlotLayer day={day} onPick={onPickSlot} />}
           <HourLines />
@@ -598,11 +602,11 @@ function MonthView({
 
 /* ---------- Shared pieces ---------- */
 
-function TimeGutter() {
+function TimeGutter({ headerClass }: { headerClass?: string }) {
   const hours = Array.from({ length: HOUR_END - HOUR_START + 1 }, (_, i) => HOUR_START + i);
   return (
     <div data-hours className="sticky left-0 z-30 w-14 shrink-0 border-r border-border bg-paper sm:w-16">
-      <div className="sticky top-0 z-10 h-11 border-b border-border bg-paper" />
+      <div className={cn("sticky top-0 z-10 h-11 border-b border-border bg-paper", headerClass)} />
       <div className="relative" style={{ height: TOTAL_HEIGHT }}>
         {hours.map((h, idx) => (
           <div
@@ -687,7 +691,7 @@ function formatSlot(minutes: number): string {
   return m === 0 ? `${hour12}${suffix}` : `${hour12}:${pad(m)}${suffix}`;
 }
 
-function DayHeader({ day, compact }: { day: string; compact?: boolean }) {
+function DayHeader({ day, compact, className }: { day: string; compact?: boolean; className?: string }) {
   const today = day === useToday();
   return (
     <div
@@ -695,7 +699,8 @@ function DayHeader({ day, compact }: { day: string; compact?: boolean }) {
         "sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-border px-2 sm:px-3",
         // Mixed rather than see-through: the grid scrolls under it.
         today ? "bg-[color-mix(in_srgb,var(--color-accent)_6%,var(--color-card))]" : "bg-card",
-        compact ? "justify-center" : "justify-start"
+        compact ? "justify-center" : "justify-start",
+        className
       )}
     >
       <span

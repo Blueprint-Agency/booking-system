@@ -138,11 +138,12 @@ async function classFor(
  * rather than taken as the same email again, and a class that is not this
  * studio's active one is refused `class_not_found`. The class gives the time
  * and place, so the email need only name the reservation and the member.
+ * `staffId` is that Admin, named in the booking's Status history.
  */
 export async function placeClassPassBooking(
   tenantId: string,
   fields: ClassPassBookingFields,
-  options: { classId?: string } = {},
+  options: { classId?: string; staffId?: string } = {},
 ): Promise<PlacedBooking> {
   const placed = { fields, startsAt: null as Date | null, clientId: null as string | null, bookingId: null as string | null }
   const review = (reason: ClassPassReviewReason) => ({ ...placed, outcome: 'review' as const, reason })
@@ -194,6 +195,7 @@ export async function placeClassPassBooking(
       clientId: who.clientId,
       classId: match.classId,
       reservationId,
+      actorStaffId: options.staffId,
     })
   } catch (err) {
     if (err instanceof AppError && err.code === 'already_booked') return review('already_booked')

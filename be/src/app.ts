@@ -112,6 +112,7 @@ const isTenantLookup = (path: string) => path.startsWith(TENANT_LOOKUP_PREFIX)
 // path has a budget of its own, so a busy timetable cannot use up the webhooks'.
 // Every path has one: whatever is not named here is counted as public. The
 // signed-in person's own budget comes after the auth middlewares, in the routes.
+const signedInPerAddress = limitPerAddress(RATE_LIMITS.signedInPerAddress)
 const ADDRESS_LIMITS: ReadonlyArray<{ covers: (path: string) => boolean; limiter: MiddlewareHandler }> = [
   {
     covers: path => isTenantLookup(path) && isKnownSlug(path.slice(TENANT_LOOKUP_PREFIX.length)),
@@ -124,9 +125,10 @@ const ADDRESS_LIMITS: ReadonlyArray<{ covers: (path: string) => boolean; limiter
     limiter: limitPerAddress(RATE_LIMITS.authPerAddress),
   },
   {
-    covers: path => /^\/api\/v1\/(me|portal|platform)(\/|$)/.test(path),
-    limiter: limitPerAddress(RATE_LIMITS.signedInPerAddress),
+    covers: path => /^\/api\/v1\/me\/bookings\/[^/]+\/attendance$/.test(path),
+    limiter: limitPerAddress(RATE_LIMITS.scanResultPerAddress, signedInPerAddress),
   },
+  { covers: path => /^\/api\/v1\/(me|portal|platform)(\/|$)/.test(path), limiter: signedInPerAddress },
   // The host's own checks, which must be answered whatever else its address asked.
   { covers: path => path === '/health' || path === '/api/v1/healthz', limiter: limitPerAddress(RATE_LIMITS.publicPerAddress) },
   { covers: () => true, limiter: limitPerAddress(RATE_LIMITS.publicPerAddress) },

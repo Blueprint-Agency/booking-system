@@ -17,35 +17,36 @@ import {
   ScanLine,
   Users,
 } from "lucide-react";
+import { AttendanceTable } from "@/components/attendance/attendance-table";
 import { Badge, Button, EmptyState, Input, Label, PageHeader } from "@/components/ui";
-import { NoShowDialog, type NoShowTarget } from "@/components/check-in/attendance-buttons";
-import { DeskRoster, Progress } from "@/components/check-in/desk-roster";
 import { QrScanner } from "@/components/check-in/qr-scanner";
+import { SessionStrip } from "@/components/check-in/session-strip";
+import { WaitingLine } from "@/components/check-in/waiting-line";
 import { ApiError } from "@/lib/api";
+import type { AttendanceTable as AttendanceTableData } from "@/lib/attendance-table";
 import {
   checkInBase,
   checkInErrorMessage,
   createScanGate,
   deskHref,
-  notMarkedCount,
-  nowLineIndex,
+  expectedCount,
+  notMarkedTitle,
   parseDeskParams,
   pickActiveSession,
+  scanDetail,
   sessionKey,
   sessionPhase,
   type CheckInAudience,
   type CheckInDay,
   type DeskParams,
-  type CheckInRosterRow,
   type CheckInSession,
   type ScanResult,
   type SessionPhase,
 } from "@/lib/check-in";
+import { offersAddMember } from "@/lib/class-seats";
 import { formatPlainDay, formatTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay } from "@/lib/local-day";
-import { markedStates } from "@/lib/attendance";
-import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useAttention } from "@/components/attention/attention-provider";
 
@@ -59,9 +60,9 @@ import { useAttention } from "@/components/attention/attention-provider";
  *
  * Two views. **Scan** is the door: the camera stays armed, the code box is the
  * fallback, and the banner says what the last scan did in the server's own
- * words. **Rosters** is the day's sessions down the side and the picked one's
- * members beside it, to tick someone in by hand, or to add someone who came to
- * a class without booking, on the day or after it. Both stay mounted, so a
+ * words. **Rosters** is the day's sessions in a strip and the picked one's
+ * attendance table under it, to change a booking's status by hand, or to add
+ * someone who came to a class without booking, on the day or after it. Both stay mounted, so a
  * scan's roster and a half-typed search survive a switch; only the camera
  * closes while Rosters is up (it re-opens itself on the way back).
  */
@@ -96,19 +97,14 @@ function sessionLine(timezone: string, s: Pick<CheckInSession, "starts_at" | "en
   return `${formatTime(timezone, s.starts_at)}–${formatTime(timezone, s.ends_at)}`;
 }
 
-function attendedCount(s: CheckInSession) {
-  return s.roster.filter((r) => r.check_in_state === "attended").length;
-}
-
-function scanBanner(timezone: string, res: ScanResult): Banner {
-  const where = res.session.location?.name;
-  const detail = [res.session.name, formatTime(timezone, res.session.starts_at), where].filter(Boolean).join(" · ");
+function scanBanner(timezone: string, res: ScanResult, showLocation: boolean): Banner {
+  const detail = scanDetail(timezone, res, { showLocation });
   const key = sessionKey(res.session);
   return res.outcome === "checked_in"
     ? {
         tone: "success",
         outcome: res.outcome,
-        title: `${res.member.name} is marked attended`,
+        title: `${res.member.name} attended`,
         detail,
         at: Date.now(),
         sessionKey: key,
@@ -129,7 +125,7 @@ function refusalBanner(err: unknown): Banner {
   return {
     tone: "error",
     outcome: code,
-    title: "Not marked attended",
+    title: notMarkedTitle(err),
     detail: checkInErrorMessage(err, "Couldn't mark attendance"),
     at: Date.now(),
   };
@@ -196,7 +192,7 @@ function DayPicker({ audience, date }: { audience: CheckInAudience; date: string
 }
 
 function Desk({ audience, params }: { audience: CheckInAudience; params: DeskParams }) {
-  const { api, accessibleLocations, activeLocationId } = useWorkspace();
+  const { api, accessibleLocations, activeLocationId, may } = useWorkspace();
   // A mark can finish a session the bell counts, so the bell is read again too.
   const { refresh: refreshAttention } = useAttention();
   const timezone = useStudioZone();
@@ -206,6 +202,8 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
   // at the top of the portal); an instructor's desk is already narrowed to
   // their own sessions.
   const locationId = audience === "admin" && accessibleLocations.length > 1 ? activeLocationId : null;
+  // A scan's banner names its Location only where there is more than one it could mean.
+  const manyLocations = accessibleLocations.length > 1;
 
   // A link may name another day and a session on it (an overdue check-in); the
   // wrapper remounts this desk when the link changes.
@@ -227,12 +225,6 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
   const [banner, setBanner] = useState<Banner | null>(null);
   const gateRef = useRef(createScanGate());
   const codeRef = useRef<HTMLInputElement>(null);
-
-  const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
-  const [rosterError, setRosterError] = useState<string | null>(null);
-  const [noShowFor, setNoShowFor] = useState<NoShowTarget | null>(null);
-  /** What the last mark on a roster did, for a screen reader: on screen the row shows it. */
-  const [announced, setAnnounced] = useState("");
 
   // The latest request wins: a slow answer for the old location must not
   // overwrite the new one. `loading` is raised by whoever asks for a visible
@@ -301,7 +293,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
       setScanning(true);
       try {
         const res = await api.post<ScanResult>(`${base}/scan`, body);
-        setBanner(scanBanner(timezone, res));
+        setBanner(scanBanner(timezone, res, manyLocations));
         setPickedKey(sessionKey(res.session));
         void load({ quiet: true });
         refreshAttention();
@@ -314,7 +306,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
         setScanning(false);
       }
     },
-    [api, base, load, refreshAttention, timezone],
+    [api, base, load, refreshAttention, timezone, manyLocations],
   );
 
   const onQrToken = useCallback(
@@ -338,54 +330,26 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
     else codeRef.current?.select();
   }
 
-  /** Draw a mark that went through at once, then read the day again behind it. */
-  function showMarked(bookingId: string, to: "attended" | "pending" | "no_show") {
-    const attended = to === "attended";
+  /** Draw the table a change answered with at once, then read the day again behind it. */
+  function showTable(key: string, attendance: AttendanceTableData) {
     setDay((prev) =>
-      prev
-        ? {
-            ...prev,
-            sessions: prev.sessions.map((s) => ({
-              ...s,
-              roster: s.roster.map((r) =>
-                r.booking_id === bookingId
-                  ? {
-                      ...r,
-                      ...markedStates(to),
-                      method: attended ? "manual" : null,
-                      checked_in_at: attended ? new Date().toISOString() : null,
-                    }
-                  : r,
-              ),
-            })),
-          }
-        : prev,
+      prev && { ...prev, sessions: prev.sessions.map((s) => (sessionKey(s) === key ? { ...s, attendance } : s)) },
     );
     void load({ quiet: true });
     refreshAttention();
   }
 
-  async function mark(row: CheckInRosterRow, attended: boolean) {
-    if (!api || busyBookingId) return;
-    setBusyBookingId(row.booking_id);
-    setRosterError(null);
-    try {
-      await api.post(`${base}/manual`, { booking_id: row.booking_id, attended });
-      showMarked(row.booking_id, attended ? "attended" : "pending");
-      setAnnounced(
-        attended
-          ? `${row.name} is marked attended.`
-          : row.check_in_state === "no_show"
-            ? `${row.name} is no longer a no-show.`
-            : `${row.name} is no longer marked attended.`,
-      );
-    } catch (err) {
-      setRosterError(`${row.name}: ${checkInErrorMessage(err, attended ? "Couldn't mark attendance" : "Couldn't undo that")}`);
+  // What a row may be changed to turns on attendance opening and on the start:
+  // read again as the picked session passes either, not up to a minute later.
+  const selectedPhase = selected && `${selectedKey} ${sessionPhase(selected, now)}`;
+  const phaseRead = useRef(selectedPhase);
+  useEffect(() => {
+    const before = phaseRead.current;
+    phaseRead.current = selectedPhase;
+    if (before && selectedPhase && before !== selectedPhase && before.split(" ")[0] === selectedPhase.split(" ")[0]) {
       void load({ quiet: true });
-    } finally {
-      setBusyBookingId(null);
     }
-  }
+  }, [selectedPhase, load]);
 
   const reload = () => {
     setLoading(true);
@@ -394,7 +358,6 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
 
   const openRoster = (key: string | null) => {
     if (key) setPickedKey(key);
-    setRosterError(null);
     setView("rosters");
   };
 
@@ -535,59 +498,55 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
             }
           />
         ) : (
-          <div className="grid items-start gap-4 md:grid-cols-[minmax(0,250px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)] 2xl:gap-5">
-            <SessionRail
+          <div className="space-y-4">
+            <SessionStrip
               visible={view === "rosters"}
               day={day}
               otherDay={otherDay}
               sessions={sessions}
               selectedKey={selectedKey}
               now={now}
-              onPick={(key) => {
-                setPickedKey(key);
-                setRosterError(null);
-              }}
+              onPick={setPickedKey}
             />
-            {selected && (
-              <DeskRoster
+            {selected && selectedKey && (
+              <AttendanceTable
                 key={selectedKey}
-                audience={audience}
-                session={selected}
-                phase={sessionPhase(selected, now)}
-                busyBookingId={busyBookingId}
-                error={rosterError}
-                now={now}
-                onMark={(row, attended) => void mark(row, attended)}
+                role={audience}
+                session={{
+                  kind: selected.kind,
+                  id: selected.id,
+                  name: selected.name,
+                  starts_at: selected.starts_at,
+                  instructor: selected.instructor?.name ?? null,
+                  place: [selected.room?.name, selected.location?.name].filter(Boolean).join(", ") || null,
+                  // The desk lists no cancelled session.
+                  cancelled: false,
+                }}
+                table={selected.attendance}
+                canAdd={offersAddMember({
+                  kind: selected.kind,
+                  cancelled: false,
+                  managesRosters: may("manage_rosters"),
+                })}
+                profileInNewTab
                 // Hold this session open: one that ends mid-search would
                 // otherwise give way to the next, and the search with it.
                 onAdding={() => setPickedKey(selectedKey)}
                 onAdded={() => {
-                  setRosterError(null);
                   void load({ quiet: true });
                   refreshAttention();
                 }}
-                onNoShow={(row) => {
-                  setRosterError(null);
-                  setNoShowFor({ bookingId: row.booking_id, name: row.name });
+                onChanged={(table) => {
+                  setPickedKey(selectedKey);
+                  showTable(selectedKey, table);
                 }}
-              />
+                onRefused={() => void load({ quiet: true })}
+              >
+                <WaitingLine audience={audience} session={selected} />
+              </AttendanceTable>
             )}
           </div>
         )}
-        <NoShowDialog
-          audience={audience}
-          target={noShowFor}
-          onClose={() => setNoShowFor(null)}
-          onMarked={(t) => {
-            setNoShowFor(null);
-            showMarked(t.bookingId, "no_show");
-            setAnnounced(`${t.name} is marked as a no-show.`);
-          }}
-          onRefused={() => void load({ quiet: true })}
-        />
-        <p role="status" className="sr-only">
-          {announced}
-        </p>
       </div>
     </div>
   );
@@ -685,13 +644,14 @@ function ResultBanner({
       data-outcome={banner?.outcome ?? "none"}
       className={`min-h-[88px] rounded-xl border p-4 shadow-soft sm:p-5 ${styles}`}
     >
-      <div key={banner?.at ?? 0} className="flex items-center gap-4 animate-fade-in">
+      {/* Wraps: on a phone Open roster drops under the words rather than squeeze them. */}
+      <div key={banner?.at ?? 0} className="flex flex-wrap items-center gap-4 animate-fade-in">
         {scanning ? (
           <Loader2 className="h-8 w-8 shrink-0 animate-spin text-muted" />
         ) : (
           <Icon className="h-8 w-8 shrink-0" />
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-56">
           {banner ? (
             <>
               <p className="text-lg font-semibold break-words">{banner.title}</p>
@@ -715,7 +675,6 @@ function ResultBanner({
 function AtTheDoor({ session, now, onOpen }: { session: CheckInSession; now: Date; onOpen: () => void }) {
   const timezone = useStudioZone();
   const phase = PHASE_BADGE[sessionPhase(session, now)];
-  const attended = attendedCount(session);
   return (
     <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5" aria-label="At the door now">
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -727,7 +686,7 @@ function AtTheDoor({ session, now, onOpen }: { session: CheckInSession; now: Dat
         {sessionLine(timezone, session)}
         {session.instructor ? ` · ${session.instructor.name}` : ""}
       </p>
-      <Progress attended={attended} total={session.roster.length} className="mt-3" />
+      <Progress attended={session.attendance.totals.attended} total={expectedCount(session)} />
       <Button type="button" variant="ghost" size="sm" className="mt-3 -ml-2" onClick={onOpen}>
         Open roster <ArrowRight className="h-4 w-4" />
       </Button>
@@ -735,176 +694,19 @@ function AtTheDoor({ session, now, onOpen }: { session: CheckInSession; now: Dat
   );
 }
 
-/**
- * Today's sessions as one line each, in start order, with a "now" line
- * between the ones that have started and the ones still to come. A phone
- * swipes through them in one strip so the roster sits right under it.
- */
-function SessionRail({
-  day,
-  sessions,
-  selectedKey,
-  now,
-  onPick,
-  otherDay,
-  visible,
-}: {
-  otherDay: boolean;
-  /** Whether Rosters is the view up: hidden, the strip has no width to scroll in. */
-  visible: boolean;
-  day: CheckInDay | null;
-  sessions: CheckInSession[];
-  selectedKey: string | null;
-  now: Date;
-  onPick: (key: string) => void;
-}) {
-  const nowAt = nowLineIndex(sessions, now);
-  // A location on every line only says something when the day spans more than one.
-  const manyLocations = new Set(sessions.map((s) => s.location?.id ?? "")).size > 1;
-
-  // On a phone the picked session can sit past the edge of the strip. Only the
-  // strip scrolls: `scrollIntoView` would move the page as well.
-  const strip = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    const row = strip.current;
-    const picked = row?.querySelector("[aria-current=true]");
-    if (row && picked && row.scrollWidth > row.clientWidth) {
-      row.scrollLeft += picked.getBoundingClientRect().left - row.getBoundingClientRect().left - 16;
-    }
-  }, [selectedKey, visible]);
-
+/** How many of those expected have attended. */
+function Progress({ attended, total }: { attended: number; total: number }) {
+  const pct = total === 0 ? 0 : Math.round((attended / total) * 100);
   return (
-    <nav
-      aria-label={otherDay ? "That day's sessions" : "Today's sessions"}
-      className="min-w-0 md:sticky md:top-4 md:rounded-xl md:border md:border-border md:bg-card md:shadow-soft"
-    >
-      <div className="mb-2 md:mb-0 md:px-4 md:pb-2.5 md:pt-4">
-        <h2 className="text-[15px] font-bold tracking-normal text-ink">
-          {day ? `${otherDay ? "" : "Today, "}${formatPlainDay(day.date)}` : otherDay ? "Sessions" : "Today"}
-        </h2>
-        {day && (
-          <p className="mt-1 text-sm text-muted">Attendance opens {day.opens_minutes_before} min before each start.</p>
-        )}
+    <div className="mt-3">
+      <div className="mb-1 whitespace-nowrap text-xs text-muted">
+        <span className="font-semibold tabular-nums text-ink">{attended}</span> of{" "}
+        <span className="tabular-nums">{total}</span> attended
       </div>
-      <ul
-        ref={strip}
-        className="-mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 py-1 md:mx-0 md:block md:max-h-[calc(100vh-14rem)] md:snap-none md:space-y-0.5 md:overflow-y-auto md:p-1.5 md:pt-0"
-      >
-        {sessions.map((s, i) => {
-          const key = sessionKey(s);
-          return (
-            <SessionRailItem
-              key={key}
-              session={s}
-              phase={sessionPhase(s, now)}
-              active={key === selectedKey}
-              showLocation={manyLocations}
-              now={now}
-              nowLine={i === nowAt ? now : null}
-              onPick={() => onPick(key)}
-            />
-          );
-        })}
-        {nowAt === sessions.length && <NowLine now={now} />}
-      </ul>
-    </nav>
-  );
-}
-
-function NowLine({ now }: { now: Date }) {
-  const timezone = useStudioZone();
-  return (
-    <li role="presentation" className="hidden items-center gap-2 px-2 py-1 md:flex" data-testid="check-in-now-line">
-      <span className="text-xs font-bold text-error tabular-nums">
-        Now {formatTime(timezone, now.toISOString())}
-      </span>
-      <span className="h-px flex-1 bg-error/50" />
-    </li>
-  );
-}
-
-function SessionRailItem({
-  session: s,
-  phase,
-  active,
-  showLocation,
-  now,
-  nowLine,
-  onPick,
-}: {
-  session: CheckInSession;
-  phase: SessionPhase;
-  active: boolean;
-  showLocation: boolean;
-  now: Date;
-  nowLine: Date | null;
-  onPick: () => void;
-}) {
-  const timezone = useStudioZone();
-  const attended = attendedCount(s);
-  const total = s.roster.length;
-  const notMarked = notMarkedCount(s, now);
-  const waiting = s.waitlist?.length ?? 0;
-  const live = phase === "open" || phase === "ongoing";
-  const meta = [s.instructor?.name, showLocation ? s.location?.name : null].filter(Boolean).join(" · ");
-  return (
-    <>
-      {nowLine && <NowLine now={nowLine} />}
-      <li className="max-w-[72%] shrink-0 snap-start md:max-w-none">
-        {/* A phone's strip puts the count beside the time, over the name; the list keeps it at the right. */}
-        <button
-          type="button"
-          onClick={onPick}
-          aria-pressed={active}
-          aria-current={active ? "true" : undefined}
-          data-testid="check-in-session"
-          data-session-id={s.id}
-          className={cn(
-            "relative grid h-full min-h-[56px] w-full grid-cols-[auto_minmax(0,1fr)] content-center gap-x-2 rounded-lg border px-3.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:min-h-0 md:grid-cols-[62px_minmax(0,1fr)_auto] md:content-start md:border-transparent md:px-2.5 md:py-2.5",
-            active
-              ? "border-accent bg-accent/10 font-bold text-accent md:border-transparent"
-              : "border-border bg-card font-semibold text-ink hover:bg-paper md:border-transparent",
-          )}
-        >
-          <span className="tabular-nums">{formatTime(timezone, s.starts_at)}</span>
-          <span className="col-span-2 row-start-2 min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">
-            <span className="flex items-center gap-1.5">
-              <span className="truncate">{s.name}</span>
-              {s.kind === "pt" && (
-                <Badge tone="accent" className="px-1.5 py-0 text-[11px]">
-                  Private
-                </Badge>
-              )}
-            </span>
-            {meta && <span className="hidden truncate font-normal text-muted md:block">{meta}</span>}
-            {notMarked > 0 && (
-              <span className="block whitespace-nowrap font-semibold text-warning-ink">
-                {notMarked} of {total} not marked
-              </span>
-            )}
-            {total === 0 && <span className="hidden font-normal text-muted md:block">No bookings</span>}
-            {live && <span className="sr-only">{PHASE_BADGE[phase].label}</span>}
-          </span>
-          <span className="whitespace-nowrap tabular-nums md:text-right">
-            {total === 0 ? (
-              <span className="font-normal text-muted md:hidden">No bookings</span>
-            ) : (
-              <span className={attended === total ? "text-sage" : undefined}>
-                <span aria-hidden>
-                  {attended}/{total}
-                </span>
-                <span className="sr-only">
-                  {attended} of {total} attended
-                </span>
-              </span>
-            )}
-            {waiting > 0 && (
-              <span className="ml-1.5 text-xs font-semibold text-warning-ink md:ml-0 md:block">+{waiting} wait</span>
-            )}
-          </span>
-        </button>
-      </li>
-    </>
+      <div className="h-1.5 overflow-hidden rounded-full bg-warm" aria-hidden="true">
+        <div className="h-full rounded-full bg-sage transition-[width]" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
   );
 }
 

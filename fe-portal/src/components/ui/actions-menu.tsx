@@ -15,7 +15,16 @@ export interface MenuAction {
  * arrow keys move, Escape closes. Focus goes back to the button before an
  * action runs, so a dialog it opens returns there when it closes.
  */
-export function ActionsMenu({ label, actions }: { label: string; actions: MenuAction[] }) {
+export function ActionsMenu({
+  label,
+  actions,
+  triggerClassName,
+}: {
+  label: string;
+  actions: MenuAction[];
+  /** On the button: to match what it sits beside. */
+  triggerClassName?: string;
+}) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -74,7 +83,10 @@ export function ActionsMenu({ label, actions }: { label: string; actions: MenuAc
         ref={button}
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent max-sm:h-[44px] max-sm:w-[44px]"
+        className={cn(
+          "flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent max-sm:h-[44px] max-sm:w-[44px]",
+          triggerClassName,
+        )}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
