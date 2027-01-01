@@ -1,86 +1,177 @@
 "use client";
-// The line under a member on an attendance roster: the package that paid, what
-// is left on it, when it ends and, for an admin, how to reach them. Shared by
-// the class page (class-roster.tsx) and the check-in desk (check-in-desk.tsx).
+// A member on an attendance roster, all but the buttons: who they are, the
+// package that paid and what is left on it and, for an Admin, how to reach
+// them. Shared by the class page (class-roster.tsx) and the check-in desk
+// (roster-row.tsx).
 //
-// Columns where the roster is wide enough, the same on every row so the eye
-// runs down them; stacked where it is not.
+// Sized by the list it sits in (an `@container`), not the screen: on a tablet
+// the desk's roster shares the width with the class list. Under 560px it is the
+// name over one line, with the code and the email icon from 400px (wider than
+// any phone upright); from 560px columns, the same on every row so the eye runs
+// down them; from 800px the phone number in full.
 
+import type { ReactNode } from "react";
 import { Mail, Phone } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import type { BookingSource } from "@/lib/class-seats";
+import { Avatar, Badge } from "@/components/ui";
+import { Link } from "@/components/ui/link";
+import { seatTag, sourceBadge, type BookingSeat, type BookingSource } from "@/lib/class-seats";
 import {
-  rosterPackageCells,
+  rosterPackageText,
   telHref,
-  type RosterCell,
   type RosterContact,
+  type RosterLine,
   type RosterPackage,
 } from "@/lib/roster-package";
 import { cn } from "@/lib/utils";
 
-const COLUMNS = {
-  withContact: "@lg:grid-cols-[minmax(0,1.1fr)_7.25rem_9.5rem_minmax(0,1.3fr)]",
-  packageOnly: "@lg:grid-cols-[minmax(0,22rem)_7.25rem_9.5rem]",
-};
-
-export function RosterMemberDetails({
-  pkg,
-  coveredBy,
-  source,
-  contact,
-  className,
-}: {
+export interface RosterMember {
+  name: string;
+  photoUrl: string | null;
+  code: string;
   /** Undefined from a server not yet redeployed: the row then says nothing of it. */
   pkg: RosterPackage | null | undefined;
   /** A private session's: the member whose package paid for this seat too. */
   coveredBy?: string | null;
   source: BookingSource | undefined;
-  /** Absent on an instructor's read. */
+  /** Absent on an Instructor's read. */
   contact: RosterContact | undefined;
-  className?: string;
+  /** Null on a private session. */
+  seat?: BookingSeat | null;
+  promoted?: boolean;
+  noShow: boolean;
+}
+
+/** Where a member's name leads. An Admin's only. */
+export interface ProfileLink {
+  href: string;
+  newTab: boolean;
+}
+
+export function RosterMemberDetails({
+  member: m,
+  profile,
+}: {
+  member: RosterMember;
+  /** With none, the booking code shows on a phone too: an Instructor has nowhere else to read it. */
+  profile: ProfileLink | null;
 }) {
-  const timezone = useStudioZone();
-  if (pkg === undefined) return null;
-  const { name, remaining, expiry } = rosterPackageCells(timezone, source, pkg, coveredBy);
+  const seat = m.seat ? seatTag(m.seat) : null;
+  const source = m.source ? sourceBadge(m.source) : null;
   return (
-    <div className={cn("@container min-w-0 basis-full", className)} data-testid="roster-member-details">
-      <div
-        className={cn(
-          "flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted @lg:grid @lg:items-start",
-          contact ? COLUMNS.withContact : COLUMNS.packageOnly,
-        )}
-      >
-        <span className={cn("min-w-0 basis-full break-words", pkg && "text-ink")}>{name}</span>
-        <Cell cell={remaining} />
-        <Cell cell={expiry} />
-        {contact && <Contact contact={contact} />}
+    <>
+      {/* The basis is the least it takes before a wrapping row sends its buttons to a line of their own. */}
+      <div className="flex min-w-0 flex-[1_1_130px] flex-col gap-y-0.5 @[560px]:flex-row @[560px]:items-center @[560px]:gap-x-3">
+        <div className="flex min-w-0 items-center gap-2.5 @[560px]:flex-1">
+          <span aria-hidden className="hidden shrink-0 @[560px]:flex">
+            <Avatar name={m.name} src={m.photoUrl} size={38} />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+              <Name name={m.name} profile={profile} />
+              {m.noShow && <Tag tone="error">No-show</Tag>}
+              {source && <Tag>{source}</Tag>}
+              {m.promoted && <Tag>Promoted from waitlist</Tag>}
+              {seat && <Tag tone={m.seat === "overbook" ? "warning" : "neutral"}>{seat}</Tag>}
+            </div>
+            <div className={cn("whitespace-nowrap font-mono text-xs text-muted", profile && "hidden @[400px]:block")}>
+              {m.code}
+            </div>
+          </div>
+        </div>
+        <PackageText member={m} />
+      </div>
+      {m.contact && <Contact name={m.name} contact={m.contact} />}
+    </>
+  );
+}
+
+function Tag({ tone = "neutral", children }: { tone?: "neutral" | "warning" | "error"; children: ReactNode }) {
+  return (
+    <Badge tone={tone} className="px-1.5 py-0 text-[11px]">
+      {children}
+    </Badge>
+  );
+}
+
+/** Two lines at most. Linked, its tap area runs past the words to a thumb's height. */
+function Name({ name, profile }: { name: string; profile: ProfileLink | null }) {
+  const text = "line-clamp-2 min-w-0 break-words text-[15px] font-semibold leading-snug text-ink";
+  if (!profile) return <span className={text}>{name}</span>;
+  const link =
+    "group relative min-w-0 rounded-sm after:absolute after:inset-x-0 after:-inset-y-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:after:inset-y-0";
+  const words = <span className={cn(text, "group-hover:text-accent group-hover:underline")}>{name}</span>;
+  if (!profile.newTab) {
+    return (
+      <Link href={profile.href} className={link}>
+        {words}
+      </Link>
+    );
+  }
+  return (
+    <a
+      href={profile.href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`${name} — open profile in a new tab`}
+      data-testid="check-in-member-link"
+      className={link}
+    >
+      {words}
+    </a>
+  );
+}
+
+function PackageText({ member: m }: { member: RosterMember }) {
+  const timezone = useStudioZone();
+  // Still a column when there is nothing to say, so the ones after it stay in line.
+  if (m.pkg === undefined) return <div className="hidden flex-[1.2] @[560px]:block" />;
+  const { name, detail, short } = rosterPackageText(timezone, m.source, m.pkg, { coveredBy: m.coveredBy });
+  return (
+    <div className="min-w-0 text-sm @[560px]:flex-[1.2]" data-testid="roster-member-details">
+      <RosterLineText line={short} className="@[560px]:hidden" />
+      <div className="hidden @[560px]:block">
+        <div className="break-words text-ink">{name}</div>
+        {detail && <RosterLineText line={detail} />}
       </div>
     </div>
   );
 }
 
-/** Kept in the grid when empty, so the columns after it stay in line. */
-function Cell({ cell }: { cell: RosterCell | null }) {
-  if (!cell) return <span aria-hidden className="hidden @lg:block" />;
-  return <span className={cn("tabular-nums", cell.warn && "font-medium text-warning-ink")}>{cell.text}</span>;
+/** Plain, or, for what needs action, set apart by weight and a filled shape as well as colour. */
+export function RosterLineText({ line, className }: { line: RosterLine; className?: string }) {
+  return (
+    <div className={cn("text-muted", className)}>
+      {line.warn ? (
+        <span className="inline-block rounded-sm bg-warning/20 px-1.5 font-semibold text-warning-ink">{line.text}</span>
+      ) : (
+        line.text
+      )}
+    </div>
+  );
 }
 
 const CONTACT_LINK =
-  "inline-flex min-h-[44px] min-w-0 max-w-full items-center gap-1.5 rounded-sm hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 @lg:pointer-fine:min-h-6";
+  "h-[44px] min-w-[44px] items-center justify-center rounded-md text-sm text-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
-function Contact({ contact: { phone, email } }: { contact: RosterContact }) {
+/** Call and write. On a phone there is room for the call alone; the email is on the profile. */
+function Contact({ name, contact: { phone, email } }: { name: string; contact: RosterContact }) {
   return (
-    <div className="flex min-w-0 basis-full gap-x-4 @lg:flex-col @lg:items-start @lg:pointer-fine:-mt-1">
+    <div className="flex shrink-0 items-center @[560px]:w-[88px] @[800px]:w-[164px]">
       {phone && (
-        <a href={telHref(phone)} className={cn(CONTACT_LINK, "shrink-0")}>
-          <Phone aria-hidden className="h-3.5 w-3.5 shrink-0" />
-          <span className="whitespace-nowrap">{phone}</span>
+        <a href={telHref(phone)} aria-label={`Call ${name}, ${phone}`} className={cn(CONTACT_LINK, "flex")}>
+          <Phone aria-hidden className="h-[18px] w-[18px] @[800px]:hidden" />
+          <span className="hidden whitespace-nowrap tabular-nums @[800px]:inline">{phone}</span>
         </a>
       )}
       {email && (
-        <a href={`mailto:${email}`} title={email} className={CONTACT_LINK}>
-          <Mail aria-hidden className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{email}</span>
+        <a
+          href={`mailto:${email}`}
+          aria-label={`Email ${name}`}
+          title={email}
+          className={cn(CONTACT_LINK, "ml-auto hidden @[400px]:flex")}
+        >
+          <Mail aria-hidden className="h-[18px] w-[18px]" />
         </a>
       )}
     </div>

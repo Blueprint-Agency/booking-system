@@ -9,33 +9,28 @@ import {
   CalendarX,
   Check,
   CheckCircle2,
-  ExternalLink,
   Info,
   KeyRound,
   Loader2,
   QrCode,
   RefreshCw,
   ScanLine,
-  Search,
-  Undo2,
   Users,
 } from "lucide-react";
-import { Avatar, Badge, Button, EmptyState, Input, Label, PageHeader } from "@/components/ui";
-import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
+import { Badge, Button, EmptyState, Input, Label, PageHeader } from "@/components/ui";
+import { NoShowDialog, type NoShowTarget } from "@/components/check-in/attendance-buttons";
+import { DeskRoster, Progress } from "@/components/check-in/desk-roster";
 import { QrScanner } from "@/components/check-in/qr-scanner";
-import { RosterMemberDetails } from "@/components/check-in/roster-member-details";
-import { AddMember } from "@/components/schedule/add-member";
 import { ApiError } from "@/lib/api";
-import { offersAddMember } from "@/lib/class-seats";
 import {
   checkInBase,
   checkInErrorMessage,
   createScanGate,
   deskHref,
+  notMarkedCount,
   nowLineIndex,
   parseDeskParams,
   pickActiveSession,
-  rosterRowMatches,
   sessionKey,
   sessionPhase,
   type CheckInAudience,
@@ -49,7 +44,8 @@ import {
 import { formatPlainDay, formatTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay } from "@/lib/local-day";
-import { markedStates, offersNoShow } from "@/lib/attendance";
+import { markedStates } from "@/lib/attendance";
+import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useAttention } from "@/components/attention/attention-provider";
 
@@ -74,8 +70,6 @@ import { useAttention } from "@/components/attention/attention-provider";
 const ROSTER_REFRESH_MS = 60_000;
 /** The clock that moves "ongoing" / "next" along without a reload. */
 const CLOCK_TICK_MS = 30_000;
-/** A roster longer than this gets a search box. */
-const SEARCH_FROM_ROWS = 8;
 
 type View = "scan" | "rosters";
 
@@ -186,7 +180,7 @@ function DayPicker({ audience, date }: { audience: CheckInAudience; date: string
       type="date"
       aria-label="Day"
       data-testid="check-in-day"
-      className="w-auto"
+      className="h-[44px] w-auto lg:h-10"
       min="2000-01-01"
       max={today}
       value={typed ?? shown}
@@ -237,6 +231,8 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const [rosterError, setRosterError] = useState<string | null>(null);
   const [noShowFor, setNoShowFor] = useState<NoShowTarget | null>(null);
+  /** What the last mark on a roster did, for a screen reader: on screen the row shows it. */
+  const [announced, setAnnounced] = useState("");
 
   // The latest request wins: a slow answer for the old location must not
   // overwrite the new one. `loading` is raised by whoever asks for a visible
@@ -376,6 +372,13 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
     try {
       await api.post(`${base}/manual`, { booking_id: row.booking_id, attended });
       showMarked(row.booking_id, attended ? "attended" : "pending");
+      setAnnounced(
+        attended
+          ? `${row.name} is checked in.`
+          : row.check_in_state === "no_show"
+            ? `${row.name} is no longer a no-show.`
+            : `The check-in for ${row.name} was taken back.`,
+      );
     } catch (err) {
       setRosterError(`${row.name}: ${checkInErrorMessage(err, attended ? "Couldn't check in" : "Couldn't undo that")}`);
       void load({ quiet: true });
@@ -404,7 +407,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
           </span>
           <Link
             href={deskHref(`/${audience}/check-in`, {})}
-            className="font-medium text-accent hover:underline"
+            className="inline-flex min-h-[44px] items-center font-medium text-accent hover:underline lg:min-h-0"
           >
             Back to today
           </Link>
@@ -413,7 +416,14 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ViewSwitch view={view} onChange={setView} sessionCount={day ? sessions.length : null} />
-        <Button type="button" variant="secondary" onClick={reload} disabled={loading} aria-label={`Refresh ${what}`}>
+        <Button
+          type="button"
+          variant="secondary"
+          className="h-[44px] lg:h-10"
+          onClick={reload}
+          disabled={loading}
+          aria-label={`Refresh ${what}`}
+        >
           <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
         </Button>
       </div>
@@ -525,8 +535,9 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
             }
           />
         ) : (
-          <div className="grid items-start gap-4 md:grid-cols-[minmax(0,300px)_minmax(0,1fr)] lg:gap-6">
+          <div className="grid items-start gap-4 md:grid-cols-[minmax(0,250px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)] 2xl:gap-5">
             <SessionRail
+              visible={view === "rosters"}
               day={day}
               otherDay={otherDay}
               sessions={sessions}
@@ -538,7 +549,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
               }}
             />
             {selected && (
-              <Roster
+              <DeskRoster
                 key={selectedKey}
                 audience={audience}
                 session={selected}
@@ -570,9 +581,13 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
           onMarked={(t) => {
             setNoShowFor(null);
             showMarked(t.bookingId, "no_show");
+            setAnnounced(`${t.name} is marked as a no-show.`);
           }}
           onRefused={() => void load({ quiet: true })}
         />
+        <p role="status" className="sr-only">
+          {announced}
+        </p>
       </div>
     </div>
   );
@@ -618,7 +633,7 @@ function ViewSwitch({
             tabIndex={active ? 0 : -1}
             data-testid={`check-in-view-${t.value}`}
             onClick={() => onChange(t.value)}
-            className={`flex min-h-10 items-center gap-2 rounded-md px-4 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+            className={`flex min-h-[44px] items-center lg:min-h-10 gap-2 rounded-md px-4 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
               active ? "bg-accent text-white" : "text-muted hover:text-ink"
             }`}
           >
@@ -720,23 +735,6 @@ function AtTheDoor({ session, now, onOpen }: { session: CheckInSession; now: Dat
   );
 }
 
-function Progress({ attended, total, className = "" }: { attended: number; total: number; className?: string }) {
-  const pct = total === 0 ? 0 : Math.round((attended / total) * 100);
-  return (
-    <div className={className}>
-      <div className="mb-1 flex items-baseline justify-between text-xs text-muted">
-        <span>
-          <span className="font-semibold tabular-nums text-ink">{attended}</span> of{" "}
-          <span className="tabular-nums">{total}</span> checked in
-        </span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-warm" aria-hidden="true">
-        <div className="h-full rounded-full bg-sage transition-[width]" style={{ width: `${pct}%` }} />
-      </div>
-    </div>
-  );
-}
-
 /**
  * Today's sessions as one line each, in start order, with a "now" line
  * between the ones that have started and the ones still to come. A phone
@@ -749,8 +747,11 @@ function SessionRail({
   now,
   onPick,
   otherDay,
+  visible,
 }: {
   otherDay: boolean;
+  /** Whether Rosters is the view up: hidden, the strip has no width to scroll in. */
+  visible: boolean;
   day: CheckInDay | null;
   sessions: CheckInSession[];
   selectedKey: string | null;
@@ -760,22 +761,35 @@ function SessionRail({
   const nowAt = nowLineIndex(sessions, now);
   // A location on every line only says something when the day spans more than one.
   const manyLocations = new Set(sessions.map((s) => s.location?.id ?? "")).size > 1;
+
+  // On a phone the picked session can sit past the edge of the strip. Only the
+  // strip scrolls: `scrollIntoView` would move the page as well.
+  const strip = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const row = strip.current;
+    const picked = row?.querySelector("[aria-current=true]");
+    if (row && picked && row.scrollWidth > row.clientWidth) {
+      row.scrollLeft += picked.getBoundingClientRect().left - row.getBoundingClientRect().left - 16;
+    }
+  }, [selectedKey, visible]);
+
   return (
     <nav
       aria-label={otherDay ? "That day's sessions" : "Today's sessions"}
       className="min-w-0 md:sticky md:top-4 md:rounded-xl md:border md:border-border md:bg-card md:shadow-soft"
     >
-      <div className="mb-2 md:mb-0 md:border-b md:border-border md:px-4 md:py-3">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
-          {day ? `${otherDay ? "" : "Today · "}${formatPlainDay(day.date)}` : otherDay ? "Sessions" : "Today"}
+      <div className="mb-2 md:mb-0 md:px-4 md:pb-2.5 md:pt-4">
+        <h2 className="text-[15px] font-bold tracking-normal text-ink">
+          {day ? `${otherDay ? "" : "Today, "}${formatPlainDay(day.date)}` : otherDay ? "Sessions" : "Today"}
         </h2>
         {day && (
-          <p className="mt-0.5 text-xs text-muted">
-            Check-in opens {day.opens_minutes_before} min before each start.
-          </p>
+          <p className="mt-1 text-sm text-muted">Check-in opens {day.opens_minutes_before} min before each start.</p>
         )}
       </div>
-      <ul className="-mx-4 flex snap-x snap-mandatory gap-2 overflow-x-auto px-4 pb-1 md:mx-0 md:block md:max-h-[calc(100vh-14rem)] md:snap-none md:space-y-0 md:overflow-y-auto md:p-1.5">
+      <ul
+        ref={strip}
+        className="-mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 py-1 md:mx-0 md:block md:max-h-[calc(100vh-14rem)] md:snap-none md:space-y-0.5 md:overflow-y-auto md:p-1.5 md:pt-0"
+      >
         {sessions.map((s, i) => {
           const key = sessionKey(s);
           return (
@@ -785,6 +799,7 @@ function SessionRail({
               phase={sessionPhase(s, now)}
               active={key === selectedKey}
               showLocation={manyLocations}
+              now={now}
               nowLine={i === nowAt ? now : null}
               onPick={() => onPick(key)}
             />
@@ -800,7 +815,7 @@ function NowLine({ now }: { now: Date }) {
   const timezone = useStudioZone();
   return (
     <li role="presentation" className="hidden items-center gap-2 px-2 py-1 md:flex" data-testid="check-in-now-line">
-      <span className="text-xs font-semibold uppercase tracking-wider text-error tabular-nums">
+      <span className="text-xs font-bold text-error tabular-nums">
         Now {formatTime(timezone, now.toISOString())}
       </span>
       <span className="h-px flex-1 bg-error/50" />
@@ -813,6 +828,7 @@ function SessionRailItem({
   phase,
   active,
   showLocation,
+  now,
   nowLine,
   onPick,
 }: {
@@ -820,20 +836,22 @@ function SessionRailItem({
   phase: SessionPhase;
   active: boolean;
   showLocation: boolean;
+  now: Date;
   nowLine: Date | null;
   onPick: () => void;
 }) {
   const timezone = useStudioZone();
   const attended = attendedCount(s);
   const total = s.roster.length;
+  const notMarked = notMarkedCount(s, now);
   const waiting = s.waitlist?.length ?? 0;
-  const ended = phase === "ended";
   const live = phase === "open" || phase === "ongoing";
   const meta = [s.instructor?.name, showLocation ? s.location?.name : null].filter(Boolean).join(" · ");
   return (
     <>
       {nowLine && <NowLine now={nowLine} />}
-      <li className="w-[72%] shrink-0 snap-start md:w-auto">
+      <li className="max-w-[72%] shrink-0 snap-start md:max-w-none">
+        {/* A phone's strip puts the count beside the time, over the name; the list keeps it at the right. */}
         <button
           type="button"
           onClick={onPick}
@@ -841,399 +859,52 @@ function SessionRailItem({
           aria-current={active ? "true" : undefined}
           data-testid="check-in-session"
           data-session-id={s.id}
-          className={`relative flex h-full w-full min-w-0 items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 md:border-transparent ${
+          className={cn(
+            "relative grid h-full min-h-[56px] w-full grid-cols-[auto_minmax(0,1fr)] content-center gap-x-2 rounded-lg border px-3.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:min-h-0 md:grid-cols-[62px_minmax(0,1fr)_auto] md:content-start md:border-transparent md:px-2.5 md:py-2.5",
             active
-              ? "border-accent bg-accent/5 md:border-transparent"
-              : "border-border bg-card hover:bg-paper md:bg-transparent"
-          } ${ended && !active ? "opacity-90" : ""}`}
-        >
-          {active && (
-            <span aria-hidden="true" className="absolute inset-y-2 left-0 hidden w-0.5 rounded-full bg-accent md:block" />
+              ? "border-accent bg-accent/10 font-bold text-accent md:border-transparent"
+              : "border-border bg-card font-semibold text-ink hover:bg-paper md:border-transparent",
           )}
-          <span className="w-16 shrink-0 tabular-nums">
-            <span className="block text-sm font-semibold text-ink">{formatTime(timezone, s.starts_at)}</span>
-            <span className="block text-xs text-muted">{formatTime(timezone, s.ends_at)}</span>
-          </span>
-          <span className="min-w-0 flex-1">
+        >
+          <span className="tabular-nums">{formatTime(timezone, s.starts_at)}</span>
+          <span className="col-span-2 row-start-2 min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">
             <span className="flex items-center gap-1.5">
-              {live && (
-                <span
-                  aria-hidden="true"
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${phase === "ongoing" ? "bg-warning" : "bg-accent"}`}
-                />
-              )}
-              <span className={`truncate text-sm ${active ? "font-semibold text-accent" : "font-medium text-ink"}`}>
-                {s.name}
-              </span>
+              <span className="truncate">{s.name}</span>
               {s.kind === "pt" && (
                 <Badge tone="accent" className="px-1.5 py-0 text-[11px]">
                   Private
                 </Badge>
               )}
             </span>
-            {meta && <span className="block truncate text-xs text-muted">{meta}</span>}
+            {meta && <span className="hidden truncate font-normal text-muted md:block">{meta}</span>}
+            {notMarked > 0 && (
+              <span className="block whitespace-nowrap font-semibold text-warning-ink">
+                {notMarked} of {total} not marked
+              </span>
+            )}
+            {total === 0 && <span className="hidden font-normal text-muted md:block">No bookings</span>}
             {live && <span className="sr-only">{PHASE_BADGE[phase].label}</span>}
           </span>
-          <span className="shrink-0 text-right tabular-nums">
-            <span
-              className={`block text-sm ${
-                total > 0 && attended === total ? "font-semibold text-sage" : "text-ink"
-              }`}
-              aria-label={`${attended} of ${total} checked in`}
-            >
-              {attended}/{total}
-            </span>
-            {waiting > 0 && <span className="block text-xs font-medium text-warning-ink">+{waiting} wait</span>}
+          <span className="whitespace-nowrap tabular-nums md:text-right">
+            {total === 0 ? (
+              <span className="font-normal text-muted md:hidden">No bookings</span>
+            ) : (
+              <span className={attended === total ? "text-sage" : undefined}>
+                <span aria-hidden>
+                  {attended}/{total}
+                </span>
+                <span className="sr-only">
+                  {attended} of {total} checked in
+                </span>
+              </span>
+            )}
+            {waiting > 0 && (
+              <span className="ml-1.5 text-xs font-semibold text-warning-ink md:ml-0 md:block">+{waiting} wait</span>
+            )}
           </span>
         </button>
       </li>
     </>
-  );
-}
-
-function Roster({
-  audience,
-  session,
-  phase,
-  busyBookingId,
-  error,
-  now,
-  onMark,
-  onNoShow,
-  onAdding,
-  onAdded,
-}: {
-  audience: CheckInAudience;
-  session: CheckInSession;
-  phase: SessionPhase;
-  busyBookingId: string | null;
-  error: string | null;
-  now: Date;
-  onMark: (row: CheckInRosterRow, attended: boolean) => void;
-  onNoShow: (row: CheckInRosterRow) => void;
-  /** Staff began adding a member to this class. */
-  onAdding: () => void;
-  /** A member was added: read the day again, so they are here to mark. */
-  onAdded: () => void;
-}) {
-  const timezone = useStudioZone();
-  const { may } = useWorkspace();
-  // The desk lists no cancelled session.
-  const canAdd = offersAddMember({ kind: session.kind, cancelled: false, managesRosters: may("manage_rosters") });
-  const [query, setQuery] = useState("");
-  const rows = [...session.roster].sort((a, b) => a.name.localeCompare(b.name));
-  const shown = rows.filter((r) => rosterRowMatches(r, query));
-  const attended = rows.filter((r) => r.check_in_state === "attended").length;
-  const notOpen = phase === "not_open";
-  const badge = PHASE_BADGE[phase];
-  const where = [session.room?.name, session.location?.name].filter(Boolean).join(", ");
-  // The admin desk opens a member's profile in a new tab, so the desk keeps its place.
-  const profileHref = audience === "admin" ? (clientId: string) => `/admin/customers/${clientId}` : null;
-
-  return (
-    <section
-      className="min-w-0 rounded-xl border border-border bg-card shadow-soft"
-      aria-label={`Roster for ${session.name}`}
-      data-testid="check-in-roster"
-    >
-      <header className="flex flex-col gap-4 border-b border-border px-4 py-4 sm:flex-row sm:items-start sm:justify-between sm:px-5">
-        <div className="min-w-0">
-          <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-            <Badge tone={session.kind === "class" ? "cyan" : "accent"}>
-              {session.kind === "class" ? "Class" : "Private"}
-            </Badge>
-            <Badge tone={badge.tone}>{badge.label}</Badge>
-          </div>
-          <h3 className="break-words text-lg font-semibold text-ink">{session.name}</h3>
-          <p className="mt-0.5 text-sm text-muted">
-            {sessionLine(timezone, session)}
-            {session.instructor ? ` · ${session.instructor.name}` : ""}
-            {where ? ` · ${where}` : ""}
-          </p>
-        </div>
-        <Progress attended={attended} total={rows.length} className="w-full shrink-0 sm:w-44" />
-      </header>
-
-      {notOpen && (
-        <p className="mx-4 mt-3 rounded-md bg-paper px-3 py-2 text-xs text-muted sm:mx-5">
-          Check-in opens at {formatTime(timezone, session.check_in_opens_at)}.
-        </p>
-      )}
-      {error && (
-        <p
-          role="alert"
-          data-testid="check-in-roster-error"
-          className="mx-4 mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-sm text-error sm:mx-5"
-        >
-          {error}
-        </p>
-      )}
-
-      {canAdd && (
-        <div className="mx-4 mt-3 sm:mx-5">
-          <AddMember
-            role={audience}
-            classId={session.id}
-            startsAt={session.starts_at}
-            onOpen={onAdding}
-            onBooked={() => {
-              // A search left typed could hide the row just added.
-              setQuery("");
-              onAdded();
-            }}
-          />
-        </div>
-      )}
-
-      {rows.length > SEARCH_FROM_ROWS && (
-        <div className="relative mx-4 mt-3 sm:mx-5">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
-          <Input
-            type="search"
-            aria-label={`Find someone in ${session.name}`}
-            placeholder="Find by name or code"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="h-10 pl-9"
-          />
-        </div>
-      )}
-
-      {rows.length === 0 ? (
-        <p className="px-5 py-10 text-center text-sm text-muted">No one is booked into this session.</p>
-      ) : shown.length === 0 ? (
-        <p className="px-5 py-10 text-center text-sm text-muted">No one here matches &ldquo;{query.trim()}&rdquo;.</p>
-      ) : (
-        <ul className="mt-2 divide-y divide-border">
-          {shown.map((r) => (
-            <RosterRow
-              key={r.booking_id}
-              row={r}
-              href={profileHref?.(r.client_id) ?? null}
-              busy={busyBookingId === r.booking_id}
-              locked={busyBookingId !== null}
-              notOpen={notOpen}
-              onMark={onMark}
-              onNoShow={offersNoShow(r, session.starts_at, now) ? onNoShow : undefined}
-            />
-          ))}
-        </ul>
-      )}
-      <WaitingLine audience={audience} session={session} profileHref={profileHref} />
-    </section>
-  );
-}
-
-/** A member's name, opening their profile in a new tab where the desk may see it. */
-function MemberName({
-  name,
-  href,
-  children,
-  className = "",
-}: {
-  name: string;
-  href: string | null;
-  children: React.ReactNode;
-  className?: string;
-}) {
-  if (!href) return <div className={className}>{children}</div>;
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label={`${name} — open profile in a new tab`}
-      data-testid="check-in-member-link"
-      className={`group rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${className}`}
-    >
-      {children}
-    </a>
-  );
-}
-
-/**
- * Who is still waiting for a seat, in queue order, so the door can tell a
- * waitlisted member who turns up that they aren't booked yet. Giving them a
- * seat is the class page's Add to class, one tap away — offered only to staff
- * who may work the line (Manage rosters; an admin always may).
- */
-function WaitingLine({
-  audience,
-  session,
-  profileHref,
-}: {
-  audience: CheckInAudience;
-  session: CheckInSession;
-  profileHref: ((clientId: string) => string) | null;
-}) {
-  const { may } = useWorkspace();
-  const line = session.waitlist ?? [];
-  if (session.kind !== "class" || line.length === 0) return null;
-  const classPage =
-    audience === "admin"
-      ? `/admin/schedule/class/${session.id}`
-      : `/instructor/schedule/class/${session.id}`;
-  return (
-    <div
-      className="border-t border-dashed border-border bg-paper/60 px-4 py-3 sm:px-5"
-      aria-label={`Waitlist for ${session.name}`}
-      role="region"
-      data-testid="check-in-waitlist"
-    >
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h4 className="text-xs font-semibold uppercase tracking-wider text-warning-ink">
-          Waitlist · {line.length} not booked yet
-        </h4>
-        {may("manage_rosters") && (
-          <Link href={classPage} className="text-xs font-medium text-accent hover:underline">
-            Add to class on the class page
-          </Link>
-        )}
-      </div>
-      <ol className="space-y-1.5">
-        {line.map((w) => (
-          <li key={w.entry_id} className="flex items-center gap-3 text-sm">
-            <span className="w-6 shrink-0 text-right text-xs font-semibold tabular-nums text-muted">
-              #{w.position}
-            </span>
-            <MemberName name={w.name} href={profileHref?.(w.client_id) ?? null} className="min-w-0">
-              <span className="block truncate text-ink group-hover:text-accent group-hover:underline">
-                {w.name}
-              </span>
-            </MemberName>
-            <Badge tone="warning" className="ml-auto">
-              Waiting
-            </Badge>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-function RosterRow({
-  row,
-  href,
-  busy,
-  locked,
-  notOpen,
-  onMark,
-  onNoShow,
-}: {
-  row: CheckInRosterRow;
-  href: string | null;
-  busy: boolean;
-  locked: boolean;
-  /** Check-in is not open yet: nobody is marked, but a mark can still be taken back. */
-  notOpen: boolean;
-  onMark: (row: CheckInRosterRow, attended: boolean) => void;
-  /** Set where this row may be marked a no-show (`offersNoShow`). */
-  onNoShow?: (row: CheckInRosterRow) => void;
-}) {
-  const timezone = useStudioZone();
-  const state = row.check_in_state;
-  return (
-    <li
-      data-testid="check-in-roster-row"
-      data-booking-code={row.code}
-      data-check-in-state={state}
-      aria-label={`${row.name}, ${row.code}`}
-      className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 transition-colors sm:px-5 ${
-        state === "attended" ? "bg-sage/5" : ""
-      }`}
-    >
-      <MemberName name={row.name} href={href} className="flex min-w-0 flex-1 items-center gap-3">
-        <Avatar name={row.name} src={row.photo_url} size={36} className="hidden min-[400px]:flex" />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-sm font-medium text-ink group-hover:text-accent group-hover:underline">
-              {row.name}
-            </span>
-            {href && (
-              <ExternalLink
-                aria-hidden="true"
-                className="h-3.5 w-3.5 shrink-0 text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
-              />
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-            <span className="font-mono">{row.code}</span>
-            {row.source === "classpass" && <Badge tone="accent">ClassPass</Badge>}
-            {row.promoted_from_waitlist && <Badge tone="cyan">Promoted from waitlist</Badge>}
-            {row.seat === "buffer" && <Badge>Buffer</Badge>}
-            {row.seat === "overbook" && <Badge tone="warning">Overbook</Badge>}
-            {state === "attended" && (
-              <Badge tone="sage">
-                <Check className="mr-1 h-3 w-3" />
-                {row.checked_in_at ? `In ${formatTime(timezone, row.checked_in_at)}` : "Attended"}
-                {row.method && row.method !== "manual" ? ` · ${row.method.toUpperCase()}` : ""}
-              </Badge>
-            )}
-            {state === "no_show" && <Badge tone="error">No-show</Badge>}
-            {state === "pending" && <Badge>Not in yet</Badge>}
-          </div>
-        </div>
-      </MemberName>
-      {state === "attended" ? (
-        <UndoButton
-          name={row.name}
-          bookingId={row.booking_id}
-          busy={busy}
-          locked={locked}
-          onUndo={() => onMark(row, false)}
-        />
-      ) : state === "n_a" ? null : (
-        // Stacked on a phone, so the name beside them keeps its room.
-        <div className="flex shrink-0 flex-col-reverse items-stretch gap-1 sm:flex-row sm:items-center sm:gap-2">
-          {onNoShow && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-11 px-3"
-              disabled={locked}
-              onClick={() => onNoShow(row)}
-              data-testid="check-in-no-show"
-              aria-label={`Mark ${row.name} as a no-show`}
-            >
-              No-show
-            </Button>
-          )}
-          {state === "no_show" && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-11 px-3"
-              disabled={locked}
-              onClick={() => onMark(row, false)}
-              data-testid="check-in-undo-no-show"
-              aria-label={`Undo the no-show for ${row.name}`}
-            >
-              <Undo2 className="h-4 w-4" />
-              Undo no-show
-            </Button>
-          )}
-          <Button
-            type="button"
-            className="h-11 w-40 px-4"
-            disabled={locked || notOpen}
-            onClick={() => onMark(row, true)}
-            data-testid="check-in-tick"
-            aria-label={`Mark ${row.name} as attended`}
-          >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-            Mark as attended
-          </Button>
-        </div>
-      )}
-      {/* Under the name: in by the avatar and the gap beside it. */}
-      <RosterMemberDetails
-        pkg={row.package}
-        coveredBy={row.covered_by}
-        source={row.source}
-        contact={row.contact}
-        className="sm:pl-[calc(36px+0.75rem)]"
-      />
-    </li>
   );
 }
 

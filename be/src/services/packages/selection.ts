@@ -247,7 +247,7 @@ export function classifyPackages(input: ClassifyInput): ClassifiedPackage[] {
  * member can fix. `not_accepted` only when that is true of every package, and a
  * member holding nothing at all is out of credits.
  */
-function refusalOf(classified: ClassifiedPackage[]): SelectionRefusal {
+export function refusalOf(classified: ClassifiedPackage[]): SelectionRefusal {
   const fixable = classified.find(c => c.reason !== 'not_accepted')
   if (fixable) return fixable.reason!
   return classified.length > 0 ? 'not_accepted' : 'insufficient_credits'

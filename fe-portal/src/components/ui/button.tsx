@@ -12,6 +12,8 @@ const buttonStyles = cva(
       variant: {
         primary: "bg-accent text-white hover:bg-accent-deep",
         secondary: "bg-card text-ink border border-border hover:bg-paper",
+        // For an action on every row of a list, where a filled button each would be a wall.
+        outline: "bg-card text-accent border border-accent hover:bg-accent hover:text-white",
         ghost: "bg-transparent text-ink hover:bg-paper",
         danger: "bg-error text-white hover:opacity-90",
       },

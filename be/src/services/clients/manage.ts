@@ -271,9 +271,9 @@ function matchesTerm(term: string): SQL {
 }
 
 /**
- * Members matching `q` by name, email or phone, for the session page's Add
- * member search (spec-waitlist.md §10). A handful of rows and nothing but the
- * row: no trial facts, no paging. Blocked (soft-deleted) members are left out,
+ * Members matching `q` by name, email or phone, for seating one on a private
+ * session (a class's Add member searches with `findMembers`). A handful of rows
+ * and nothing but the row: no trial facts, no paging. Blocked (soft-deleted) members are left out,
  * since they can't be booked.
  */
 export async function searchClients(tenantId: string, q: string, limit = 10): Promise<ClientRow[]> {
@@ -283,6 +283,63 @@ export async function searchClients(tenantId: string, q: string, limit = 10): Pr
     .where(and(eq(clients.tenantId, tenantId), isNull(clients.deletedAt), matchesTerm(q.trim())))
     .orderBy(asc(sql`lower(${clients.name})`), asc(clients.id))
     .limit(limit)
+}
+
+/** A member a class's Add member search found, and the best of the things that matched. */
+export type FoundMember = Pick<ClientRow, 'id' | 'name' | 'phone' | 'photoR2Key'> & {
+  matchedBy: 'name' | 'phone' | 'email'
+}
+
+/**
+ * `searchClients`, the likeliest member first over every match, for picking one
+ * person: a name with a word that starts with `q`, then a name that holds it
+ * elsewhere, then a phone or email, by name within each. A word starts after a
+ * space, hyphen, apostrophe, full stop, bracket or slash, so "li" finds Mei-Li.
+ * `more` says that others match past the limit.
+ */
+export async function findMembers(
+  tenantId: string,
+  q: string,
+  limit = 10,
+): Promise<{ members: FoundMember[]; more: boolean }> {
+  const term = q.trim()
+  // As typed: a `_` in an email is not a wildcard that puts a name first.
+  const literal = term.replace(/[\\%_]/g, '\\$&')
+  const anywhere = `%${literal}%`
+  const wordStart = `% ${literal}%`
+  const words = sql`' ' || translate(${clients.name}, '-''’./(', '      ')`
+  const rank = sql<number>`case
+    when (' ' || ${clients.name}) ilike ${wordStart} or (${words}) ilike ${wordStart} then 0
+    when ${clients.name} ilike ${anywhere} then 1
+    else 2
+  end`.mapWith(Number)
+  const byPhone = or(ilike(clients.phone, anywhere), phoneMatches(term))!
+  const found = await db
+    .select({
+      id: clients.id,
+      name: clients.name,
+      phone: clients.phone,
+      photoR2Key: clients.photoR2Key,
+      rank,
+      byPhone: sql<boolean>`coalesce(${byPhone}, false)`.mapWith(Boolean),
+    })
+    .from(clients)
+    .where(
+      and(
+        eq(clients.tenantId, tenantId),
+        isNull(clients.deletedAt),
+        or(ilike(clients.name, anywhere), ilike(clients.email, anywhere), byPhone),
+      ),
+    )
+    .orderBy(asc(rank), asc(sql`lower(${clients.name})`), asc(clients.id))
+    .limit(limit + 1)
+  return {
+    members: found.slice(0, limit).map(({ rank: place, byPhone: phone, ...m }) => ({
+      ...m,
+      matchedBy: place < 2 ? 'name' : phone ? 'phone' : 'email',
+    })),
+    more: found.length > limit,
+  }
 }
 
 export async function getClientContact(tenantId: string, id: string): Promise<ClientContact> {

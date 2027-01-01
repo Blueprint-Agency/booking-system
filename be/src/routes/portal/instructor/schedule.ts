@@ -29,6 +29,8 @@ import { studioTimetableRoutes, timetableRoutes } from '../timetable-read'
  *                           contract with the same forcing as a single class:
  *                           the caller is the main instructor, nobody supports,
  *                           and pay is null. Extend and end stay admin only.
+ *   GET  /schedule/classes/:id/members — Add member's search on a class the
+ *                           caller is the MAIN instructor of. No phone, no email.
  *   GET  /schedule/classes/:id/packages — a member's class packages for a class
  *                           the caller is the MAIN instructor of, classified.
  *   POST /schedule/classes/:id/bookings — book a member onto a class the caller
@@ -61,6 +63,7 @@ const app = new Hono()
   .on('POST', '/series/preview', schedulesClasses)
   .on('POST', '/series', schedulesClasses)
   .on('POST', '/classes/:id/cancel', schedulesClasses)
+  .on('GET', '/classes/:id/members', managesRosters)
   .on('GET', '/classes/:id/packages', managesRosters)
   .on('POST', '/classes/:id/bookings', managesRosters)
   // `/*` matches the bare `/classes/:id/waitlist` (join) too.
