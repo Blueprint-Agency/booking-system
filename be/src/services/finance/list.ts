@@ -35,6 +35,15 @@ import { clients } from '../../db/schema/identity'
 import { toSgd } from '../../shared/money'
 import { isGift } from '../billing/gift-sale'
 import { remainingCents } from '../billing/part-refunds'
+import {
+  orderPayment,
+  orderPurchaseId,
+  orderStaffSale,
+  processedByView,
+  saleProcessors,
+  saleRef,
+  type SaleRef,
+} from '../billing/sale-processor'
 import { listPayroll, type PayrollRow } from '../payroll/list'
 import { summarizeFinance, type FinanceSummary } from './totals'
 import { heldPackageEntityId } from '../catalog/entities'
@@ -79,6 +88,11 @@ export interface FinanceFilter {
    * either; an event with no recorded method — every money-out row — matches none.
    */
   methods?: readonly MethodCategory[]
+  /**
+   * Narrow to what one person **Processed**: CUSTOMER, a staff id, or NOT_SET. A
+   * Refund goes with its sale, and money out, which nobody processed, drops out.
+   */
+  processedBy?: string
 }
 
 const base = {
@@ -639,12 +653,14 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       clientName: clients.name,
       paymentIntentId: merchOrders.stripePaymentIntentId,
       staffSaleId: purchases.id,
+      purchaseId: orderPurchaseId,
       listPriceSgd: sql<string>`coalesce(${purchases.lines}->0->>'listPriceSgd', ${merchOrders.amountSgd}::text)`,
       gift: sql<boolean>`coalesce(${purchases.totalSgd} = 0, false)`,
     })
     .from(merchOrders)
     .leftJoin(clients, eq(clients.id, merchOrders.clientId))
-    .leftJoin(purchases, and(eq(purchases.tenantId, merchOrders.tenantId), eq(purchases.id, merchOrders.id)))
+    .leftJoin(purchases, orderStaffSale)
+    .leftJoin(stripePayments, orderPayment)
     .where(and(eq(merchOrders.tenantId, tenantId), ...within(merchOrders.createdAt, filter)))
 
   // -- refunds ----------------------------------------------------------------
@@ -784,6 +800,23 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   ])
   const nameOfLocation = await locationNames(tenantId)
 
+  // The row that says who processed each: its Purchase, or its own where it has none.
+  type Sold = { id: string; purchaseId: string | null }
+  const soldAs = {
+    package: (r: Sold) => saleRef(r.purchaseId, { of: 'package', id: r.id }),
+    place: (r: Sold) => saleRef(r.purchaseId, { of: 'booking', id: r.id }),
+    order: (r: Sold) => saleRef(r.purchaseId, { of: 'order', id: r.id }),
+    purchase: (id: string): SaleRef => ({ of: 'purchase', id }),
+  }
+  const processorOf = await saleProcessors(tenantId, [
+    ...packageRows.flatMap(r => [soldAs.package(r), ...(addOnSales.get(r.id) ?? []).map(s => soldAs.purchase(s.purchaseId))]),
+    ...[...workshopRows, ...keptTickets].map(soldAs.place),
+    ...corporateAndReturns.map(soldAs.purchase),
+    ...merchRows.map(soldAs.order),
+  ])
+  const processedBy = (sale: SaleRef, customerName: string | null) =>
+    processedByView(sale, processorOf(sale), customerName)
+
   const events: MoneyEvent[] = []
   const at = (locationId: string | null) => ({
     locationId,
@@ -811,6 +844,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       refunded: purchaseRefunded(r.purchaseId),
       complimentary: r.complimentary,
       methods: r.complimentary ? givenWith(r.purchaseId) : paidWith.forPurchase(r.purchaseId),
+      processedBy: processedBy(soldAs.package(r), r.clientName),
     })
     // The Add-Ons' own lines. An Add-On is not part of the plan's List Price,
     // so each is its own Money Event with no discount — never a discount on the
@@ -874,6 +908,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
         refunded: purchaseRefunded(a.purchaseId),
         complimentary: a.complimentary,
         methods: a.complimentary ? givenWith(a.purchaseId) : paidWith.forPurchase(a.purchaseId),
+        processedBy: processedBy(soldAs.package({ id: r.id, purchaseId: a.purchaseId }), r.clientName),
       })
     }
   }
@@ -895,6 +930,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       refunded: purchaseRefunded(r.purchaseId),
       complimentary: r.gift,
       methods: r.gift ? givenWith(r.purchaseId) : paidWith.forPurchase(r.purchaseId),
+      processedBy: processedBy(soldAs.place(r), r.clientName),
     })
   }
 
@@ -912,6 +948,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paidSgd: r.amountSgd,
       refunded: isRefunded(r.paymentIntentId),
       methods: paidWith.forPayment(r.id),
+      processedBy: processedBy(soldAs.purchase(r.purchaseId), r.clientName),
     })
   }
 
@@ -928,6 +965,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       listPriceSgd: '0.00',
       paidSgd: '0.00',
       refunded: purchaseRefunded(r.id),
+      processedBy: processedBy(soldAs.purchase(r.id), r.clientName),
     })
   }
 
@@ -948,6 +986,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       complimentary: r.gift,
       // A free item never reached the provider, and has no intent to look up.
       methods: r.gift ? givenWith(r.staffSaleId) : paidWith.forIntent(r.paymentIntentId),
+      processedBy: processedBy(soldAs.order(r), r.clientName),
     })
   }
 
@@ -971,6 +1010,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       refunded: true,
       // Where the money went back: the payment it returned.
       methods: paidWith.forPayment(r.id),
+      processedBy: processedBy(soldAs.purchase(r.purchaseId), r.clientName),
     })
   }
 
@@ -991,6 +1031,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paidSgd: `-${r.amountSgd}`,
       refunded: true,
       methods: paidWith.forPayment(r.paymentId),
+      processedBy: processedBy(soldAs.purchase(r.purchaseId), r.clientName),
     })
   }
 
@@ -1009,6 +1050,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paidSgd: r.paidSgd,
       refunded: r.gone,
       methods: paidWith.forPayment(r.paymentId),
+      processedBy: processedBy(soldAs.purchase(r.purchaseId), r.clientName),
     })
   }
 
@@ -1027,6 +1069,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paidSgd: `-${r.totalSgd}`,
       refunded: true,
       methods: paidWith.forPurchase(r.id),
+      processedBy: processedBy(soldAs.purchase(r.id), r.clientName),
     })
   }
 
@@ -1175,6 +1218,10 @@ export async function getFinance(
   if (filter.methods?.length) {
     const wanted = new Set<string>(filter.methods)
     events = events.filter(e => (e.methods ?? []).some(m => wanted.has(m.category)))
+  }
+
+  if (filter.processedBy) {
+    events = events.filter(({ processedBy: p }) => p && (p.by === 'staff' ? p.staff_id : p.by) === filter.processedBy)
   }
 
   // "Needs pay" is the backlog of sessions priced before pay was required.

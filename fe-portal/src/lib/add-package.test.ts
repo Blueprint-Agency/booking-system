@@ -33,6 +33,7 @@ const form = (over: Partial<AddPackageForm> = {}): AddPackageForm => ({
   chosen: bundle,
   price: "180.00",
   method: "card",
+  processedBy: "customer",
   note: "",
   locationId: "",
   crossLocation: false,
@@ -49,12 +50,22 @@ test("PKG-100 the catalogue price paid by card or PayNow needs no note", () => {
     price_sgd: "180.00",
     total_sgd: "180.00",
     payment_method: "paynow",
+    processed_by: "customer",
     note: null,
     location_id: null,
     cross_location: false,
     instructor_id: null,
   });
   assert.equal(addPackagePayload(form({ method: null })), null, "how it was paid is never assumed");
+});
+
+test("FIN-117 no sale, whatever is sold, can be added until staff say who processed it", () => {
+  const [item] = merchChoices([mat]);
+  const [place] = workshopChoices(SG, [retreat]);
+  for (const sold of [{}, { chosen: item!, price: "45.00" }, { chosen: place!, price: "780.00" }]) {
+    assert.equal(addPackagePayload(form({ ...sold, processedBy: "" })), null);
+    assert.equal(addPackagePayload(form({ ...sold, processedBy: "staff-1" }))?.processed_by, "staff-1");
+  }
 });
 
 test("PKG-100 a changed price, lower or higher, waits for a note", () => {
@@ -154,6 +165,7 @@ test("WSP-87 a workshop sale names its tier and nothing a package needs, and obe
     price_sgd: "780.00",
     total_sgd: "780.00",
     payment_method: "card",
+    processed_by: "customer",
     note: null,
   });
   assert.equal(addPackagePayload({ ...sale, price: "880" }), null, "the regular price is not the price now");
@@ -180,6 +192,7 @@ test("MRC-20 a Merch sale names its item and nothing a package needs, and obeys 
     price_sgd: "45.00",
     total_sgd: "45.00",
     payment_method: "card",
+    processed_by: "customer",
     note: null,
   });
   assert.equal(addPackagePayload({ ...sale, method: null }), null, "how it was paid is never assumed");

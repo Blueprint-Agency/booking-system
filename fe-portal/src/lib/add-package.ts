@@ -135,6 +135,8 @@ export interface AddPackageForm {
   price: string;
   /** Null until staff pick one: a sale is never filed under a method nobody chose. */
   method: StaffSaleMethod | null;
+  /** `customer` or a staff id; empty until staff pick one, for the same reason. */
+  processedBy: string;
   note: string;
   locationId: string;
   crossLocation: boolean;
@@ -149,6 +151,7 @@ interface StaffSalePayload {
   /** What the form showed and staff took, Add-On included: the backend refuses a sale that no longer comes to it. */
   total_sgd: string;
   payment_method: StaffSaleMethod;
+  processed_by: string;
   note: string | null;
 }
 
@@ -226,13 +229,14 @@ export function addPackagePayload(f: AddPackageForm): SalePayload | null {
   const { gift, totalSgd, noteRequired } = addPackageSummary(f);
   const method = gift ? "gift" : f.method;
   const note = f.note.trim();
-  if (!f.chosen || !method || totalSgd === null) return null;
+  if (!f.chosen || !method || !f.processedBy || totalSgd === null) return null;
   if (noteRequired && !note) return null;
   const sale: StaffSalePayload = {
     request_id: f.requestId,
     price_sgd: gift ? "0.00" : sgd(priceCents(f.price)!),
     total_sgd: totalSgd,
     payment_method: method,
+    processed_by: f.processedBy,
     note: note || null,
   };
   if (f.chosen.kind === "workshop") {

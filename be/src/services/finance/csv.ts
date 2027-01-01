@@ -36,6 +36,8 @@ export function financeCsv(summary: FinanceSummary, timezone: string): string {
     'money_in_sgd',
     // How the money in was paid, worded as the screen words it.
     'method',
+    // Who processed the sale, or "Not set"; blank on instructor pay.
+    'processed_by',
     'money_out_sgd',
     'refunded',
     // A comp reads as a $0 line against a real List Price, which in a
@@ -58,6 +60,7 @@ export function financeCsv(summary: FinanceSummary, timezone: string): string {
       r.promo_code,
       r.paid_sgd,
       r.method_label,
+      r.processed_by?.name ?? null,
       r.pay_sgd,
       r.refunded ? 'yes' : '',
       r.complimentary ? 'yes' : '',

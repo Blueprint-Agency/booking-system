@@ -286,6 +286,8 @@ export const ERROR_CODES = {
   plan_expires_before_class: "plan_expires_before_class",
   policy_not_seeded: "policy_not_seeded",
   privilege_fields_admin_only: "privilege_fields_admin_only",
+  processed_by_invalid: "processed_by_invalid",
+  processed_by_required: "processed_by_required",
   promo_code_already_archived: "promo_code_already_archived",
   promo_code_generation_exhausted: "promo_code_generation_exhausted",
   promo_code_invalid: "promo_code_invalid",

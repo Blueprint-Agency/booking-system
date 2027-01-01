@@ -225,6 +225,7 @@ test("RFD-58 refunding an Add-On or a corporate package says what else it undoes
 test("RFD-64 a payment's badge says it is disputed, lost to a dispute, or part refunded, and a Refund on its way comes first", () => {
   const paid = { status: "succeeded", refund_processing: false } as const;
   assert.equal(paymentBadge(paid).label, "Paid");
+  assert.equal(paymentBadge({ ...paid, free: true }).label, "Free");
   assert.equal(paymentBadge({ ...paid, dispute: "open" }).label, "Payment disputed");
   assert.equal(paymentBadge({ ...paid, dispute: "open", refund_processing: true }).label, "Refund processing");
   assert.equal(paymentBadge({ ...paid, part_refunded_sgd: "25.00" }).label, "Part refunded");

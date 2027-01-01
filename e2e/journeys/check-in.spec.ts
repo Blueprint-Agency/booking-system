@@ -60,10 +60,11 @@ test('CHK-23 a member shows their code at the desk and is checked in', async ({ 
   await desk.getByTestId('check-in-code-submit').click()
   await expect(desk.getByTestId('check-in-result')).toHaveAttribute('data-outcome', 'already_checked_in')
 
-  // The client's details say how, and by whom.
+  // The client's row says how, and by whom and when.
   await desk.keyboard.press('Escape')
-  await entry.getByRole('button').first().click()
-  await expect(desk.getByTestId('client-panel')).toContainText(`Booking code, ${staff.admin.name}, `)
+  await expect(desk.getByRole('columnheader').locator('visible=true').last()).toHaveText('Updated')
+  await expect(entry.getByRole('cell').nth(7)).toHaveText('Booking code')
+  await expect(entry.getByRole('cell').nth(8)).toHaveText(new RegExp(`^${staff.admin.name}.*\\d{1,2}:\\d{2}[ap]m$`))
 
   // And the member sees it on their own phone.
   await member.reload()

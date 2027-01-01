@@ -66,6 +66,7 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
       // What the form shows: the price, unless a test adds an Add-On on top.
       total_sgd: over.price_sgd ?? '180.00',
       payment_method: 'card',
+      processed_by: 'customer',
       ...over,
     })
   const gift = (clientId: string, over: Record<string, unknown> = {}) =>

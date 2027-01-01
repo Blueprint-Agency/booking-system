@@ -17,8 +17,10 @@ import { toCents, toSgd } from '../../shared/money'
 import { SOLD_BY_STAFF } from '../billing/gift-sale'
 import { linesTotalCents, saleLine } from '../billing/purchase-lines'
 import { openPurchase, openSettledPurchase, purchaseById } from '../billing/purchases'
+import { chosenProcessor } from '../billing/sale-processor'
 import {
   askedPrice,
+  askedProcessor,
   assertAgreedTotal,
   assertSameRequest,
   holdMember,
@@ -43,6 +45,8 @@ export interface MerchStaffSaleInput {
   totalSgd: string
   /** Required for a gift and for any price that is not the item's. */
   note?: string | null
+  /** Who processed it: `customer`, or a staff id. Required of a new sale (`billing/sale-processor.ts`). */
+  processedBy?: string | null
   actedByStaffId: string
 }
 
@@ -69,6 +73,7 @@ export function sellMerchByStaff(tenantId: string, asked: MerchStaffSaleInput): 
       return { orderId: order.id }
     }
 
+    const processor = await chosenProcessor(tenantId, input.processedBy)
     // Held, so an edit, an archive or a delete of the item waits for the sale.
     const [item] = await db
       .select()
@@ -98,6 +103,7 @@ export function sellMerchByStaff(tenantId: string, asked: MerchStaffSaleInput): 
       clientId,
       kind: 'merch' as const,
       lines,
+      processor,
       metadata: {
         kind: 'merch',
         merch_id: item.id,
@@ -162,6 +168,7 @@ const requested = (input: MerchStaffSaleInput) => ({
   priceSgd: askedPrice(input.priceSgd),
   method: input.method,
   note: input.note?.trim() ?? '',
+  ...askedProcessor(input.processedBy),
 })
 
 /** The order a Staff Sale made, which has its Purchase's id. A member's own checkout makes none like it. */

@@ -18,8 +18,10 @@ import { NotFoundError } from '../../shared/errors'
 import { toCents, toSgd } from '../../shared/money'
 import { linesTotalCents, saleLine } from '../billing/purchase-lines'
 import { openPurchase, purchaseById } from '../billing/purchases'
+import { chosenProcessor } from '../billing/sale-processor'
 import {
   askedPrice,
+  askedProcessor,
   assertAgreedTotal,
   assertSameRequest,
   holdMember,
@@ -57,6 +59,8 @@ export interface WorkshopStaffSaleInput {
   note?: string | null
   /** Staff were shown what the member already holds at that time, and chose to go on. */
   allowClash?: boolean
+  /** Who processed it: `customer`, or a staff id. Required of a new sale (`billing/sale-processor.ts`). */
+  processedBy?: string | null
   actedByStaffId: string
 }
 
@@ -86,6 +90,7 @@ export function sellWorkshopPlaceByStaff(
       return { bookingId: placed.bookingId }
     }
 
+    const processor = await chosenProcessor(tenantId, input.processedBy)
     // Held before the price is read: an edit to the tier waits, or is seen here.
     const workshop = await holdPlace(tenantId, input)
     if (!workshop) throw new NotFoundError('workshop_not_found')
@@ -142,7 +147,7 @@ export function sellWorkshopPlaceByStaff(
 
     let bookingId: string | undefined
     if (input.method === 'gift') {
-      const sale = { id: input.requestId, metadata, lines }
+      const sale = { id: input.requestId, metadata, lines, processor }
       const place = { clientId, workshopId, workshopTierId, listPriceSgd, appliedPromotionId, sale }
       bookingId = (await bookSettledPlace(tenantId, place)).bookingId
     } else {
@@ -154,6 +159,7 @@ export function sellWorkshopPlaceByStaff(
         totalCents,
         metadata,
         lines,
+        processor,
       })
       await deliverStaffSale(
         tenantId,
@@ -198,4 +204,5 @@ const requested = (input: WorkshopStaffSaleInput) => ({
   priceSgd: askedPrice(input.priceSgd),
   method: input.method,
   note: input.note?.trim() ?? '',
+  ...askedProcessor(input.processedBy),
 })

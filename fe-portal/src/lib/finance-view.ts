@@ -101,7 +101,9 @@ export const cameBack = (row: FinanceRow) => row.kind === "refund" && (row.paid_
 export const readOnlyNote = (row: FinanceRow): string | null =>
   row.pay_kind !== null
     ? null
-    : "Payments and refunds can't be edited here. They show what was paid online or recorded by your staff.";
+    : `Payments and refunds can't be edited here. They show what was paid online or recorded by your staff.${
+        row.kind === "refund" || !row.processed_by ? "" : " Only who processed a sale can be changed."
+      }`;
 
 /** The statement's Refunds line. The total is below zero in a month more came back than went. */
 export const refundsLine = (refundsSgd: number) => ({

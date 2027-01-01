@@ -11,13 +11,16 @@ import { clientPackages } from '../../db/schema/packages'
 import { locations } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { bookings } from '../../db/schema/bookings'
+import { auditLog } from '../../db/schema/ledger'
 import { classes, ptSessions } from '../../db/schema/schedule'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { now as clockNow } from '../../lib/clock'
 import { localDate, zoneFormat } from '../../lib/studio-time'
-import { toCents } from '../../shared/money'
+import { toCents, toSgd } from '../../shared/money'
 import { saleLine } from '../billing/purchase-lines'
 import { openPurchase } from '../billing/purchases'
+import { chosenProcessor } from '../billing/sale-processor'
+import { askedProcessor } from '../billing/staff-sale'
 import { deliverStaffSale } from '../billing/webhook-handler'
 import { tenantTimezone } from '../tenants/tenants'
 import { ADD_ON_ATTACHED_REASON, ADD_ON_REMOVED_REASON, holdAddOnSales, keepAddOnSale, keepSaleLocations } from './add-on-sale'
@@ -197,6 +200,8 @@ export interface SetCrossLocationInput {
    * portal asks, and one from before it did sends none. Never guessed.
    */
   method?: AddOnMethod | null
+  /** Who processed it, for one that is a new sale, which is refused without it: `customer`, or a staff id. */
+  processedBy?: string | null
   reason: string
   actedByStaffId: string
 }
@@ -264,6 +269,7 @@ export async function setCrossLocationAddOn(
  */
 async function sellAddOn(input: SetCrossLocationInput, planId: string, amountSgd: string): Promise<void> {
   const { tenantId, clientId } = input
+  const processor = await chosenProcessor(tenantId, input.processedBy)
   const lines = [saleLine({ description: 'Cross-Location Add-On', listPriceSgd: amountSgd })]
   const metadata = {
     kind: 'cross_location_add_on',
@@ -280,6 +286,7 @@ async function sellAddOn(input: SetCrossLocationInput, planId: string, amountSgd
     totalCents: toCents(amountSgd),
     metadata,
     lines,
+    processor,
   })
   await deliverStaffSale(
     tenantId,
@@ -290,6 +297,22 @@ async function sellAddOn(input: SetCrossLocationInput, planId: string, amountSgd
     },
     input.method ?? null,
   )
+  // As every other Staff Sale leaves one: who added it, for the sale's details.
+  await db.insert(auditLog).values({
+    tenantId,
+    actorStaffId: input.actedByStaffId,
+    actorType: 'staff',
+    action: 'add_on_sold',
+    targetTable: 'client_packages',
+    targetId: planId,
+    payload: {
+      clientId,
+      purchaseId: purchase.id,
+      totalSgd: toSgd(toCents(amountSgd)),
+      method: input.method ?? null,
+      ...askedProcessor(input.processedBy),
+    },
+  })
 }
 
 export interface SetHomeLocationInput {

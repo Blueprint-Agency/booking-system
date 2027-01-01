@@ -7,10 +7,7 @@ import {
   changeStatus,
   choiceDetail,
   confirmCopy,
-  fetchBookingHistory,
   filterPills,
-  historyLine,
-  historyTitle,
   keepOrder,
   methodLabel,
   pageOf,
@@ -20,7 +17,6 @@ import {
   sortRows,
   updatedByParts,
   updatedByText,
-  updatedHow,
   type AttendanceFilter,
   type AttendanceRow,
   type AttendanceTable,
@@ -136,25 +132,18 @@ test("CHK-84 Method and Updated by: who and when, the date only on another day t
   // 11:30pm on the 30th at the studio: another day, though the 30th in UTC too.
   assert.equal(by({ at: "2026-12-30T15:30:00.000Z" }), "Mei, 30 Dec, 11:30pm");
   assert.equal(by(null), "–");
+  // Each says what it knows, whatever the other does not.
+  assert.equal(by({ method: null }), "Mei, 1:22pm");
+  const system = change({ method: "system", by: null, staff_name: null, at: null });
+  assert.deepEqual([methodLabel(system.method), updatedByText(ZONE, system, CLASS_AT)], ["System", "–"]);
+  assert.equal(methodLabel(null), "–");
 });
 
 test("CHK-86 what nobody recorded is a dash, never a name", () => {
   const unknown = change({ method: null, by: null, staff_name: null, at: null });
   assert.equal(updatedByText(ZONE, unknown, CLASS_AT), "–");
   assert.equal(methodLabel(unknown.method), "–");
-  assert.equal(historyLine(ZONE, unknown), "Not recorded");
   assert.equal(updatedByText(ZONE, change({ method: null, by: null, staff_name: null }), CLASS_AT), "1:22pm", "only when is known");
-});
-
-test("CHK-84 the history says from what to what, how, who and when", () => {
-  const now = new Date("2026-12-31T09:00:00.000Z");
-  assert.equal(historyTitle(change({ from: "attended", to: "no_show" })), "Attended to No-show");
-  assert.equal(historyTitle(change({ from: null, to: "booked" })), "Booked");
-  assert.equal(historyLine(ZONE, change(), now), "QR scan, Mei, 31 Dec, 1:22pm");
-  assert.equal(
-    historyLine(ZONE, change({ method: "client_app", by: "client", staff_name: null }), new Date("2027-02-01T00:00:00.000Z")),
-    "Client app, Client, 31 Dec 2026, 1:22pm",
-  );
 });
 
 test("CHK-87, CHK-95 by any column, up or down, late cancels last either way and nothing to say after the rest", () => {
@@ -238,18 +227,11 @@ test("CHK-100 pages of ten say which rows they hold, and a page past the end is 
   assert.equal(pageOf([], 0).pages, 1);
 });
 
-test("who changed it and when are told apart, so a long name can be cut and the time never is", () => {
+test("who changed it and when are told apart, so the time can go under the name", () => {
   assert.deepEqual(updatedByParts(ZONE, change(), CLASS_AT), { who: "Mei", when: "1:22pm" });
   assert.deepEqual(updatedByParts(ZONE, change({ at: "2027-01-01T05:22:00.000Z" }), CLASS_AT), { who: "Mei", when: "1 Jan, 1:22pm" });
   assert.deepEqual(updatedByParts(ZONE, change({ by: null, staff_name: null }), CLASS_AT), { who: null, when: "1:22pm" });
   assert.deepEqual(updatedByParts(ZONE, null, CLASS_AT), { who: null, when: null });
-});
-
-test("the details panel says how a status came about in one line", () => {
-  assert.equal(updatedHow(ZONE, change(), CLASS_AT), "QR scan, Mei, 1:22pm");
-  assert.equal(updatedHow(ZONE, change({ method: null }), CLASS_AT), "Mei, 1:22pm");
-  assert.equal(updatedHow(ZONE, change({ method: "system", by: null, staff_name: null, at: null }), CLASS_AT), "System");
-  assert.equal(updatedHow(ZONE, null, CLASS_AT), "–");
 });
 
 test("the search finds part of a name or the booking code, ignoring case", () => {
@@ -266,11 +248,9 @@ test("CHK-80 a change is sent with what the page showed, to the portal it was ma
   } as unknown as Api;
   await changeStatus(api, "admin", { booking_id: "b1", status: "booked" }, "attended");
   await changeStatus(api, "instructor", { booking_id: "b2", status: "attended" }, "no_show");
-  await fetchBookingHistory(api, "instructor", "b2");
   assert.deepEqual(calls, [
     ["/portal/admin/bookings/b1/status", { from: "booked", to: "attended" }],
     ["/portal/instructor/bookings/b2/status", { from: "attended", to: "no_show" }],
-    ["/portal/instructor/bookings/b2/history"],
   ]);
 });
 

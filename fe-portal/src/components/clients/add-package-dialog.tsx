@@ -18,6 +18,7 @@ import {
   type StaffSaleMethod,
 } from "@/lib/add-package";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { ProcessedByField } from "@/components/sales/processed-by";
 import { fetchBindableInstructors, type CatalogInstructor } from "@/lib/catalog";
 import { workshopClashWarning, type TimeClash } from "@/lib/time-clash";
 import { useBusy } from "@/lib/use-busy";
@@ -79,6 +80,7 @@ export function AddPackageDialog({
   const [picked, setPicked] = useState("");
   const [price, setPrice] = useState("");
   const [method, setMethod] = useState<StaffSaleMethod | null>(null);
+  const [processedBy, setProcessedBy] = useState("");
   const [note, setNote] = useState("");
   const [locationId, setLocationId] = useState("");
   const [crossLocation, setCrossLocation] = useState(false);
@@ -147,6 +149,7 @@ export function AddPackageDialog({
     chosen,
     price,
     method,
+    processedBy,
     note,
     locationId,
     crossLocation,
@@ -262,6 +265,8 @@ export function AddPackageDialog({
             className="grid grid-cols-3 gap-2 space-y-0"
           />
         </div>
+
+        <ProcessedByField id="add-processed-by" customerName={memberName} value={processedBy} onChange={setProcessedBy} />
 
         <div className="space-y-1.5">
           <Label htmlFor="add-price">Price (SGD)</Label>

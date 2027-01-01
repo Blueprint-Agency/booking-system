@@ -649,6 +649,7 @@ describe('a Receipt for every kind of Purchase, over HTTP', { skip: integrationT
         price_sgd: '0',
         total_sgd: '0',
         payment_method: 'gift',
+        processed_by: 'customer',
         note: 'Class cancelled by the studio',
       }),
       201,
