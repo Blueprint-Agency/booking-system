@@ -86,12 +86,11 @@ export function ScanPanel({
       try {
         const res = await api.post<ScanResult>(`${checkInBase(role)}/scan`, body);
         const fresh = res.outcome === "checked_in";
-        const detail = scanDetail(timezone, res, { showLocation: manyLocations });
         setBanner({
           tone: fresh ? "success" : "info",
           outcome: res.outcome,
           title: fresh ? `${res.member.name} attended` : `${res.member.name} was already marked attended`,
-          detail: fresh ? detail : res.message || detail,
+          detail: scanDetail(timezone, res, { showLocation: manyLocations }),
           at: Date.now(),
           other: sessionKey(res.session) === currentKey ? null : res.session,
         });

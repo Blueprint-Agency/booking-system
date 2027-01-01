@@ -265,7 +265,7 @@ export function updatedByText(timezone: string, c: StatusChange | null, sessionS
 /** The whole of it, for the details panel: "QR scan, Mei, 1:22pm". */
 export function updatedHow(timezone: string, c: StatusChange | null, sessionStartsAt: string): string {
   const by = updatedByText(timezone, c, sessionStartsAt);
-  return [c?.method && METHOD_LABEL[c.method], by === NONE ? null : by].filter(Boolean).join(", ") || NONE;
+  return [c?.method && methodLabel(c.method), by === NONE ? null : by].filter(Boolean).join(", ") || NONE;
 }
 
 /** A line of the history: what it was, and what it became. */
