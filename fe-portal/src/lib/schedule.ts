@@ -88,6 +88,7 @@ import { ApiError, type Api } from "@/lib/api";
 import type { ClassSeats } from "@/lib/class-seats";
 import type { ClassWaitlist } from "@/lib/class-waitlist";
 import type { AttendanceTable } from "@/lib/attendance-table";
+import { askToGoOn } from "@/lib/confirm-store";
 import { atLocalTime } from "@/lib/local-day";
 import { sessionTimes } from "@/lib/session-times";
 import { localClock, localDate } from "@/lib/studio-time";
@@ -348,14 +349,14 @@ export async function patchClass(
   api: Api,
   classId: string,
   input: ClassPatch,
-  ask: (message: string) => boolean = (m) => window.confirm(m),
+  ask: (message: string) => boolean | Promise<boolean> = askToGoOn,
 ): Promise<unknown> {
   const path = `/portal/admin/schedule/classes/${classId}`;
   try {
     return await api.patch(path, input);
   } catch (err) {
     const body = err instanceof ApiError ? (err.body as { error?: string; message?: string } | null) : null;
-    if (body?.error !== "packages_end_before_class" || !ask(`${body.message ?? ENDED_PACKAGES_COPY} Move it anyway?`)) throw err;
+    if (body?.error !== "packages_end_before_class" || !(await ask(`${body.message ?? ENDED_PACKAGES_COPY} Move it anyway?`))) throw err;
     return api.patch(path, { ...input, allow_ended_packages: true });
   }
 }

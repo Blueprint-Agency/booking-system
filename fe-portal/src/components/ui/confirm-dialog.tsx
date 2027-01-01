@@ -1,19 +1,10 @@
 "use client";
 import { useSyncExternalStore } from "react";
-import { createConfirmStore, type ConfirmQuestion } from "@/lib/confirm-store";
+import { confirmStore as store } from "@/lib/confirm-store";
 import { Button } from "./button";
 import { Dialog, DialogFooter } from "./dialog";
 
-const store = createConfirmStore();
-
-/**
- * Asks before something that can't be taken back, in place of the browser's own
- * box: `if (!(await confirmAction({ … }))) return;`. False when it is backed out
- * of, and when another question is already up, so a second press asks nothing.
- */
-export function confirmAction(question: ConfirmQuestion): Promise<boolean> {
-  return store.ask(question);
-}
+export { confirmAction } from "@/lib/confirm-store";
 
 /** Where `confirmAction` is asked. Once, in the root layout. */
 export function ConfirmHost() {

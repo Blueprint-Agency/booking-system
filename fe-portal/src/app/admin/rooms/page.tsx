@@ -26,7 +26,6 @@ import {
   tabPanelProps,
   UnderlineTabs,
   usePaged,
-  WIDE,
 } from "@/components/ui";
 import { useBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";

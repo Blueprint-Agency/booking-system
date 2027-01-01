@@ -1,4 +1,4 @@
-/** What `confirmAction` (`components/ui/confirm-dialog.tsx`) asks. */
+/** What `confirmAction` asks, in the dialog `components/ui/confirm-dialog.tsx` draws. */
 export interface ConfirmQuestion {
   /** The question, naming the thing: "Delete Studio Two?" */
   title: string;
@@ -40,3 +40,23 @@ export function createConfirmStore() {
     },
   };
 }
+
+/** The portal's own, asked by `ConfirmHost`. */
+export const confirmStore = createConfirmStore();
+
+/**
+ * Asks before something that can't be taken back, in place of the browser's own
+ * box: `if (!(await confirmAction({ … }))) return;`. False when it is backed out
+ * of, and when another question is already up, so a second press asks nothing.
+ */
+export const confirmAction = (question: ConfirmQuestion): Promise<boolean> => confirmStore.ask(question);
+
+/** A warning that ends on its question, "… overlaps this class. Book anyway?": the question leads, and its words are the button's. */
+export function goOnQuestion(message: string): ConfirmQuestion {
+  const at = message.lastIndexOf(". ");
+  const title = message.slice(at < 0 ? 0 : at + 2);
+  return { title, body: at < 0 ? undefined : message.slice(0, at + 1), action: title.replace(/\?$/, ""), danger: false };
+}
+
+/** `confirmAction` for such a warning. */
+export const askToGoOn = (message: string): Promise<boolean> => confirmAction(goOnQuestion(message));

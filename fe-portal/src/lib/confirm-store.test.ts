@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createConfirmStore } from "./confirm-store";
+import { createConfirmStore, goOnQuestion } from "./confirm-store";
 
 const DELETE = { title: "Delete Studio Two?", action: "Delete" };
 
@@ -20,6 +20,16 @@ test("ADM-33 a question is answered by what was pressed, and then is gone", asyn
   store.answer(false);
   assert.equal(await again, false);
   assert.equal(drawn, 2, "a listener that left hears nothing");
+});
+
+test("ADM-33 a warning that ends on its question is asked with all of it: the question leads, and names the button", () => {
+  assert.deepEqual(goOnQuestion("Ana Lim is already booked into Yin at 4:00 p.m. Sharp, which overlaps this class. Book anyway?"), {
+    title: "Book anyway?",
+    body: "Ana Lim is already booked into Yin at 4:00 p.m. Sharp, which overlaps this class.",
+    action: "Book anyway",
+    danger: false,
+  });
+  assert.equal(goOnQuestion("Book anyway?").body, undefined);
 });
 
 test("ADM-33 a second press while a question is up asks nothing and does nothing", async () => {

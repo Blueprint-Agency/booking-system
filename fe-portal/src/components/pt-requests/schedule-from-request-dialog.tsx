@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, chipStyles, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, Notice, SelectMenu } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, Notice, SelectMenu } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
@@ -336,19 +336,19 @@ export function ScheduleFromRequestDialog({
           <div className="flex flex-wrap items-center gap-2 md:pointer-coarse:gap-y-3">
             <span className="text-xs text-muted">Proposed slots:</span>
             {currentRequest.slots.map((s, i) => (
-              <button
+              <Button
                 key={i}
                 type="button"
-                data-compact
+                size="sm"
+                variant="secondary"
                 onClick={() => {
                   setDate(s.proposed_date);
                   setStartTime(ptSlotStart(s));
                   setEndTime(ptSlotEnd(s));
                 }}
-                className={chipStyles()}
               >
                 {ptSlotLabel(timezone, s)}
-              </button>
+              </Button>
             ))}
           </div>
         )}

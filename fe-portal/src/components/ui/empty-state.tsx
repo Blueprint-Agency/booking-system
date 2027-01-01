@@ -7,12 +7,7 @@ export interface EmptyStateProps {
   /** Only where the way on is not already on the page. */
   action?: ReactNode;
   /** Inside a card already, so it draws none of its own. */
-  bare?: boolean;
-  /** TRANSITION: drawn by nothing, and gone once every page has moved over. */
-  icon?: unknown;
-  description?: string;
-  cta?: unknown;
-}
+  bare?: boolean;}
 
 /** A list with nothing in it: one quiet sentence where its rows would be. */
 export function EmptyState({ title, action, bare }: EmptyStateProps) {

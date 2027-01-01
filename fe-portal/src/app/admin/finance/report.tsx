@@ -23,6 +23,7 @@ import { ProcessedByValue, useProcessors } from "@/components/sales/processed-by
 import {
   Cell,
   ColumnHead,
+  confirmAction,
   DataTable,
   DEFAULT_PAGE_SIZE,
   FilterBar,
@@ -264,7 +265,8 @@ export function Report({
   }
 
   async function remove(row: FinanceRow) {
-    if (!api || !window.confirm("Delete this entry? This cannot be undone.")) return;
+    if (!api) return;
+    if (!(await confirmAction({ title: "Delete this entry?", body: "This cannot be undone.", action: "Delete" }))) return;
     try {
       await deleteManualEntry(api, row.id);
       toast.success("Entry deleted");

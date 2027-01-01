@@ -45,6 +45,7 @@ const RULES: Rule[] = [
       "app/error.tsx": "in place of a page",
       "app/global-error.tsx": "in place of the app",
       "app/not-found.tsx": "in place of a page",
+      "lib/tenant.ts": "a page sent in place of the app",
     },
   },
   {
@@ -66,10 +67,11 @@ const RULES: Rule[] = [
   },
   {
     rule: "a question is asked in a Dialog, not by the browser",
-    wrong: /(?<![\w.])(?:window\.)?confirm\(/,
-    caught: ['if (!confirm("Delete?")) return', 'window.confirm("Delete?")'],
-    passed: ["await confirmAction({", "onConfirm(", "store.confirm("],
-    except: { "lib/": "no screen: `confirm` here is a parameter" },
+    // A bare `confirm(rows)` is a function of the page's own.
+    wrong: /window\.confirm\b|(?<![\w.])confirm\(\s*["'`]/,
+    caught: ['if (!confirm("Delete?")) return', 'window.confirm("Delete?")', "confirm(`Delete ${name}?`)"],
+    passed: ["await confirmAction({", "onConfirm(`x`)", "confirm(fresh)"],
+    except: {},
   },
   {
     rule: "text has three weights, and no capitals or wide spacing",
@@ -79,8 +81,8 @@ const RULES: Rule[] = [
     except: {
       "components/check-in/scan-panel.tsx": "a booking code is typed in capitals",
       "components/attendance/": "the attendance list and its dialogs",
+      "components/schedule/member-match-row.tsx": "what was typed, marked in the names Add member found",
       "components/brand/": "the studio's mark",
-      "components/classpass/setup-guide.tsx": "a code to be read off and typed",
     },
   },
   {
@@ -88,7 +90,10 @@ const RULES: Rule[] = [
     wrong: /rounded-(?:xl|2xl)[^"'`]*\bbg-card\b[^"'`]*\bshadow-(?:soft|sm|md|lg|hover)\b/,
     caught: ['"rounded-xl border border-border bg-card p-4 shadow-soft"'],
     passed: ['"rounded-xl border border-border bg-card p-4"', '"rounded-lg bg-card shadow-modal"'],
-    except: { "components/auth/": "sign-in's one card" },
+    except: {
+      "components/auth/": "sign-in's one card",
+      "components/platform/two-factor-setup.tsx": "a step of signing in",
+    },
   },
 ];
 
