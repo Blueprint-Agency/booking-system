@@ -33,6 +33,17 @@ import {
  */
 export const STRIPE_API_VERSION = '2023-10-16'
 
+/**
+ * The one exception: the version a Checkout session is *created* with.
+ *
+ * Hiding Link (`wallet_options`) is documented from this version on, and a
+ * version that did not know it could refuse every checkout. Everything else
+ * stays on `STRIPE_API_VERSION`: sessions are read back with it, and a studio's
+ * webhook endpoint is pinned to it, which is what shapes the events it is sent.
+ * Of the answer to this one request only `id` and `url` are read.
+ */
+export const CHECKOUT_SESSION_API_VERSION = '2025-04-30.basil'
+
 /** The provider account a call is made against — always a studio's own. */
 type ProviderAccount = TenantProviderCredentials
 

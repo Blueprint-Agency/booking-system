@@ -8,7 +8,7 @@
  * and hands the lines over already priced.
  */
 import type Stripe from 'stripe'
-import { requireProviderAccount, stripeForTenant } from '../../lib/stripe'
+import { CHECKOUT_SESSION_API_VERSION, requireProviderAccount, stripeForTenant } from '../../lib/stripe'
 import { outbound } from '../../lib/outbound'
 import { BadRequestError } from '../../shared/errors'
 import { sgdText } from '../../shared/money'
@@ -159,17 +159,6 @@ export type CheckoutSessionParams = Stripe.Checkout.SessionCreateParams & {
 }
 
 /**
- * The API version a session is *created* with, and nothing else is.
- *
- * `wallet_options` is documented from this version on, and a version that did
- * not know it could refuse every checkout. The rest of the platform stays on
- * `STRIPE_API_VERSION`: sessions are read back with it, and a studio's webhook
- * endpoint is pinned to it, which is what shapes the events it is sent. Of the
- * answer to this one request only `id` and `url` are read.
- */
-export const CHECKOUT_SESSION_API_VERSION = '2025-04-30.basil'
-
-/**
  * The session Stripe is asked for.
  *
  * Split out from the call so the shape of a checkout — its metadata, its
@@ -259,9 +248,11 @@ export const requestCheckoutSession = (
   stripe: Stripe,
   input: CheckoutSessionInput,
 ): Promise<Stripe.Checkout.Session> =>
-  stripe.checkout.sessions.create(checkoutSessionParams(input), {
-    apiVersion: CHECKOUT_SESSION_API_VERSION,
-  })
+  outbound('stripe', 'checkout.sessions.create', () =>
+    stripe.checkout.sessions.create(checkoutSessionParams(input), {
+      apiVersion: CHECKOUT_SESSION_API_VERSION,
+    }),
+  )
 
 /**
  * Which kind of Purchase a set of checkout metadata describes.
@@ -403,14 +394,12 @@ export async function createCheckoutSession(input: CheckoutSessionRequest): Prom
   const session = await createSessionSurvivingStaleCustomer(
     { tenantId: input.tenantId, clientId: buyer, customerId },
     customer =>
-      outbound('stripe', 'checkout.sessions.create', () =>
-        requestCheckoutSession(stripe, {
-          ...input,
-          metadata: { ...input.metadata, purchase_id: purchase.id },
-          partPaymentCents: charge,
-          customerId: customer,
-        }),
-      ),
+      requestCheckoutSession(stripe, {
+        ...input,
+        metadata: { ...input.metadata, purchase_id: purchase.id },
+        partPaymentCents: charge,
+        customerId: customer,
+      }),
   )
   await attachCheckoutSession(input.tenantId, purchase.id, session.id)
   return session.url
