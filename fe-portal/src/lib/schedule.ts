@@ -465,7 +465,7 @@ export function checkedInRefusal(err: unknown): number | null {
 /** What staff confirm before cancelling a class people are checked in to. */
 export function checkedInCancelLines(role: "admin" | "instructor", checkedIn: number): string[] {
   return [
-    `This class has started and ${checkedIn === 1 ? "1 member is" : `${checkedIn} members are`} checked in.`,
+    `This class has started and ${checkedIn === 1 ? "1 member is" : `${checkedIn} members are`} marked attended.`,
     "They get their credits back, as everyone booked does.",
     role === "instructor" ? "You will not be owed pay for this class." : "The instructor will not be owed pay for this class.",
   ];

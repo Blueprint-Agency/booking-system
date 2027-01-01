@@ -56,7 +56,7 @@ const globalPatch = z.object({
     .optional(),
   // The Check-in Window. A day is the ceiling: a member checked in the
   // evening before a morning class has not arrived for anything.
-  check_in_opens_minutes_before: bounded('Check-in can open between 0 and 1440 minutes early.', 0, 1440),
+  check_in_opens_minutes_before: bounded('Attendance can open between 0 and 1440 minutes early.', 0, 1440),
   // Every declared Leave Conflict, as one replacement set. Which pairs are
   // allowed — two different, active instructors, each pair once — is the
   // service's call; this only says what the shape has to be.

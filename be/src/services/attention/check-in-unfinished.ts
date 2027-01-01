@@ -116,7 +116,7 @@ async function unfinishedSessions(ctx: AttentionContext, limit: number): Promise
     subjectId: key,
     location: ctx.locations.find(l => l.id === r.locationId) ?? null,
     occurredAt: r.endsAt,
-    title: `Check-in open: ${label}`,
+    title: `Attendance open: ${label}`,
     lineTitle: label,
     detail: joinParts(
       formatWhen(r.startsAt, ctx.timezone),
@@ -142,10 +142,10 @@ export const checkInUnfinished: AttentionProvider = {
     total: unfinishedCount,
     each: unfinishedSessions,
     summary: (n, oldest, ctx) => ({
-      title: `${n} sessions need check-in`,
+      title: `${n} sessions need attendance marked`,
       detail: `Oldest ${formatDay(oldest.occurredAt, ctx.timezone)}`,
     }),
   }),
   seeAllHref: desk,
-  seeAllLabel: 'Check-in',
+  seeAllLabel: 'Attendance',
 }

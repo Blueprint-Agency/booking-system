@@ -95,8 +95,8 @@ export function memberCanCancel(
   );
 }
 
-/** Said where a cancel would be, or was refused, once the member is checked in. */
-export const CHECKED_IN_CANCEL_LINE = "You're checked in to this class, so it can't be cancelled.";
+/** Said where a cancel would be, or was refused, once the member is marked attended. */
+export const CHECKED_IN_CANCEL_LINE = "You're marked as attended for this class, so it can't be cancelled.";
 
 /** Shown on an upcoming ClassPass booking in place of Cancel. */
 export const CLASSPASS_CANCEL_LINE = "Booked on ClassPass. To cancel, cancel it in the ClassPass app.";

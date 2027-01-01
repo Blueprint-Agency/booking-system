@@ -81,7 +81,7 @@ export function staffCancelPath(role: StaffRole, bookingId: string): string {
 }
 
 const REFUSALS: Record<string, string> = {
-  booking_attended: "They're marked attended. Untick them first, then cancel.",
+  booking_attended: "They're marked attended. Undo that first, then cancel.",
   not_your_session: "This class is not one you are teaching.",
   not_cancellable: "This booking is no longer booked. Reload to see it.",
 };

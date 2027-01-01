@@ -44,7 +44,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   // --- At the active location: every page the switcher filters, and no other ---
   { group: "Location", label: "Schedule", href: "/admin/schedule", icon: CalendarDays, scope: "workspace" },
-  { group: "Location", label: "Check-in", href: "/admin/check-in", icon: QrCode, scope: "workspace", badge: "check_in" },
+  { group: "Location", label: "Attendance", href: "/admin/check-in", icon: QrCode, scope: "workspace", badge: "check_in" },
   // PT Requests IS location-scoped: pt_requests.location_id is set at request time
   // (the client picks a studio), so both this list and its count filter by the
   // active location. Contrast Corporate Requests, which has none until scheduled.

@@ -142,7 +142,7 @@ async function refuseWorkshop(
     : bk.state === 'cancelled'
       ? `This was ${row.member || 'a member'}’s booking for the workshop ${row.workshop}, and it has been cancelled.`
       : `This is ${row.member || 'a member'}’s booking for the workshop ${row.workshop}.`
-  throw new BadRequestError('workshop_check_in_unsupported', { message: `${what} Workshops aren’t checked in here.` })
+  throw new BadRequestError('workshop_check_in_unsupported', { message: `${what} Workshop attendance isn’t marked here.` })
 }
 
 /** Class and PT carry the same facts under different column names; a workshop is refused. */
@@ -247,14 +247,14 @@ async function refuseOutsideWindow(
     const sameDay = localDateOf(opensAt, timezone) === localDateOf(now, timezone)
     throw new AppError(422, 'check_in_not_open', {
       message: sameDay
-        ? `Check-in for ${ses.name} opens at ${clockIn(opensAt, timezone)}.`
+        ? `Attendance for ${ses.name} opens at ${clockIn(opensAt, timezone)}.`
         : `This booking is for ${ses.name} on ${localDateOf(ses.startsAt, timezone)}, not today.`,
       opens_at: opensAt.toISOString(),
     })
   }
   if (state === 'closed') {
     throw new AppError(422, 'check_in_closed', {
-      message: `This booking was for ${ses.name} on ${localDateOf(ses.startsAt, timezone)}. Tick it on that day's roster instead.`,
+      message: `This booking was for ${ses.name} on ${localDateOf(ses.startsAt, timezone)}. Mark it attended on that day's roster instead.`,
     })
   }
 }
@@ -451,7 +451,7 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
         method,
         member,
         session,
-        message: `${member.name} is already checked in to ${ses.name}.`,
+        message: `${member.name} is already marked attended for ${ses.name}.`,
       }
     }
 
@@ -463,7 +463,7 @@ export async function scanCheckIn(tenantId: string, input: ScanCheckInInput): Pr
       method,
       member,
       session,
-      message: `${member.name} is checked in to ${ses.name}.`,
+      message: `${member.name} is marked attended for ${ses.name}.`,
     }
   })
 }

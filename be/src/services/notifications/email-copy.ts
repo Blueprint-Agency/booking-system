@@ -196,7 +196,7 @@ const COPY: Record<StudioEmailSlug, Copy> = {
       ['When', v.date!],
       ['With', v.instructor_name!],
       ['Where', v.location!],
-      ['Check-in code', v.code!],
+      ['Attendance code', v.code!],
     ],
     outcome: v.credits_line,
     button: { label: 'Show your QR code', url: v.qr_url! },
@@ -508,8 +508,8 @@ const COPY: Record<StudioEmailSlug, Copy> = {
   /* Staff */
 
   checkin_nag: v => ({
-    subject: `Check-in is still open for ${v.session_label}`,
-    heading: 'Check-in is still open',
+    subject: `Attendance is still open for ${v.session_label}`,
+    heading: 'Attendance is still open',
     name: v.recipient_name,
     line: 'Mark who came and who did not. Credits and pay depend on it.',
     details: [
@@ -518,7 +518,7 @@ const COPY: Record<StudioEmailSlug, Copy> = {
       ['Instructor', v.instructor_name!],
       ['Not marked', plural(v.pending_count ?? '', 'member', 'members')],
     ],
-    button: { label: 'Open check-in', url: v.checkin_url! },
+    button: { label: 'Open attendance', url: v.checkin_url! },
   }),
   instructor_cancel_class: (v, { portalUrl }) => ({
     subject: `${v.instructor_name} cancelled ${v.class_name}`,

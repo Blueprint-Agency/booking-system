@@ -15,12 +15,12 @@ const OTHERS = [
 const SAID: Record<Stage, string> = {
   open: "",
   booked: "Booked. One credit used, and Aina is on the front desk's class list.",
-  arrived: "Aina is checked in, on both screens.",
+  arrived: "Aina is marked attended, on both screens.",
 };
 
 /**
  * One booking, seen from both sides: what the member does on the phone changes
- * the class list at the front desk, and checking in there changes the phone.
+ * the class list at the front desk, and marking attendance there changes the phone.
  * Everything in it is invented and nothing leaves the page.
  */
 export function BookingDemo() {
@@ -44,7 +44,7 @@ export function BookingDemo() {
           {booked ? (
             <div className={styles.pass} data-arrived={stage === "arrived"}>
               {stage === "arrived" ? <Check aria-hidden /> : <QrCode aria-hidden />}
-              <span>{stage === "arrived" ? "Checked in" : "Show this at the door"}</span>
+              <span>{stage === "arrived" ? "Attended" : "Show this at the door"}</span>
             </div>
           ) : (
             <p className={styles.spots}>3 spots left</p>
@@ -77,10 +77,10 @@ export function BookingDemo() {
               <span className={styles.person}>Aina R.</span>
               {stage === "booked" ? (
                 <button type="button" className={styles.checkIn} onClick={() => setStage("arrived")}>
-                  Check in
+                  Mark attended
                 </button>
               ) : (
-                <span className={styles.in}>Checked in</span>
+                <span className={styles.in}>Attended</span>
               )}
             </li>
           )}

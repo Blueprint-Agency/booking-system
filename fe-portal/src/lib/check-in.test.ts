@@ -131,7 +131,7 @@ test("rosterRowMatches: part of the name or the booking code, ignoring case", ()
 const STATES = ["pending", "attended", "no_show", "pending", "attended", "pending"] as const;
 const mixed = STATES.map((check_in_state) => ({ check_in_state }));
 
-test("CHK-46 the roster's filters split everyone into in and not in, a no-show being not in", () => {
+test("CHK-46 the roster's filters split everyone into attended and not attended, a no-show being not attended", () => {
   assert.deepEqual(rosterCounts(mixed), { all: 6, out: 4, in: 2 });
   for (const filter of ["all", "out", "in"] as const) {
     assert.equal(mixed.filter((r) => rosterFilterMatches(r, filter)).length, rosterCounts(mixed)[filter]);
@@ -141,10 +141,10 @@ test("CHK-46 the roster's filters split everyone into in and not in, a no-show b
 });
 
 test("CHK-46 an emptied list says why it is empty", () => {
-  assert.equal(emptyRosterLine("out", ""), "Everyone is checked in.");
-  assert.equal(emptyRosterLine("in", "  "), "No one is checked in yet.");
+  assert.equal(emptyRosterLine("out", ""), "Everyone is marked attended.");
+  assert.equal(emptyRosterLine("in", "  "), "No one is marked attended yet.");
   assert.equal(emptyRosterLine("all", " ana "), "No one here matches “ana”.");
-  assert.equal(emptyRosterLine("out", "ana"), "No one under Not in matches “ana”.");
+  assert.equal(emptyRosterLine("out", "ana"), "No one under Not attended matches “ana”.");
 });
 
 test("CHK-47 a started class counts who was never marked, and a no-show is a mark", () => {

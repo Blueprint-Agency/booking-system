@@ -28,7 +28,7 @@ export const PLATFORM_PLANS: readonly PlatformPlan[] = [
       "Credit bundles and unlimited memberships",
       "Workshops with tiered pricing",
       "Card and PayNow checkout",
-      "QR check-in and attendance",
+      "Attendance with QR codes",
     ],
   },
   {
