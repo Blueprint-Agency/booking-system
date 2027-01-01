@@ -325,6 +325,7 @@ const retrying = new AsyncLocalStorage<true>()
 export type RetriedOperation =
   | 'booking cancel'
   | 'booking status change'
+  | 'booking package change'
   | 'whole-class cancel'
   | 'Package rule change'
   | 'Complimentary Remove'

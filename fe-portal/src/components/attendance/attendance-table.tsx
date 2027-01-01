@@ -13,6 +13,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, Mail, Phone } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { BookingHistoryDialog } from "@/components/attendance/booking-history";
+import { ChangePackageDialog, PackageButton } from "@/components/attendance/change-package";
 import { StatusDialog, StatusMenu, type PendingChange } from "@/components/attendance/status-menu";
 import { AddMember } from "@/components/schedule/add-member";
 import { Input } from "@/components/ui";
@@ -120,6 +121,7 @@ export function AttendanceTable({
   const [error, setError] = useState<{ text: string; inDialog: boolean } | null>(null);
   const [announced, setAnnounced] = useState("");
   const [historyOf, setHistoryOf] = useState<AttendanceRow | null>(null);
+  const [packageOf, setPackageOf] = useState<AttendanceRow | null>(null);
 
   const isClass = session.kind === "class";
   const unit: Unit = isClass ? "credit" : "session";
@@ -176,6 +178,8 @@ export function AttendanceTable({
     locked: savingId !== null,
     onChoose: (choice: StatusChoice) => choose(row, choice),
     onHistory: () => setHistoryOf(row),
+    // An Admin's to change, and only for a class.
+    onPackage: role === "admin" && isClass ? () => setPackageOf(row) : undefined,
   });
   // The server's word for it, on the rows it holds back.
   const notOpen = table.rows.flatMap((r) => r.blocked).find((b) => b.reason === "attendance_not_open");
@@ -281,6 +285,7 @@ export function AttendanceTable({
         }}
       />
       <BookingHistoryDialog role={role} row={historyOf} onClose={() => setHistoryOf(null)} />
+      <ChangePackageDialog row={packageOf} session={session} onClose={() => setPackageOf(null)} onStale={onRefused} />
       <p role="status" className="sr-only">
         {announced}
       </p>
@@ -375,9 +380,10 @@ interface RowProps {
   locked: boolean;
   onChoose: (choice: StatusChoice) => void;
   onHistory: () => void;
+  onPackage?: () => void;
 }
 
-function Row({ role, row, number, unit, startsAt, profileInNewTab, busy, locked, onChoose, onHistory }: RowProps) {
+function Row({ role, row, number, unit, startsAt, profileInNewTab, busy, locked, onChoose, onHistory, onPackage }: RowProps) {
   const timezone = useStudioZone();
   const expiry = expirationDate(timezone, row.package);
   const admin = role === "admin";
@@ -422,7 +428,7 @@ function Row({ role, row, number, unit, startsAt, profileInNewTab, busy, locked,
         </Cell>
       )}
       <Cell className="@max-[600px]:col-start-2 @max-[600px]:row-start-2">
-        <PaymentType row={row} />
+        <PaymentType row={row} onOpen={onPackage} />
       </Cell>
       <Cell className={cn(FROM_900, "tabular-nums", expiry.warn && "font-semibold text-error")}>{expiry.text}</Cell>
       <Cell className={cn(FROM_900, "tabular-nums")}>{remainingText(row.package)}</Cell>
@@ -470,13 +476,13 @@ function ClientName({ row, role, newTab }: { row: AttendanceRow; role: StaffRole
 }
 
 /** What paid, and, where the table is narrow, what is left on it and when it ends. */
-function PaymentType({ row }: { row: AttendanceRow }) {
+function PaymentType({ row, onOpen }: { row: AttendanceRow; onOpen?: () => void }) {
   const timezone = useStudioZone();
   const line = leftAndExpiry(timezone, row.package);
   return (
     <>
       <div className="break-words @max-[600px]:text-sm @max-[600px]:text-muted">
-        {paymentType(row.source, row.package, row.covered_by)}
+        <PackageButton row={row} onOpen={onOpen}>{paymentType(row.source, row.package, row.covered_by)}</PackageButton>
       </div>
       {line && (
         <div className="text-sm text-muted @[900px]:hidden">

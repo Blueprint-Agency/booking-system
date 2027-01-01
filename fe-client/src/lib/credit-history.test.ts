@@ -32,6 +32,12 @@ test("CRD-27 booked and returned read with their signed amount and the balance a
   });
 });
 
+test("PKG-127 a class the studio moved between packages reads as moved, never as cancelled or booked", () => {
+  const moved = { ...booked, actor: "staff" as const, package_changed: true };
+  assert.deepEqual(movementText(moved, "credit"), { text: "Moved from another package · -1", balance: 4 });
+  assert.equal(movementText({ ...moved, cause: "returned", delta: 1 }, "credit").text, "Moved to another package · +1");
+});
+
 test("CRD-27 a credit kept says why, without an amount", () => {
   const kept = { ...booked, cause: "kept" as const, delta: 0 };
   assert.equal(movementText({ ...kept, booking: { ...booked.booking!, cancelled_late: true } }, "credit").text, "Late cancel · credit not returned");
