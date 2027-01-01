@@ -1,11 +1,23 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Save } from "lucide-react";
-import { Button, FormSection, Input, Label, LoadFailure, PageHeader, Textarea, FormActions } from "@/components/ui";
+import {
+  Button,
+  ContentLoading,
+  FormActions,
+  FormSection,
+  Input,
+  Label,
+  LoadFailure,
+  PageHeader,
+  TableCard,
+  Textarea,
+} from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
 import { BIO_MAX, PHONE_MAX, profileSaveError } from "@/lib/instructor-profile";
+import { AccountFacts, asWord } from "@/components/profile/account-facts";
 import { ProfilePictureField } from "@/components/profile/profile-picture-field";
 import { toast } from "sonner";
 
@@ -26,7 +38,7 @@ export default function InstructorProfilePage() {
   const [bio, setBio] = useState("");
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useBusy();
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -52,10 +64,8 @@ export default function InstructorProfilePage() {
     void load();
   }, [load]);
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  async function save() {
     if (!api) return;
-    setSaving(true);
     try {
       const res = await api.patch<InstructorProfile>("/portal/instructor/profile", {
         bio: bio.trim() === "" ? null : bio.trim(),
@@ -65,8 +75,6 @@ export default function InstructorProfilePage() {
       toast.success("Profile saved");
     } catch (err) {
       toast.error(profileSaveError(err));
-    } finally {
-      setSaving(false);
     }
   }
 
@@ -76,35 +84,28 @@ export default function InstructorProfilePage() {
 
       {/* A profile that failed to load says so, with a retry, never an endless spinner. */}
       {error && !loading ? (
-        <div className="rounded-xl border border-border bg-card shadow-soft">
+        <TableCard>
           <LoadFailure what="your profile" detail={error} onRetry={load} />
-        </div>
+        </TableCard>
       ) : loading || !profile ? (
-        <div className="flex items-center justify-center py-16 text-muted">
-          <Loader2 className="h-5 w-5 animate-spin" />
-        </div>
+        <ContentLoading label="Loading your profile" />
       ) : (
-        <form onSubmit={handleSave} className="space-y-6">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(save);
+          }}
+          className="space-y-6"
+        >
           <FormSection title="Account">
-            <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <div className="min-w-0">
-                <dt className="text-xs text-muted">Name</dt>
-                <dd className="break-words text-sm text-ink">{profile.name}</dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-xs text-muted">Email</dt>
-                {/* An address has no spaces to wrap at; let it break anywhere. */}
-                <dd className="break-all text-sm text-ink">{profile.email}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Role</dt>
-                <dd className="text-sm capitalize text-ink">{profile.role}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">Status</dt>
-                <dd className="text-sm capitalize text-ink">{profile.status}</dd>
-              </div>
-            </dl>
+            <AccountFacts
+              items={[
+                ["Name", profile.name],
+                ["Email", profile.email],
+                ["Role", asWord(profile.role)],
+                ["Status", asWord(profile.status)],
+              ]}
+            />
             <p className="text-xs text-muted">Ask an admin to change your name or email.</p>
           </FormSection>
 
@@ -145,11 +146,6 @@ export default function InstructorProfilePage() {
 
           <FormActions>
             <Button type="submit" className="w-full sm:w-auto" disabled={saving}>
-              {saving ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="h-4 w-4" />
-              )}
               Save profile
             </Button>
           </FormActions>

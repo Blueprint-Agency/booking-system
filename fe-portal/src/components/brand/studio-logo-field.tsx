@@ -1,8 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
-import { ImageUp, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FormSection, LoadFailure } from "@/components/ui";
+import { Button, ContentLoading, FormSection, LoadFailure } from "@/components/ui";
 import { refusalMessage } from "@/lib/refusal-message";
 import { getStudioLogo, LOGO_ACCEPT, removeStudioLogo, uploadStudioLogo, type StudioLogo } from "@/lib/studio-logo";
 import { useRead } from "@/lib/use-read";
@@ -50,12 +49,12 @@ export function StudioLogoField() {
         <div className="flex flex-wrap items-center gap-4">
           <div className="grid h-24 w-40 shrink-0 place-items-center overflow-hidden rounded-lg border border-border bg-card p-3">
             {!logo ? (
-              <Loader2 className="h-5 w-5 animate-spin text-muted" />
+              <ContentLoading label="Loading the logo" className="min-h-0" />
             ) : logo.logo_url ? (
               // eslint-disable-next-line @next/next/no-img-element -- the studio's own upload, any size
               <img src={logo.logo_url} alt="Your studio’s logo" className="max-h-full max-w-full object-contain" />
             ) : (
-              <span aria-hidden className="grid h-12 w-12 place-items-center rounded-lg bg-accent font-bold text-white">
+              <span aria-hidden className="grid h-12 w-12 place-items-center rounded-lg bg-accent font-semibold text-white">
                 {studioInitials(brand.name)}
               </span>
             )}
@@ -86,8 +85,7 @@ export function StudioLogoField() {
                 disabled={!logo || busy !== null}
                 onClick={() => input.current?.click()}
               >
-                {busy === "upload" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageUp className="h-4 w-4" />}
-                {logo?.logo_url ? "Replace logo" : "Upload logo"}
+                {busy === "upload" ? "Uploading…" : logo?.logo_url ? "Replace logo" : "Upload logo"}
               </Button>
               {logo?.logo_url && (
                 <Button
@@ -104,8 +102,7 @@ export function StudioLogoField() {
                     )
                   }
                 >
-                  {busy === "remove" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                  Remove
+                  {busy === "remove" ? "Removing…" : "Remove logo"}
                 </Button>
               )}
             </div>
