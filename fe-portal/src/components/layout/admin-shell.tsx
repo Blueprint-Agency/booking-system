@@ -5,7 +5,7 @@ import { ContentLoading } from "@/components/ui/content-loading";
 import { LoadFailure } from "@/components/ui/load-failure";
 import { AttentionProvider } from "@/components/attention/attention-provider";
 import { LocationParamSync } from "@/components/attention/deep-links";
-import { AdminNav } from "./admin-nav";
+import { AdminNav, AdminTabBar } from "./admin-nav";
 import { AdminTopBar } from "./admin-topbar";
 import { LocationGate } from "./location-gate";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -48,6 +48,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 <ContentLoading label="Loading workspace" />
               )}
             </main>
+            <AdminTabBar />
           </div>
         </div>
       </div>

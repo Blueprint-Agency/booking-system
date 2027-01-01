@@ -1012,6 +1012,63 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     }
   })
 
+  test('CHK-47 the timetable says how many of a started session are left to mark, as its own list does; nothing before the start, on a cancelled one, or to an instructor who does not lead it', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const startsAt = shifted(t0, 2 * DAY)
+    const classId = await addClass(one, startsAt)
+    const on = []
+    for (let i = 0; i < 4; i++) on.push(await booked(one, classId))
+    await changed(one.admin, on[0]!.bookingId, 'booked', 'late_cancel')
+    const ptSessionId = await addPtSession(one, startsAt)
+    const seatedPt = await seat(one, await member(one), { ptSessionId }, { creditsOrSessionsUsed: 1 })
+    const cancelledId = await addClass(one, startsAt)
+    await seat(one, await member(one), { classId: cancelledId })
+    await harness.db.update(schema.classes).set({ lifecycle: 'cancelled' }).where(eq(schema.classes.id, cancelledId))
+
+    const window = `from=${shifted(startsAt, -HOUR).toISOString()}&to=${shifted(startsAt, 2 * HOUR).toISOString()}`
+    const toMark = async (id: string, role: Role = 'admin', as: Staff = one[role], path = '/schedule') => {
+      const entry = (await get(role, as, `${path}?${window}`)).entries.find((e: { id: string }) => e.id === id)
+      assert.ok(entry, 'the timetable lists the session')
+      return entry.to_mark as number | null
+    }
+    assert.equal(await toMark(classId), null, 'there is nothing to have missed before the start')
+    assert.equal(await toMark(ptSessionId), null)
+
+    harness.clock.set(shifted(startsAt, MINUTE))
+    assert.equal(await toMark(classId), 3, 'a late cancel gave their place up')
+    assert.equal(await toMark(ptSessionId), 1)
+    await changed(one.admin, on[1]!.bookingId, 'booked', 'attended')
+    await changed(one.admin, on[2]!.bookingId, 'booked', 'no_show')
+    await changed(one.instructor, seatedPt, 'booked', 'attended', 'instructor')
+    assert.equal(await toMark(classId), 1, 'a no-show is a mark')
+    assert.equal(await toMark(classId), (await classPage(one, classId)).totals.booked)
+    assert.equal(await toMark(ptSessionId), 0)
+    assert.equal(await toMark(cancelledId), null)
+
+    assert.equal(await toMark(classId, 'instructor'), 1)
+    // The studio's whole timetable lists a colleague's class, without what is not theirs to mark.
+    assert.equal(await toMark(classId, 'instructor', one.instructor, '/schedule/studio'), 1)
+    assert.equal(await toMark(classId, 'instructor', one.other, '/schedule/studio'), null)
+  })
+
+  test('CHK-99 a private session’s page has the client list the Attendance page shows, without a phone or email for its instructor', async () => {
+    harness.clock.set(new Date())
+    const ptSessionId = await addPtSession(one, shifted(new Date(), 5 * MINUTE))
+    const who = await member(one)
+    const bookingId = await seat(one, who, { ptSessionId }, { creditsOrSessionsUsed: 1 })
+
+    const page = (await get('admin', one.admin, `/schedule/pt/${ptSessionId}`)).attendance as Table
+    assert.deepEqual(page, await desk(one, ptSessionId))
+    assert.deepEqual(rowOf(page, bookingId).contact, { phone: PHONE, email: who.email })
+    assert.deepEqual(offered(rowOf(page, bookingId)), ['attended'])
+
+    const theirs = await get('instructor', one.instructor, `/sessions/pt/${ptSessionId}/roster`)
+    assert.deepEqual(theirs.attendance, await desk(one, ptSessionId, 'instructor'))
+    const text = JSON.stringify(theirs)
+    assert.ok(!text.includes(PHONE) && !text.includes(who.email) && !text.includes('"contact"'), text.slice(0, 300))
+  })
+
   test('CHK-90 twelve members take as many queries as two, on both pages', async () => {
     harness.clock.set(new Date())
     const startsAt = shifted(new Date(), 5 * MINUTE)

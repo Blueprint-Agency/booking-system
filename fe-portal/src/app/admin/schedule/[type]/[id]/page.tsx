@@ -7,16 +7,14 @@ import { Badge, Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOp
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { SeriesPanel } from "@/components/schedule/series-panel";
-import { ClassRoster, SeatStats, Stat } from "@/components/schedule/class-roster";
+import { SeatStats, Stat } from "@/components/schedule/seat-stats";
 import { CancelClassDialog } from "@/components/schedule/cancel-class-dialog";
-import { WaitlistPanel } from "@/components/schedule/waitlist-panel";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
 import {
   EDIT_RULE_HINT,
   packageRuleProblem,
-  ruleSentence,
   wouldCancelCopy,
   type PackageRuleDraft,
 } from "@/lib/package-rule";
@@ -78,9 +76,11 @@ import {
   DetailSection,
   ErrorDetail,
   LoadingDetail,
+  StateBadge,
   type DetailBack,
 } from "@/components/schedule/event-detail";
 import { PtSessionMembers } from "@/components/schedule/pt-session-members";
+import { SessionPage } from "@/components/schedule/session-page";
 import {
   fetchActiveClassTypes,
   fetchActiveInstructors,
@@ -91,7 +91,9 @@ import {
 } from "@/lib/catalog";
 import type { Capacity } from "@/types";
 
-const BACK: DetailBack = { href: "/admin/schedule", label: "Back to Schedule" };
+const BACK: DetailBack = { href: "/admin/schedule", label: "Schedule" };
+/** The Details tab's cards, one under the other. */
+const DETAILS = "flex flex-col gap-4 [&>section]:my-0";
 
 export default function SessionDetailPage({
   params,
@@ -125,6 +127,8 @@ const classError = (err: unknown) => detailError(err, "Class not found.");
 function ClassDetail({ id }: { id: string }) {
   const timezone = useStudioZone();
   const [cancelOpen, setCancelOpen] = useState(false);
+  /** The edit form holds something not saved: its tab says so from the others. */
+  const [edited, setEdited] = useState(false);
   const {
     data,
     alongside: options,
@@ -142,17 +146,53 @@ function ClassDetail({ id }: { id: string }) {
     lifecycle: data.lifecycle,
   });
   return (
-    <DetailFrame back={BACK}>
-      <DetailHeader
-        badge={<Badge tone="cyan">Class</Badge>}
-        state={state}
-        title={data.class_type?.name ?? "Class"}
-        meta={[
-          formatDate(timezone, data.starts_at),
-          `${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`,
-        ]}
-      />
-
+    <SessionPage
+      role="admin"
+      back={BACK}
+      kind="class"
+      title={data.class_type?.name ?? "Class"}
+      data={data}
+      edited={edited}
+      canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters: true })}
+      waitlist={data}
+      canWorkWaitlist={state === "scheduled"}
+      onChanged={changed}
+      details={
+        <div className={DETAILS}>
+          <ClassEditor
+            data={data}
+            instructors={options.instructors}
+            classTypes={options.classTypes}
+            rooms={options.rooms}
+            onSaved={changed}
+            onEdited={setEdited}
+            // An ended class can't be cancelled, as on the instructor's class page.
+            onCancelClass={data.lifecycle === "active" && state !== "completed" ? () => setCancelOpen(true) : undefined}
+          />
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <SeatStats seats={data} />
+            <Stat label="Credit cost" value={`${data.credit_cost} credit${data.credit_cost === 1 ? "" : "s"}`} />
+          </div>
+          {data.series_id && (
+            <SeriesPanel seriesId={data.series_id} classDate={localDay(timezone, data.starts_at)} onChanged={changed} />
+          )}
+          {/* What the form above does not say. */}
+          <DetailSection title={null}>
+            <DetailField label="Status">
+              <StateBadge state={state} />
+            </DetailField>
+            <DetailField label="Difficulty">
+              <DifficultyBadge difficulty={data.difficulty} />
+            </DetailField>
+            <DetailField
+              label="Scheduled by"
+              value={data.scheduled_by?.name ?? "—"}
+              sub={`on ${formatDateTime(timezone, data.created_at)}`}
+            />
+          </DetailSection>
+        </div>
+      }
+    >
       <CancelClassDialog
         role="admin"
         target={
@@ -173,65 +213,7 @@ function ClassDetail({ id }: { id: string }) {
         }}
       />
 
-      <DetailSection>
-        <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
-        <DetailField
-          label="Time"
-          value={`${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`}
-        />
-        <DetailField label="Location" value={data.location?.name ?? "—"} />
-        <DetailField label="Room" value={data.room?.name ?? "—"} />
-        <DetailField label="Difficulty">
-          <DifficultyBadge difficulty={data.difficulty} />
-        </DetailField>
-        <DetailField
-          label="Scheduled by"
-          value={data.scheduled_by?.name ?? "—"}
-          sub={`on ${formatDateTime(timezone, data.created_at)}`}
-        />
-        <DetailField label="Accepts" value={ruleSentence(data.package_rule)} />
-      </DetailSection>
-
-      {data.series_id && (
-        <SeriesPanel
-          seriesId={data.series_id}
-          classDate={localDay(timezone, data.starts_at)}
-          onChanged={changed}
-        />
-      )}
-
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <SeatStats seats={data} />
-        <Stat label="Credit cost" value={`${data.credit_cost} credit${data.credit_cost === 1 ? "" : "s"}`} />
-      </div>
-      <ClassRoster
-        role="admin"
-        data={data}
-        canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters: true })}
-        onChanged={changed}
-      />
-      <WaitlistPanel
-        role="admin"
-        classId={data.id}
-        data={data}
-        canAct={state === "scheduled"}
-        onChanged={changed}
-        noLineHint={
-          state === "scheduled"
-            ? "set a Waitlist size under Capacity in Edit class to let members queue once it's full."
-            : undefined
-        }
-      />
-      <ClassEditor
-        data={data}
-        instructors={options.instructors}
-        classTypes={options.classTypes}
-        rooms={options.rooms}
-        onSaved={changed}
-        // An ended class can't be cancelled, as on the instructor's class page.
-        onCancelClass={data.lifecycle === "active" && state !== "completed" ? () => setCancelOpen(true) : undefined}
-      />
-    </DetailFrame>
+    </SessionPage>
   );
 }
 
@@ -241,6 +223,7 @@ function ClassEditor({
   classTypes,
   rooms,
   onSaved,
+  onEdited,
   onCancelClass,
 }: {
   data: ScheduleClassDetail;
@@ -248,6 +231,8 @@ function ClassEditor({
   classTypes: CatalogClassType[];
   rooms: CatalogRoom[];
   onSaved: () => void | Promise<void>;
+  /** Whether the form holds something not saved. */
+  onEdited: (edited: boolean) => void;
   /** Opens the whole-class cancel — omitted once it is no longer active. */
   onCancelClass?: () => void;
 }) {
@@ -312,7 +297,9 @@ function ClassEditor({
   const cannotSave = started ? !typed.mainInstructorId || !draftEdited(timezone, typed, filledFrom) : incomplete;
   const storedPlace = { locationId: filledFrom.location?.id ?? "", roomId: filledFrom.room?.id ?? "" };
   const edited = { ...typed, roomId: roomEntered(typed.roomId, storedPlace, rooms) };
-  const unsaved = useUnsavedChanges(!disabled && draftEdited(timezone, edited, filledFrom));
+  const dirty = !disabled && draftEdited(timezone, edited, filledFrom);
+  const unsaved = useUnsavedChanges(dirty);
+  useEffect(() => onEdited(dirty), [dirty, onEdited]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A rule change that cancels bookings waits here for the admin's say-so.
@@ -592,6 +579,7 @@ function PtDetail({ id }: { id: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const [edited, setEdited] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -635,7 +623,9 @@ function PtDetail({ id }: { id: string }) {
     await load();
   }
 
-  if (loading) return <LoadingDetail back={BACK} label="private session" />;
+  // Only the first read shows the spinner: a re-read after an action on one tab
+  // keeps the page, and an edit begun on the other.
+  if (loading && !data) return <LoadingDetail back={BACK} label="private session" />;
   if (error || !data)
     return <ErrorDetail back={BACK} kind="Private session" message={error ?? "Private session not found."} />;
 
@@ -645,42 +635,46 @@ function PtDetail({ id }: { id: string }) {
     lifecycle: data.lifecycle,
   });
   const typeLabel = data.session_type === "2on1" ? "2-on-1" : "1-on-1";
-  const meta = [
-    formatDate(timezone, data.starts_at),
-    `${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`,
-    data.instructor?.name,
-    data.location?.name,
-    data.room?.name,
-  ].filter((x): x is string => Boolean(x));
 
   return (
-    <DetailFrame back={BACK}>
-      <DetailHeader
-        badge={
-          <>
-            <Badge tone="accent">Private session</Badge>
-            {isManual(data) && <Badge tone="neutral">Manual</Badge>}
-          </>
-        }
-        state={state}
-        title={`Private session · ${typeLabel}`}
-        meta={meta}
-        action={
-          canCancelSession(data) ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleCancelPt}
-              className="text-error hover:text-error"
-            >
-              <Ban className="h-4 w-4" />
-              Cancel session
-            </Button>
-          ) : undefined
-        }
-      />
-
+    <SessionPage
+      role="admin"
+      back={BACK}
+      kind="pt"
+      title={`Private session · ${typeLabel}`}
+      badge={isManual(data) && <Badge tone="neutral">Manual</Badge>}
+      data={data}
+      edited={edited}
+      onChanged={load}
+      details={
+        <div className={DETAILS}>
+          {actionError && (
+            <p role="alert" className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+              {actionError}
+            </p>
+          )}
+          <PtEditor data={data} instructors={instructors} rooms={rooms} onSaved={load} onEdited={setEdited} />
+          <PtSessionMembers role="admin" data={data} onChanged={load} />
+          {/* What the form above does not say. */}
+          <DetailSection
+            title={null}
+            action={
+              canCancelSession(data) && (
+                <Button type="button" variant="ghost" size="sm" onClick={handleCancelPt} className="text-error hover:text-error">
+                  <Ban className="h-4 w-4" />
+                  Cancel session
+                </Button>
+              )
+            }
+          >
+            <DetailField label="Status">
+              <StateBadge state={state} />
+            </DetailField>
+            <DetailField label="Format" value={typeLabel} />
+          </DetailSection>
+        </div>
+      }
+    >
       <CancelPtDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}
@@ -690,45 +684,30 @@ function PtDetail({ id }: { id: string }) {
         errorMessage={(err) => sessionActionErrorMessage(err, "Couldn't cancel the session", timezone)}
       />
 
-      {actionError && (
-        <p className="mb-4 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-          {actionError}
-        </p>
-      )}
-
-      <DetailSection>
-        <DetailField label="Date" value={formatDate(timezone, data.starts_at)} />
-        <DetailField
-          label="Time"
-          value={`${formatTime(timezone, data.starts_at)} – ${formatTime(timezone, data.ends_at)}`}
-        />
-        <DetailField label="Format" value={typeLabel} />
-        <DetailField label="Instructor" value={data.instructor?.name ?? "—"} />
-        <DetailField label="Location" value={data.location?.name ?? "—"} />
-        <DetailField label="Room" value={data.room?.name ?? "—"} />
-      </DetailSection>
-
-      <PtSessionMembers role="admin" data={data} onChanged={load} />
-
-      <PtEditor data={data} instructors={instructors} rooms={rooms} onSaved={load} />
-    </DetailFrame>
+    </SessionPage>
   );
 }
 
 function PtEditor({
-  data,
+  data: read,
   instructors,
   rooms,
   onSaved,
+  onEdited,
 }: {
   data: SchedulePtDetail;
   instructors: CatalogInstructor[];
   rooms: CatalogRoom[];
   onSaved: () => void | Promise<void>;
+  /** Whether the form holds something not saved. */
+  onEdited: (edited: boolean) => void;
 }) {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
-  const disabled = data.lifecycle === "cancelled";
+  // The session the form was last filled from: what is not saved is told apart
+  // from it, not from the newest read (as in `ClassEditor`).
+  const [data, setFilledFrom] = useState(read);
+  const disabled = read.lifecycle === "cancelled";
   const manual = isManual(data);
 
   const [sessionType, setSessionType] = useState<"1on1" | "2on1">(data.session_type);
@@ -777,25 +756,32 @@ function PtEditor({
     startTime,
     endTime,
   };
-  const unsaved = useUnsavedChanges(!disabled && !sameValue(entered, stored));
+  const dirty = !disabled && !sameValue(entered, stored);
+  const unsaved = useUnsavedChanges(dirty);
+  useEffect(() => onEdited(dirty), [dirty, onEdited]);
 
-  // Re-sync when the parent reloads the session.
+  // Re-fill when the session is read again, unless staff are part way through
+  // an edit, which stays as typed. A save of their own is always read back.
+  const justSaved = useRef(false);
   useEffect(() => {
-    setSessionType(data.session_type);
-    setMainInstructorId(data.main_instructor_id);
-    setMainPay(data.instructor_pay_sgd == null ? "" : String(data.instructor_pay_sgd));
+    if (read === data || (dirty && !justSaved.current)) return;
+    justSaved.current = false;
+    setFilledFrom(read);
+    setSessionType(read.session_type);
+    setMainInstructorId(read.main_instructor_id);
+    setMainPay(read.instructor_pay_sgd == null ? "" : String(read.instructor_pay_sgd));
     setSupporting(
-      data.supporting_instructors.map((s) => ({
+      read.supporting_instructors.map((s) => ({
         instructorId: s.id,
         pay: s.pay_sgd == null ? "" : String(s.pay_sgd),
       })),
     );
-    setLocationId(data.location?.id ?? "");
-    setRoomId(data.room?.id ?? "");
-    setDate(localDay(timezone, data.starts_at));
-    setStartTime(toHHMM(timezone, data.starts_at));
-    setEndTime(toHHMM(timezone, data.ends_at));
-  }, [data, timezone]);
+    setLocationId(read.location?.id ?? "");
+    setRoomId(read.room?.id ?? "");
+    setDate(localDay(timezone, read.starts_at));
+    setStartTime(toHHMM(timezone, read.starts_at));
+    setEndTime(toHHMM(timezone, read.ends_at));
+  }, [read, data, dirty, timezone]);
 
   async function handleSave() {
     if (!api) return;
@@ -832,6 +818,7 @@ function PtEditor({
         room_id: roomId,
         ...changedTimes(timezone, data, { date, startTime, endTime }),
       });
+      justSaved.current = true;
       await onSaved();
     } catch (e) {
       setErr(scheduleErrorMessage(e, "Save failed", timezone));

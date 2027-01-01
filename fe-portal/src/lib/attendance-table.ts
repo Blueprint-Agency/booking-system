@@ -108,24 +108,29 @@ export const STATUS_LABEL: Record<BookingStatus, string> = {
   cancelled: "Cancelled",
 };
 
+/** The word's colour. Nothing else marks a status: no icon, no tint. */
+export const STATUS_TONE: Record<BookingStatus, string> = {
+  booked: "text-ink",
+  attended: "text-sage",
+  no_show: "text-error",
+  late_cancel: "text-warning-ink",
+  cancelled: "text-muted",
+};
+
 /** A class spends credits, a private session spends sessions. */
 export type Unit = "credit" | "session";
 
 const counted = (n: number, unit: Unit) => (n === 1 ? unit : `${unit}s`);
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** What a choice does with the credit and the place, under its name in the menu. */
+/** What a choice does with the credit, under its name in the menu. The question that follows says the rest. */
 export function choiceDetail(c: StatusChoice, unit: Unit): string | undefined {
-  // Coming is what the credit was spent on: nothing changes, and nothing is said.
-  if (c.to === "attended") return undefined;
-  const credit =
-    c.credit === "none"
-      ? `no ${unit} was spent`
-      : c.credit === "kept"
-        ? `${counted(c.credits, unit)} ${c.credits === 1 ? "stays" : "stay"} used`
-        : `${counted(c.credits, unit)} returned${c.package_ended ? ", but the package has ended" : ""}`;
-  if (c.to === "booked") return `Takes the mark back, ${credit}`;
-  return upper(c.frees_place ? `Frees the place, ${credit}` : credit);
+  // Coming is what the credit was spent on, and an undo moves nothing: nothing is said.
+  if (c.to === "attended" || c.to === "booked") return undefined;
+  if (c.credit === "none") return `No ${unit} spent`;
+  const credit = c.credits === 1 ? upper(unit) : `${c.credits} ${counted(c.credits, unit)}`;
+  if (c.credit === "kept") return `${credit} used`;
+  return `${credit} returned${c.package_ended ? ", but the package has ended" : ""}`;
 }
 
 /** The order the menu lists them in, whatever is offered. */
@@ -237,11 +242,30 @@ export function changedBy(c: Pick<StatusChange, "by" | "staff_name">): string | 
   return c.by === "client" ? "Client" : c.by === "system" ? "System" : null;
 }
 
-/** "Mei, 1:22pm", with the date when it was not the day of the class (`sessionDay`). */
-export function updatedByText(timezone: string, c: StatusChange | null, sessionStartsAt: string): string {
-  if (!c) return NONE;
+/**
+ * Who, and when: "Mei" and "1:22pm", with the date when it was not the day of
+ * the class. Apart, so a long name can be cut short and the time never is.
+ */
+export function updatedByParts(
+  timezone: string,
+  c: StatusChange | null,
+  sessionStartsAt: string,
+): { who: string | null; when: string | null } {
+  if (!c) return { who: null, when: null };
   const day = c.at && localDay(timezone, c.at) !== localDay(timezone, sessionStartsAt) ? formatDate(timezone, c.at, "d MMM") : null;
-  return [changedBy(c), day, c.at && formatTime(timezone, c.at)].filter(Boolean).join(", ") || NONE;
+  return { who: changedBy(c), when: [day, c.at && formatTime(timezone, c.at)].filter(Boolean).join(", ") || null };
+}
+
+/** "Mei, 1:22pm". */
+export function updatedByText(timezone: string, c: StatusChange | null, sessionStartsAt: string): string {
+  const { who, when } = updatedByParts(timezone, c, sessionStartsAt);
+  return [who, when].filter(Boolean).join(", ") || NONE;
+}
+
+/** The whole of it, for the details panel: "QR scan, Mei, 1:22pm". */
+export function updatedHow(timezone: string, c: StatusChange | null, sessionStartsAt: string): string {
+  const by = updatedByText(timezone, c, sessionStartsAt);
+  return [c?.method && methodLabel(c.method), by === NONE ? null : by].filter(Boolean).join(", ") || NONE;
 }
 
 /** A line of the history: what it was, and what it became. */
@@ -262,29 +286,104 @@ export function historyLine(timezone: string, c: StatusChange, now: Date = new D
 
 /* ── The rows ──────────────────────────────────────────────────────── */
 
-export type AttendanceSort = "name" | "attended";
+export type AttendanceSort = "name" | "package" | "expires" | "left" | "status" | "updated";
 
-const byName = (a: AttendanceRow, b: AttendanceRow) => a.name.localeCompare(b.name);
+/** What a column sorts by. Null, nothing to say, always comes after the rest. */
+const SORT_KEY: Record<AttendanceSort, (r: AttendanceRow) => string | number | null> = {
+  name: (r) => r.name,
+  package: (r) => r.package?.name ?? null,
+  expires: (r) => (r.package?.expires_at ? Date.parse(r.package.expires_at) : null),
+  left: (r) => (r.package ? (r.package.remaining ?? Infinity) : null),
+  status: (r) => STATUS_ORDER.indexOf(r.status),
+  updated: (r) => (r.change?.at ? Date.parse(r.change.at) : null),
+};
 
 /**
- * By name, or in the order members were marked attended with the rest after them
- * by name. Late cancels are always last: nobody is arriving for them.
+ * In one column's order, up or down, by name where that ties. Late cancels are
+ * always last: nobody is arriving for them.
  */
-export function sortRows(rows: readonly AttendanceRow[], sort: AttendanceSort): AttendanceRow[] {
-  const arrived = (r: AttendanceRow) => (r.status === "attended" ? (r.attended_at ? Date.parse(r.attended_at) : Infinity) : null);
+export function sortRows(rows: readonly AttendanceRow[], sort: AttendanceSort, down = false): AttendanceRow[] {
+  const key = SORT_KEY[sort];
+  const compare = (a: string | number, b: string | number) =>
+    typeof a === "string" || typeof b === "string" ? String(a).localeCompare(String(b)) : a === b ? 0 : a < b ? -1 : 1;
   return [...rows].sort((a, b) => {
     const late = Number(a.status === "late_cancel") - Number(b.status === "late_cancel");
-    if (late || sort === "name") return late || byName(a, b);
-    const [x, y] = [arrived(a), arrived(b)];
-    if (x === null || y === null) return Number(x === null) - Number(y === null) || byName(a, b);
-    return x === y ? byName(a, b) : x - y;
+    if (late) return late;
+    const [x, y] = [key(a), key(b)];
+    const blank = Number(x === null) - Number(y === null);
+    const order = blank || x === null || y === null ? blank : compare(x, y) * (down ? -1 : 1);
+    return order || a.name.localeCompare(b.name);
   });
+}
+
+/**
+ * The ids to show, in order, once the list has changed under someone: those
+ * already showing keep their places (`before`), whatever became of them, so a
+ * row just marked stays under the pointer and the keyboard. Anyone new goes in
+ * after whoever comes before them in `sorted`. Null `before` starts afresh.
+ * Answers with `before` itself when nothing changed.
+ */
+export function keepOrder(
+  before: readonly string[] | null,
+  sorted: readonly string[],
+  exists: (id: string) => boolean,
+): readonly string[] {
+  if (!before) return sorted;
+  const out = before.filter(exists);
+  const shown = new Set(out);
+  let at = 0;
+  for (const id of sorted) {
+    if (shown.has(id)) at = out.indexOf(id) + 1;
+    else {
+      out.splice(at, 0, id);
+      at += 1;
+    }
+  }
+  return out.length === before.length && out.every((id, i) => id === before[i]) ? before : out;
 }
 
 /** Whether a row answers the search: any part of the name, or the booking code. */
 export function rowMatches(row: Pick<AttendanceRow, "name" | "code">, query: string): boolean {
   const q = query.trim().toLowerCase();
   return !q || row.name.toLowerCase().includes(q) || row.code.toLowerCase().includes(q);
+}
+
+/** A status, everyone with a row, or the two lists beside them: cancelled bookings and the class's waitlist. */
+export type AttendanceFilter = "all" | BookingStatus | "waitlist";
+
+/** The list's pills, each with how many it holds. One that holds nobody is left out, unless it is the one chosen. */
+export function filterPills(
+  table: AttendanceTable,
+  waiting: number,
+  chosen: AttendanceFilter,
+): { value: AttendanceFilter; label: string; count: number }[] {
+  const statuses = STATUS_ORDER.map((s) => ({ value: s as AttendanceFilter, label: STATUS_LABEL[s], count: rowsUnder(table, s).length }));
+  return [
+    { value: "all" as const, label: "All", count: table.rows.length },
+    ...statuses,
+    { value: "waitlist" as const, label: "Waitlist", count: waiting },
+  ].filter((f) => f.value === "all" || f.value === chosen || f.count > 0);
+}
+
+/**
+ * The bookings under a filter. Cancelled is every booking without a row of its
+ * own: an older late cancel of a member who has another is there too, its credit
+ * still theirs to be returned.
+ */
+export function rowsUnder(table: AttendanceTable, filter: AttendanceFilter): AttendanceRow[] {
+  if (filter === "cancelled") return table.cancelled;
+  return filter === "all" ? table.rows : table.rows.filter((r) => r.status === filter);
+}
+
+/** How many rows a page of the list holds. */
+export const PAGE_SIZE = 10;
+
+/** One page of a list, and the numbers of its first and last rows. Past the end it is the last page. */
+export function pageOf<T>(items: readonly T[], page: number): { items: T[]; page: number; pages: number; from: number; to: number } {
+  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const at = Math.min(page, pages - 1);
+  const shown = items.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE);
+  return { items: shown, page: at, pages, from: at * PAGE_SIZE + 1, to: at * PAGE_SIZE + shown.length };
 }
 
 /* ── The calls ─────────────────────────────────────────────────────── */

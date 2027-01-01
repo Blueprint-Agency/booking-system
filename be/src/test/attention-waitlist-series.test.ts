@@ -249,7 +249,7 @@ describe('Staff attention: waitlist and series', { skip: integrationTestsEnabled
     assert.equal(item.id, `${kind}:${cls.id}`)
     assert.equal(item.title, '2 free seats, 2 waiting')
     assert.equal(item.detail, 'Hatha · today 10:00 pm')
-    assert.equal(item.href, `/admin/schedule/class/${cls.id}?location=${studio.locationId}`)
+    assert.equal(item.href, `/admin/schedule/class/${cls.id}?tab=attendance&filter=waitlist&location=${studio.locationId}`)
     assert.equal(item.dismissable, false)
     assert.deepEqual(item.location, { id: studio.locationId, name: `${studio.slug} Studio` })
     assert.equal(
@@ -261,7 +261,7 @@ describe('Staff attention: waitlist and series', { skip: integrationTestsEnabled
     const [mine] = await itemsOf(tara, kind)
     assert.equal(
       mine.href,
-      `/instructor/schedule/class/${cls.id}?location=${studio.locationId}`,
+      `/instructor/schedule/class/${cls.id}?tab=attendance&filter=waitlist&location=${studio.locationId}`,
       'an instructor is sent to their own page',
     )
     assert.equal((await summary(tara)).needs_action, 1)

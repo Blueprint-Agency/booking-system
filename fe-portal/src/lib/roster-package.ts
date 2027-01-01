@@ -1,7 +1,7 @@
 /**
  * The package and contact an attendance row carries, and the words for them: the
- * table's Payment type, Expiration date and Remaining, and the one line that
- * stands in for the last two where the table is narrow. What needs attention
+ * list's Package, Expires and Left, and the one line that stands in for all
+ * three on a phone. What needs attention
  * (`ends_soon`, an `expired` standing) is the backend's to decide; this only
  * words it.
  *
@@ -9,6 +9,7 @@
  */
 import type { BookingSource } from "./class-seats";
 import { formatDate } from "./formatters";
+import { localDay } from "./local-day";
 
 /** The package that paid for the booking, as it stands now. */
 export interface RosterPackage {
@@ -52,10 +53,17 @@ const gone = (p: RosterPackage): string | null => (p.standing === "ended" ? (p.v
 
 const needsRenewing = (p: RosterPackage) => p.ends_soon || p.standing === "expired";
 
-/** When it ends, on the studio's clock. Marked when that is within seven days or has passed. */
-export function expirationDate(timezone: string, p: RosterPackage | null): RosterLine {
+/**
+ * When it ends, on the studio's clock: "24 Jan", with the year when it is not
+ * this one. Marked when that is within seven days or has passed.
+ */
+export function expirationDate(timezone: string, p: RosterPackage | null, now: Date = new Date()): RosterLine {
   if (!p) return { text: "–", warn: false };
-  const text = gone(p) ?? (p.expires_at === null ? "Not started" : formatDate(timezone, p.expires_at, "d MMM yyyy"));
+  const day = (iso: string) => {
+    const thisYear = localDay(timezone, iso).slice(0, 4) === localDay(timezone, now).slice(0, 4);
+    return formatDate(timezone, iso, thisYear ? "d MMM" : "d MMM yyyy");
+  };
+  const text = gone(p) ?? (p.expires_at === null ? "Not started" : day(p.expires_at));
   return { text, warn: needsRenewing(p) };
 }
 
@@ -65,14 +73,20 @@ export function remainingText(p: RosterPackage | null): string {
   return p.remaining === null ? "Unlimited" : String(p.remaining);
 }
 
-/** Both in one line, for a narrow table: "6 left, expires 9 Jun 2027". Null with no package to say it of. */
-export function leftAndExpiry(timezone: string, p: RosterPackage | null): { left: string | null; expiry: RosterLine } | null {
-  if (!p) return null;
-  const end = expirationDate(timezone, p);
-  if (gone(p)) return { left: null, expiry: end };
-  const left = p.remaining === null ? "Unlimited" : `${p.remaining} left`;
-  if (p.expires_at === null) return { left, expiry: { text: "not started", warn: false } };
-  return { left, expiry: { ...end, text: `${p.standing === "expired" ? "expired" : "expires"} ${end.text}` } };
+/**
+ * The one line under a client's name on a phone: "20 Group Classes, 6 left", or,
+ * marked, when the package ends if that is soon or has passed.
+ */
+export function packageLine(
+  timezone: string,
+  row: { source: BookingSource; package: RosterPackage | null; covered_by: string | null },
+  now: Date = new Date(),
+): RosterLine {
+  const p = row.package;
+  const end = expirationDate(timezone, p, now);
+  if (p && end.warn) return { text: `${p.standing === "expired" ? "Expired" : "Expires"} ${end.text}`, warn: true };
+  const left = p && (gone(p)?.toLowerCase() ?? (p.remaining === null ? null : `${p.remaining} left`));
+  return { text: [paymentType(row.source, p, row.covered_by), left].filter(Boolean).join(", "), warn: false };
 }
 
 /** A phone number as a link dials it: digits and a leading plus, no spaces or brackets. */

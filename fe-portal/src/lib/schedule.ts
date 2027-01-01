@@ -170,6 +170,7 @@ export interface SchedulePtDetail {
   capacity_waitlist: number;
   capacity_buffer: number;
   clients: SchedulePtAttendee[];
+  attendance: AttendanceTable;
 }
 
 export interface ScheduleCorporateSession {

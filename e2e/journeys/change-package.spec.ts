@@ -4,7 +4,7 @@ import { adminHeaders, holdAdminSession, staffHeaders, studio } from '../src/stu
 
 /**
  * Journeys: an Admin changes which package pays for one class, from the
- * package's name in the attendance table. Which packages may pay, every refusal
+ * client's details on its list. Which packages may pay, every refusal
  * and what moves in the ledger are the backend suite's to prove
  * (be/src/test/booking-package-change.test.ts); this is the panel.
  *
@@ -73,12 +73,15 @@ const payingFor = async (who: Booked) =>
   (await read<{ current: { client_package_id: string; remaining: number } }>(`/bookings/${who.booking_id}/package-options`)).current
 
 const rowOf = (page: Page, name: string): Locator => page.getByTestId('attendance-row').filter({ hasText: name })
-const packageOn = (row: Locator) => row.getByTestId('package-open')
-const panel = (page: Page) => page.getByRole('dialog')
+/** The client's details, which Change package opens from and comes back to. */
+const details = (page: Page) => page.getByTestId('client-panel')
+/** Change package itself: the dialog over the details. */
+const panel = (page: Page) => page.getByRole('dialog').filter({ has: page.getByTestId('change-package') })
+const change = (page: Page) => details(page).getByRole('button', { name: 'Change package' })
 
 async function openClassPage(page: Page) {
   const { urls, classes } = studio()
-  await page.goto(`${urls.portal}/admin/schedule/class/${classes.attendance.id}`)
+  await page.goto(`${urls.portal}/admin/schedule/class/${classes.attendance.id}?tab=attendance`)
   await expect(page.getByTestId('attendance-row').first()).toBeVisible()
 }
 
@@ -92,8 +95,10 @@ test('PKG-131 an Admin moves a class to another package by keyboard alone, is to
   await holdAdminSession(page, admin)
   await openClassPage(page)
 
-  const name = packageOn(rowOf(page, 'Hugo Ferreira'))
-  await expect(name).toHaveAccessibleName(`${catalogue.packageName}, package for Hugo Ferreira`)
+  await rowOf(page, 'Hugo Ferreira').getByRole('button', { name: 'Hugo Ferreira', exact: true }).focus()
+  await page.keyboard.press('Enter')
+  await expect(details(page)).toContainText(catalogue.packageName)
+  const name = change(page)
   await name.focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog', { name: catalogue.packageName })).toContainText('Paid for Hugo Ferreira')
@@ -104,7 +109,7 @@ test('PKG-131 an Admin moves a class to another package by keyboard alone, is to
     `S$${Number(catalogue.packagePriceSgd).toFixed(2)}`,
   ])
 
-  // Escape leaves everything as it was, with focus back on the name.
+  // Escape leaves everything as it was, with focus back on Change.
   await page.keyboard.press('Escape')
   await expect(panel(page)).toHaveCount(0)
   await expect(name).toBeFocused()
@@ -157,6 +162,8 @@ test('PKG-131 an Admin moves a class to another package by keyboard alone, is to
 
   expect(await payingFor(hugo)).toMatchObject({ client_package_id: second, remaining: catalogue.packageCredits - 1 })
   // The row was read again without a reload, and the booking is as it was.
+  await page.keyboard.press('Escape')
+  await expect(details(page)).toHaveCount(0)
   await expect(rowOf(page, 'Hugo Ferreira').getByRole('cell', { name: String(catalogue.packageCredits - 1), exact: true })).toBeVisible()
   await expect(rowOf(page, 'Hugo Ferreira')).toHaveAttribute('data-status', 'booked')
 })
@@ -164,7 +171,7 @@ test('PKG-131 an Admin moves a class to another package by keyboard alone, is to
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true })
 
-  test('PKG-132 the package has a thumb’s reach of its own, the panel fits, and when someone else changes the package meanwhile it says so and starts again; an Instructor sees only the name', async ({
+  test('PKG-132 Change is a thumb’s size, the panel fits, and when someone else changes the package meanwhile it says so and starts again; an Instructor sees only the name', async ({
     page,
     browser,
   }) => {
@@ -175,16 +182,11 @@ test.describe('on a phone', () => {
     await holdAdminSession(page, admin)
     await openClassPage(page)
 
-    // The client's name is the line above: a tap on any of it is theirs, and the
-    // package answers for a thumb's height under its own.
-    const row = rowOf(page, 'Isolde Tan')
-    await packageOn(row).evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
-    const client = (await row.getByRole('link', { name: 'Isolde Tan', exact: true }).boundingBox())!
-    const pack = (await packageOn(row).boundingBox())!
-    const hitAt = (y: number) =>
-      page.evaluate(([x, at]) => document.elementFromPoint(x!, at!)?.closest('a, button')?.textContent, [pack.x + 20, y])
-    for (const y of [client.y + 1, client.y + client.height - 3]) expect(await hitAt(y)).toBe('Isolde Tan')
-    for (const y of [pack.y + 1, pack.y + 40]) expect(await hitAt(y)).toBe(catalogue.packageName)
+    await rowOf(page, 'Isolde Tan').getByRole('button', { name: 'Isolde Tan', exact: true }).tap()
+    await expect(details(page)).toContainText(catalogue.packageName)
+    const size = (await change(page).boundingBox())!
+    expect(size.width).toBeGreaterThanOrEqual(43.5)
+    expect(size.height).toBeGreaterThanOrEqual(43.5)
 
     const fits = async () => {
       const box = (await panel(page).boundingBox())!
@@ -193,7 +195,7 @@ test.describe('on a phone', () => {
       expect(box.y + box.height).toBeLessThanOrEqual(640)
       expect(await panel(page).evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     }
-    await packageOn(row).tap()
+    await change(page).tap()
     await fits()
     await panel(page).getByRole('button', { name: 'Change package' }).tap()
     // The whole line is the target, not the dot alone.
@@ -222,10 +224,10 @@ test.describe('on a phone', () => {
     try {
       const theirs = await instructor.newPage()
       await holdAdminSession(theirs, await staffHeaders(desk, 'instructor'))
-      await theirs.goto(`${urls.portal}/instructor/schedule/class/${classes.attendance.id}`)
-      await expect(rowOf(theirs, 'Isolde Tan')).toContainText(catalogue.packageName)
-      await expect(theirs.getByTestId('package-open')).toHaveCount(0)
-      await expect(theirs.getByRole('button', { name: /package for/ })).toHaveCount(0)
+      await theirs.goto(`${urls.portal}/instructor/schedule/class/${classes.attendance.id}?tab=attendance`)
+      await rowOf(theirs, 'Isolde Tan').getByRole('button', { name: 'Isolde Tan', exact: true }).click()
+      await expect(details(theirs)).toContainText(catalogue.packageName)
+      await expect(change(theirs)).toHaveCount(0)
     } finally {
       await instructor.close()
     }

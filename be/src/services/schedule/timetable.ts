@@ -19,6 +19,7 @@ import {
 import { computeEventState, type EventState } from '../policy/event-state'
 import { combinedInstructorIds } from './lineup'
 import { supportingInstructorsByClass } from './roster'
+import { bookedBySession } from '../bookings/attendance-table'
 import { attendanceCapacity, countSeatsByClass, SEAT_HOLDING_STATES, seatsOf, type SeatCounts } from '../bookings/seats'
 import { waitingCounts } from '../waitlist/line'
 import { now as clockNow } from '../../lib/clock'
@@ -54,6 +55,12 @@ export interface ScheduleEntryRow {
   seats: SeatCounts | null
   /** How many are in a class's waitlist; the timetable shows "+N waiting". Null for every other kind. */
   waiting: number | null
+  /**
+   * Members nobody has marked on a class or private session that has started: the
+   * timetable says "5 to mark". Null where there is nothing to mark yet or ever,
+   * and on a session its reader may not mark (`ListScheduleOptions.marksFor`).
+   */
+  toMark: number | null
   eventState: EventState
   dayIndex: number | null
   dayCount: number | null
@@ -84,6 +91,8 @@ interface ListScheduleOptions {
    * Entity's id is accepted: its past classes are still on the schedule.
    */
   entityId?: string
+  /** An Instructor's id: `toMark` is counted only on the sessions they lead, the ones they may mark. */
+  marksFor?: string
 }
 
 function firstNameOf(full: string): string {
@@ -96,6 +105,9 @@ export async function listSchedule(
 ): Promise<ScheduleEntryRow[]> {
   // Every entry's event state turns on this instant: the app's clock, never the wall's.
   const now = clockNow()
+  /** Whether members can be marked on it, by this reader: it has started, was not cancelled, and is theirs. */
+  const markable = (s: { startsAt: Date; lifecycle: string; instructorId: string }) =>
+    s.startsAt <= now && s.lifecycle === 'active' && (!opts.marksFor || s.instructorId === opts.marksFor)
   const out: ScheduleEntryRow[] = []
   const wantClass = !opts.type || opts.type === 'class'
   // Workshops no longer carry a class type, so a class-type filter excludes them entirely.
@@ -144,10 +156,11 @@ export async function listSchedule(
       .where(and(...conds))
 
     const ids = rows.map(r => r.id)
-    const [seatsByClass, waitingByClass, supportingByClass] = await Promise.all([
+    const [seatsByClass, waitingByClass, supportingByClass, toMark] = await Promise.all([
       countSeatsByClass(db, tenantId, ids),
       waitingCounts(tenantId, ids, clockNow()),
       supportingInstructorsByClass(tenantId, ids),
+      bookedBySession(tenantId, 'class', rows.filter(markable).map(r => r.id)),
     ])
 
     for (const r of rows) {
@@ -170,6 +183,7 @@ export async function listSchedule(
         bookedCount: seats.attending,
         seats,
         waiting: waitingByClass.get(r.id) ?? 0,
+        toMark: markable(r) ? (toMark.get(r.id) ?? 0) : null,
         eventState: computeEventState({
           startsAt: r.startsAt,
           endsAt: r.endsAt,
@@ -296,6 +310,7 @@ export async function listSchedule(
         bookedCount: bookedByWorkshop.get(r.workshopId) ?? 0,
         seats: null,
         waiting: null,
+        toMark: null,
         eventState: computeEventState({
           startsAt: r.startsAt,
           endsAt: r.endsAt,
@@ -369,7 +384,8 @@ export async function listSchedule(
           )
           .groupBy(bookings.ptSessionId)
       : []
-    const bookedBySession = new Map(bookedRows.map(r => [r.ptSessionId, r.cnt]))
+    const heldBySession = new Map(bookedRows.map(r => [r.ptSessionId, r.cnt]))
+    const toMark = await bookedBySession(tenantId, 'pt', rows.filter(markable).map(r => r.id))
     const namesBySession = new Map<string, string[]>()
     for (const r of clientLinks) {
       const list = namesBySession.get(r.ptSessionId) ?? []
@@ -395,9 +411,10 @@ export async function listSchedule(
         startsAt: r.startsAt.toISOString(),
         endsAt: r.endsAt.toISOString(),
         capacity: attendanceCapacity(r),
-        bookedCount: bookedBySession.get(r.id) ?? 0,
+        bookedCount: heldBySession.get(r.id) ?? 0,
         seats: null,
         waiting: null,
+        toMark: markable(r) ? (toMark.get(r.id) ?? 0) : null,
         eventState: computeEventState({
           startsAt: r.startsAt,
           endsAt: r.endsAt,
@@ -491,6 +508,7 @@ export async function listSchedule(
         bookedCount: null,
         seats: null,
         waiting: null,
+        toMark: null,
         eventState: computeEventState({
           startsAt: r.startsAt,
           endsAt: r.endsAt,

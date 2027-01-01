@@ -1,4 +1,5 @@
 import type { PtSessionDetail } from '../../services/schedule/detail'
+import { attendanceTableJson } from './attendance-view'
 
 /**
  * A private session as its detail page reads it: the Admin's
@@ -41,6 +42,7 @@ export function ptSessionDetailJson(d: PtSessionDetail, opts: { admin: boolean }
         ? { id: cl.package.id, name: cl.package.name, sessions_left: cl.package.sessionsLeft }
         : null,
     })),
+    attendance: attendanceTableJson(d.attendance),
     check_in_state: d.checkInState,
   }
 }

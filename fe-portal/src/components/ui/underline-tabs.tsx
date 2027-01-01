@@ -10,6 +10,8 @@ export interface UnderlineTabsProps<T extends string> {
   tabs: { value: T; label: string; count?: number }[];
   value: T;
   onChange: (value: T) => void;
+  /** On the row: `px-0` where the tabs stand on the page and not along a card. */
+  className?: string;
 }
 
 /** What ties a panel to its tab: spread on the element the tab shows. */
@@ -22,7 +24,7 @@ export function tabPanelProps(id: string, value: string) {
  * `Tabs` is the pill switch that stands on its own. One Tab stop: the arrow keys, Home and End move
  * between them, as a screen reader user expects of a tab list.
  */
-export function UnderlineTabs<T extends string>({ label, id, tabs, value, onChange }:UnderlineTabsProps<T>) {
+export function UnderlineTabs<T extends string>({ label, id, tabs, value, onChange, className }: UnderlineTabsProps<T>) {
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const at = tabs.findIndex((t) => t.value === value);
     const to =
@@ -45,7 +47,7 @@ export function UnderlineTabs<T extends string>({ label, id, tabs, value, onChan
       role="tablist"
       aria-label={label}
       onKeyDown={onKeyDown}
-      className="no-scrollbar flex gap-5 overflow-x-auto border-b border-border px-4 sm:px-5"
+      className={cn("no-scrollbar flex gap-5 overflow-x-auto border-b border-border px-4 sm:px-5", className)}
     >
       {tabs.map((t) => {
         const active = t.value === value;

@@ -27,6 +27,8 @@ export interface ApiScheduleEntry {
   booked_count: number | null;
   /** How many are in a class's waitlist; null for every other kind. */
   waiting?: number | null;
+  /** Members nobody has marked, on a class or private session that has started and this reader may mark. */
+  to_mark?: number | null;
   event_state: EventState;
   day_index: number | null;
   day_count: number | null;
@@ -58,6 +60,8 @@ export type ScheduleEntry =
       bookedCount: number;
       /** Members in the class's waitlist; the cell shows "+N waiting". */
       waiting: number;
+      /** Members left to mark; 0 where there are none, or none yet. */
+      toMark: number;
       eventState: EventState;
       raw: { id: string };
       seriesId: string | null;
@@ -92,6 +96,7 @@ export type ScheduleEntry =
       endsAt: string;
       capacity: number;
       bookedCount: number;
+      toMark: number;
       eventState: EventState;
       raw: { id: string };
     }
@@ -130,6 +135,7 @@ export function scheduleEntryFromApi(e: ApiScheduleEntry): ScheduleEntry {
       capacity: e.capacity ?? 0,
       bookedCount: e.booked_count ?? 0,
       waiting: e.waiting ?? 0,
+      toMark: e.to_mark ?? 0,
       eventState: e.event_state,
       raw: { id: e.id },
       seriesId: e.series_id ?? null,
@@ -185,7 +191,13 @@ export function scheduleEntryFromApi(e: ApiScheduleEntry): ScheduleEntry {
     endsAt: e.ends_at,
     capacity: e.capacity ?? 0,
     bookedCount: e.booked_count ?? 0,
+    toMark: e.to_mark ?? 0,
     eventState: e.event_state,
     raw: { id: e.id },
   };
+}
+
+/** "5 to mark", on an entry with members nobody has marked; null on any other, which keeps its count. */
+export function toMarkTag(e: ScheduleEntry): string | null {
+  return "toMark" in e && e.toMark > 0 ? `${e.toMark} to mark` : null;
 }
