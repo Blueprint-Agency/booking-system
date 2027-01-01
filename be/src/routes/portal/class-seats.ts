@@ -7,6 +7,7 @@ import {
 } from '../../services/bookings/book'
 import type { ClassDetail } from '../../services/schedule/detail'
 import type { ScheduleEntryRow } from '../../services/schedule/timetable'
+import { rosterPackageJson } from '../../services/bookings/roster-member'
 import { staffCancelPreviewJson } from '../../services/bookings/staff-cancel-preview'
 import { staffCancellationJson } from '../../services/bookings/cancellation-summary'
 
@@ -63,8 +64,11 @@ export function seatFields(e: ScheduleEntryRow) {
   }
 }
 
-/** A class detail's seat counts, its roster (each row tagged with its seat) and its waitlist. */
-export function classSeatsJson(d: ClassDetail) {
+/**
+ * A class detail's seat counts, its roster (each row tagged with its seat) and
+ * its waitlist. How to reach each attendee is the Admin's alone.
+ */
+export function classSeatsJson(d: ClassDetail, opts: { admin: boolean }) {
   return {
     booked_count: d.bookedCount,
     attendance_capacity: d.attendanceCapacity,
@@ -75,7 +79,9 @@ export function classSeatsJson(d: ClassDetail) {
     attendees: d.attendees.map(a => ({
       booking_id: a.bookingId,
       client: a.client,
+      ...(opts.admin ? { contact: a.contact } : {}),
       package_kind: a.packageKind,
+      package: rosterPackageJson(a.package),
       credits_used: a.creditsUsed,
       check_in_state: a.checkInState,
       code: a.code,

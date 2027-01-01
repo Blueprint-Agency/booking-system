@@ -23,6 +23,7 @@ import {
 import { Avatar, Badge, Button, EmptyState, Input, Label, PageHeader } from "@/components/ui";
 import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
 import { QrScanner } from "@/components/check-in/qr-scanner";
+import { RosterMemberDetails } from "@/components/check-in/roster-member-details";
 import { AddMember } from "@/components/schedule/add-member";
 import { ApiError } from "@/lib/api";
 import { offersAddMember } from "@/lib/class-seats";
@@ -1137,7 +1138,7 @@ function RosterRow({
       data-booking-code={row.code}
       data-check-in-state={state}
       aria-label={`${row.name}, ${row.code}`}
-      className={`flex items-center gap-3 px-4 py-3 transition-colors sm:px-5 ${
+      className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 transition-colors sm:px-5 ${
         state === "attended" ? "bg-sage/5" : ""
       }`}
     >
@@ -1224,6 +1225,14 @@ function RosterRow({
           </Button>
         </div>
       )}
+      {/* Under the name: in by the avatar and the gap beside it. */}
+      <RosterMemberDetails
+        pkg={row.package}
+        coveredBy={row.covered_by}
+        source={row.source}
+        contact={row.contact}
+        className="sm:pl-[calc(36px+0.75rem)]"
+      />
     </li>
   );
 }

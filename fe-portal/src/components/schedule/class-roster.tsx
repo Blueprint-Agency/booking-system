@@ -16,6 +16,7 @@ import { AddMember } from "@/components/schedule/add-member";
 import { CancelBookingDialog, type StaffCancelTarget } from "@/components/bookings/cancel-booking-dialog";
 import { NoShowDialog, UndoButton, type NoShowTarget } from "@/components/check-in/attendance-buttons";
 import { DeskLink } from "@/components/check-in/desk-link";
+import { RosterMemberDetails } from "@/components/check-in/roster-member-details";
 import { markRefusal, offersNoShow, undoMark } from "@/lib/attendance";
 import { useWorkspace } from "@/lib/workspace-context";
 import { seatTag, seatsSummary, sourceBadge, type ClassSeats, type StaffRole } from "@/lib/class-seats";
@@ -104,13 +105,6 @@ export function SeatStats({ seats }: { seats: ClassSeats & Pick<ClassWaitlist, "
     </>
   );
 }
-
-const PACKAGE_KIND_LABEL: Record<NonNullable<ScheduleClassAttendee["package_kind"]>, string> = {
-  credit_bundle: "Credit bundle",
-  unlimited: "Unlimited",
-  trial: "Trial pass",
-  pt: "PT",
-};
 
 /** The clock, read every half minute, so No-show appears once the class starts. */
 function useNow(): Date {
@@ -243,15 +237,7 @@ export function ClassRoster({
                       <Badge tone={a.seat === "overbook" ? "warning" : "neutral"}>{tag}</Badge>
                     )}
                   </div>
-                  <div className="text-xs text-muted">
-                    {a.source === "classpass"
-                      ? "Paid by ClassPass"
-                      : a.package_kind
-                        ? PACKAGE_KIND_LABEL[a.package_kind]
-                        : "—"}{" "}
-                    ·{" "}
-                    <span className="whitespace-nowrap font-mono">{a.code}</span>
-                  </div>
+                  <div className="whitespace-nowrap font-mono text-xs text-muted">{a.code}</div>
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-2">
                   {attended &&
@@ -309,6 +295,13 @@ export function ClassRoster({
                     </Button>
                   )}
                 </div>
+                {/* Under the name: in by the avatar and the gap beside it. */}
+                <RosterMemberDetails
+                  pkg={a.package}
+                  source={a.source}
+                  contact={a.contact}
+                  className="sm:pl-[calc(32px+0.75rem)]"
+                />
               </li>
             );
           })}

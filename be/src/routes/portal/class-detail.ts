@@ -7,8 +7,8 @@ import { classSeatsJson } from './class-seats'
  * `GET /portal/admin/schedule/classes/:id` and the Instructor's roster read of a
  * class they teach (`GET /portal/instructor/sessions/class/:id/roster`). The
  * Instructor's has none of what the Admin alone sees: the main instructor's id,
- * any pay, the supporting instructors, when and by whom it was scheduled, and
- * its series. As for a private session (`./pt-session-detail.ts`), a field added
+ * any pay, the supporting instructors, when and by whom it was scheduled, its
+ * series, and the members' phones and emails. As for a private session (`./pt-session-detail.ts`), a field added
  * to the detail is shown to Instructors by being added outside the Admin block.
  */
 export function classDetailJson(d: ClassDetail, opts: { admin: boolean }) {
@@ -49,7 +49,7 @@ export function classDetailJson(d: ClassDetail, opts: { admin: boolean }) {
           cancel_window_hours: null,
         }
       : {}),
-    ...classSeatsJson(d),
+    ...classSeatsJson(d, opts),
     check_in_state: d.checkInState,
     ...(opts.admin
       ? {

@@ -19,6 +19,7 @@ import {
   classPackages,
   ptPackages,
   ptRequests,
+  purchases,
   waitlistEntries,
 } from '../../db/schema'
 import type { BookingSeat, BookingSource, ClassDifficulty, ClientPackageKind } from '../../db/enums'
@@ -30,7 +31,17 @@ import { waitlistPanel, type WaitlistPanelRow } from '../waitlist/staff'
 import { packageEndedBy } from '../bookings/refund-outcome'
 import { staffCancelPreview,type StaffCancelPreview } from '../bookings/staff-cancel-preview'
 import { cancellationRecord, summarizeCancellation, type CancellationSummary } from '../bookings/cancellation-summary'
+import {
+  rosterContact,
+  rosterContactColumns,
+  rosterPackage,
+  rosterPackageColumns,
+  rosterPackageJoins,
+  type RosterContact,
+  type RosterPackage,
+} from '../bookings/roster-member'
 import { classCancelWindow } from '../policy/cancel-window'
+import { tenantTimezone } from '../tenants/tenants'
 import { now as clockNow } from '../../lib/clock'
 import { publicObjectUrl } from '../../lib/r2'
 import { nameRule, readClassRule, type NamedPackageRule } from './package-rules'
@@ -43,7 +54,11 @@ export interface NamedRef {
 export interface ClassAttendee {
   bookingId: string
   client: NamedRef & { photo_url: string | null }
+  /** How to reach them. For Admins only: the Instructor's read leaves it out. */
+  contact: RosterContact
   packageKind: ClientPackageKind | null
+  /** The package that paid, as it stands now; null when none did. */
+  package: RosterPackage | null
   creditsUsed: number
   checkInState: 'pending' | 'attended' | 'no_show' | 'n_a'
   code: string
@@ -159,8 +174,8 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
       clientId: bookings.clientId,
       clientName: clients.name,
       clientPhotoKey: clients.photoR2Key,
-      packageKind: clientPackages.kind,
-      packageName: classPackages.name,
+      contact: rosterContactColumns,
+      package: rosterPackageColumns,
       creditsUsed: bookings.creditsOrSessionsUsed,
       state: bookings.state,
       checkInState: bookings.checkInState,
@@ -171,9 +186,11 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
       promotedEntryId: waitlistEntries.id,
     })
     .from(bookings)
-    .innerJoin(clients, eq(clients.id, bookings.clientId))
-    .leftJoin(clientPackages, eq(clientPackages.id, bookings.clientPackageId))
-    .leftJoin(classPackages, eq(classPackages.id, clientPackages.sourceClassPackageId))
+    .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
+    .leftJoin(clientPackages, rosterPackageJoins.clientPackages)
+    .leftJoin(classPackages, rosterPackageJoins.classPackages)
+    .leftJoin(ptPackages, rosterPackageJoins.ptPackages)
+    .leftJoin(purchases, rosterPackageJoins.purchases)
     .leftJoin(
       waitlistEntries,
       and(eq(waitlistEntries.tenantId, bookings.tenantId), eq(waitlistEntries.bookingId, bookings.id)),
@@ -187,13 +204,16 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
     )
     .orderBy(bookings.bookedAt)
   const windowHours = await classCancelWindow(tenantId)
+  const timezone = await tenantTimezone(tenantId)
   const now = clockNow()
   const attendees: ClassAttendee[] = attendeeRows.map(r => {
     const checkInState = r.checkInState as ClassAttendee['checkInState']
     return {
       bookingId: r.bookingId,
       client: { id: r.clientId, name: r.clientName ?? 'Member', photo_url: publicObjectUrl(r.clientPhotoKey) },
-      packageKind: (r.packageKind as ClientPackageKind | null) ?? null,
+      contact: rosterContact(r.contact),
+      packageKind: r.package.kind,
+      package: rosterPackage(r.package, timezone, now),
       creditsUsed: r.creditsUsed ?? 0,
       checkInState,
       code: r.code,
@@ -206,8 +226,8 @@ export async function getClassDetail(tenantId: string, id: string): Promise<Clas
           state: r.state as 'confirmed' | 'no_show',
           checkInState,
           creditsUsed: r.creditsUsed,
-          packageName: r.packageName,
-          packageKind: r.packageKind,
+          packageName: r.package.classPackageName,
+          packageKind: r.package.kind,
           startsAt: row.startsAt,
           classMoved: r.classMovedAt !== null,
         },
