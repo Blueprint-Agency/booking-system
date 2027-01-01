@@ -59,7 +59,7 @@ export interface ListSession {
 const COLUMNS = cn(
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pl-4 pr-2",
   "md:@[640px]:grid-cols-[minmax(0,1.3fr)_96px_minmax(0,1.2fr)_88px_70px_118px] md:px-6",
-  "@[930px]:grid-cols-[minmax(0,1.3fr)_96px_minmax(0,1.1fr)_88px_72px_116px_minmax(0,1.25fr)] @[930px]:gap-x-4",
+  "@[930px]:grid-cols-[minmax(0,1.45fr)_96px_minmax(0,1fr)_88px_72px_116px_minmax(0,1.2fr)] @[930px]:gap-x-4",
 );
 /** Cells of their own only from the width named. */
 const WIDE = "hidden md:@[640px]:block";
