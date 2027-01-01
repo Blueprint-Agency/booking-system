@@ -8,10 +8,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Search, X } from "lucide-react";
 import { Button, Input, LoadFailure, SelectMenu } from "@/components/ui";
-import { payingPackageOptions } from "@/lib/select-menu";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
-import { memberSearchNotice, searchMembers, type MemberMatch, type StaffRole } from "@/lib/class-seats";
+import {
+  memberSearchNotice,
+  payingPackageOptions,
+  searchMembers,
+  type MemberMatch,
+  type StaffRole,
+} from "@/lib/class-seats";
 import { answeredElsewhere } from "@/lib/failed-read";
 import {
   fetchSeatCandidates,

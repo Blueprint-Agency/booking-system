@@ -11,6 +11,7 @@ import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
 import { NOT_ACCEPTED_COPY } from "@/lib/package-rule";
 import { formatDate } from "@/lib/formatters";
+import type { SelectMenuOption } from "@/lib/select-menu";
 import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 
 export type BookingSeat = "online" | "buffer" | "overbook";
@@ -182,6 +183,15 @@ export interface PackagePick {
   options: PackageOption[];
   defaultId: string;
 }
+
+/** The "Pay with" dropdown: a package that cannot pay stays in it, greyed over its reason. */
+export const payingPackageOptions = (packages: readonly PackageOption[]): SelectMenuOption[] =>
+  packages.map((p) => ({
+    value: p.id,
+    label: p.label,
+    disabled: p.disabled,
+    detail: (p.disabled && p.note) || undefined,
+  }));
 
 /** Why a greyed package can't pay, under its name in the select. */
 const REFUSAL_NOTE: Record<PackageRefusal, (p: StaffMemberPackage) => string> = {
