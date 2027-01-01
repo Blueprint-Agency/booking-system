@@ -62,7 +62,7 @@ test("PKG-130 a refusal says what happened in words, and whether to start again,
   const refused = (status: number, body: unknown) => changeFailure(new ApiError(status, body));
   assert.deepEqual(refused(409, { error: "booking_package_changed", message: "Close it and open it again." }), {
     kind: "changed",
-    message: "Someone else has changed the package for this class since you opened this.",
+    message: "The package for this class has changed since you opened this.",
   });
   // The server's own sentence, whatever the reason.
   for (const message of ["20 Group Classes can’t pay for this class: No credits left.", "This booking was cancelled, so the package that paid for it can’t be changed."]) {

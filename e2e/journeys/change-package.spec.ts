@@ -211,7 +211,7 @@ test.describe('on a phone', () => {
       reason: 'From the other desk',
     })
     await panel(page).getByTestId('package-change-confirm').tap()
-    await expect(panel(page).getByRole('alert')).toContainText('Someone else has changed the package')
+    await expect(panel(page).getByRole('alert')).toContainText('has changed since you opened this')
     await panel(page).getByRole('button', { name: 'See what pays now' }).tap()
     await expect(panel(page).getByRole('definition').first()).toHaveText(
       `${catalogue.packageCredits - 1} of ${catalogue.packageCredits}`,

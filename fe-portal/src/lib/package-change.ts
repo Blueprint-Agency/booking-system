@@ -133,7 +133,8 @@ export function changeFailure(err: unknown): ChangeFailure {
   }
   const code = refusalCode(err.body);
   if (code === ERROR_CODES.booking_package_changed) {
-    return { kind: "changed", message: "Someone else has changed the package for this class since you opened this." };
+    // Not "someone else": it can be this panel's own change, whose answer was lost on the way back.
+    return { kind: "changed", message: "The package for this class has changed since you opened this." };
   }
   if (code === ERROR_CODES.client_package_not_found) {
     return { kind: "refused", message: "That package is no longer on this client’s account. Choose another." };
