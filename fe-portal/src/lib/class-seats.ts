@@ -43,14 +43,6 @@ export function seatsSummary(c: ClassSeats): SeatsSummary {
   };
 }
 
-/** "9 of 20 places taken", for the line under a class's name. `over` when that is more than it holds. */
-export function placesTaken(c: Pick<ClassSeats, "attending" | "attendance_capacity">): { text: string; over: boolean } {
-  return {
-    text: `${c.attending} of ${c.attendance_capacity} places taken`,
-    over: c.attending > c.attendance_capacity,
-  };
-}
-
 /**
  * How many bookings cancelling the class would end. A no-show stands as it is —
  * their seat still counts as booked, but the cancel neither ends nor returns it.

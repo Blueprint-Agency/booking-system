@@ -119,40 +119,9 @@ export function parseDeskParams(search: string | URLSearchParams): DeskParams {
   return { date, session };
 }
 
-/** Whether the address names the scan screen (`&view=scan`). Anything else is the attendance list. */
+/** Whether the address opens the scan panel (`&view=scan`). */
 export function isScanView(search: string | URLSearchParams): boolean {
   return (typeof search === "string" ? new URLSearchParams(search) : search).get("view") === "scan";
-}
-
-/**
- * The desk's own link: no query for today, else the day and the session.
- * `scan` opens the scan screen over it. `location` is the shell's to read,
- * which switches to it and drops it.
- */
-export function deskHref(
-  path: string,
-  { date, session, scan, location }: Partial<DeskParams> & { scan?: boolean; location?: string | null },
-): string {
-  const q = [
-    date ? `date=${date}` : "",
-    session ? `session=${session}` : "",
-    scan ? "view=scan" : "",
-    location ? `location=${location}` : "",
-  ]
-    .filter(Boolean)
-    .join("&");
-  return q ? `${path}?${q}` : path;
-}
-
-export type SessionPhase = "not_open" | "open" | "ongoing" | "ended";
-
-/** Where a session stands against the clock, for its badge. */
-export function sessionPhase(s: CheckInSession, now: Date): SessionPhase {
-  const t = now.getTime();
-  if (t >= new Date(s.ends_at).getTime()) return "ended";
-  if (t >= new Date(s.starts_at).getTime()) return "ongoing";
-  if (t >= new Date(s.check_in_opens_at).getTime()) return "open";
-  return "not_open";
 }
 
 /**
@@ -218,20 +187,6 @@ export function createScanGate(quietMs = RESCAN_QUIET_MS) {
   };
 }
 
-/** How many a session expects: everyone who still holds a place, a no-show's included. A late cancel gave theirs up. */
-export function expectedCount({ attendance: { totals } }: Pick<CheckInSession, "attendance">): number {
-  return totals.booked + totals.attended + totals.no_show;
-}
-
-/**
- * Members nobody has decided on a session that has started, for the class
- * strip's "2 of 6 not marked". A no-show is a mark; before the start there is
- * nothing to have missed.
- */
-export function notMarkedCount(s: Pick<CheckInSession, "starts_at" | "attendance">, now: Date): number {
-  return now.getTime() < new Date(s.starts_at).getTime() ? 0 : s.attendance.totals.booked;
-}
-
 /** Where a session is: its room, and its location where the studio has more than one or no room is set. */
 export function sessionPlace(
   s: { room: { name: string } | null; location: { name: string } | null },
@@ -240,39 +195,16 @@ export function sessionPlace(
   return [s.room?.name, manyLocations || !s.room ? s.location?.name : null].filter(Boolean).join(", ") || null;
 }
 
-/** A class card's second line. `todo` is what someone still has to do. */
-export interface SessionCardLine {
-  text: string;
-  todo: boolean;
-}
-
 /**
- * What a class card says under its time and name: when attendance opens, how
- * many have come while members are still arriving, and once it has started
- * whether anyone is left to mark.
- */
-export function sessionCardLine(timezone: string, s: CheckInSession, now: Date): SessionCardLine {
-  const expected = expectedCount(s);
-  const phase = sessionPhase(s, now);
-  const quiet = (text: string) => ({ text, todo: false });
-  if (phase === "not_open") {
-    return quiet(`Opens ${formatTime(timezone, s.check_in_opens_at)}, ${expected > 0 ? `${expected} booked` : "no bookings"}`);
-  }
-  if (expected === 0) return quiet("No bookings");
-  if (phase === "open") return quiet(`${s.attendance.totals.attended} of ${expected} attended`);
-  const left = notMarkedCount(s, now);
-  return left > 0 ? { text: `${left} not marked`, todo: true } : quiet("All marked");
-}
-
-/**
- * What tells a card from the others when its time and name may not: the teacher
- * while another session runs at the same time, and the location on a day that
+ * What tells a session from the others when its time and name may not: the
+ * teacher while another runs at the same time, and the location on a day that
  * spans more than one. Null when neither is needed.
  */
-export function sessionCardPlace(s: CheckInSession, day: readonly CheckInSession[]): string | null {
+export function toldApartBy(s: CheckInSession, day: readonly CheckInSession[]): string | null {
   const from = (x: CheckInSession) => new Date(x.starts_at).getTime();
   const to = (x: CheckInSession) => new Date(x.ends_at).getTime();
-  const sharesItsTime = day.some((o) => sessionKey(o) !== sessionKey(s) && from(o) < to(s) && from(s) < to(o));
+  // A teacher on both tells neither from the other.
+  const sharesItsTime = day.some((o) => o.instructor?.id !== s.instructor?.id && from(o) < to(s) && from(s) < to(o));
   const manyLocations = new Set(day.map((o) => o.location?.id ?? "")).size > 1;
   return (
     [sharesItsTime ? s.instructor?.name : null, manyLocations ? s.location?.name : null].filter(Boolean).join(", ") || null

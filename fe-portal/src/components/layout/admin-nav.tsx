@@ -1,6 +1,7 @@
 "use client";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
+import { Menu } from "lucide-react";
 import { StudioMark } from "@/components/brand/studio-mark";
 import { useAttention } from "@/components/attention/attention-provider";
 import { runsStudio, visibleToRole } from "@/lib/staff-role";
@@ -18,6 +19,7 @@ import {
   type NavPlace,
 } from "./nav-items";
 import { SidebarBrand, SidebarFrame, SidebarGroup, SidebarLink } from "./sidebar";
+import { TabBar, TabBarItem } from "./tab-bar";
 import { WorkspaceSwitcher } from "./workspace-switcher";
 
 function NavBrand() {
@@ -124,11 +126,42 @@ export function AdminNav() {
   );
 }
 
-export function AdminMobileNavTrigger() {
+/** The pages with a tab of their own on a phone: the two an admin is in and out of all day. */
+const TABS = NAV_ITEMS.filter((item) => item.href === "/admin/schedule" || item.href === "/admin/check-in");
+
+/**
+ * Below `lg`, where there is no sidebar: Schedule and Attendance along the
+ * bottom, and More, which opens the whole menu. What waits on the pages in it
+ * is counted on More, so a closed menu hides no work.
+ */
+export function AdminTabBar() {
   const pathname = usePathname() ?? "";
+  const { role } = useWorkspace();
+  const { byGroup } = useAttention();
+  const counts: NavCounts = runsStudio(role) ? byGroup : {};
+  const rest = NAV_ITEMS.filter((item) => !TABS.includes(item) && visibleToRole(item, role));
+  const onATab = TABS.some((item) => isCurrent(item, pathname));
   return (
-    <MobileNavDrawer brand={<NavBrand />} top={<WorkspaceSwitcher placement="sidebar" />}>
-      {(close) => <NavContent pathname={pathname} onNavigate={close} />}
-    </MobileNavDrawer>
+    <TabBar>
+      {TABS.map((item) => (
+        <TabBarItem
+          key={item.href}
+          href={item.href}
+          label={item.label}
+          icon={item.icon!}
+          active={isCurrent(item, pathname)}
+          waiting={waitingIn([item], counts)}
+        />
+      ))}
+      <MobileNavDrawer
+        brand={<NavBrand />}
+        top={<WorkspaceSwitcher placement="sidebar" />}
+        trigger={(open, expanded) => (
+          <TabBarItem label="More" icon={Menu} active={!onATab} waiting={waitingIn(rest, counts)} onOpen={open} expanded={expanded} />
+        )}
+      >
+        {(close) => <NavContent pathname={pathname} onNavigate={close} />}
+      </MobileNavDrawer>
+    </TabBar>
   );
 }

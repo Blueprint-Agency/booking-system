@@ -40,7 +40,7 @@ export function StatusMenu({
   const label = STATUS_LABEL[row.status];
   const options = statusMenuOptions(row, unit, timezone);
   const tone = STATUS_TONE[row.status];
-  if (options.length === 0) return <span className={cn("inline-flex min-h-[34px] items-center font-semibold", tone)}>{label}</span>;
+  if (options.length === 0) return <span className={cn("inline-flex min-h-[44px] items-center font-semibold", tone)}>{label}</span>;
   return (
     <SelectMenu
       // What it says now comes first, so it can be asked for by the word on it.
@@ -60,7 +60,9 @@ export function StatusMenu({
           {busy && <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin text-muted" />}
         </span>
       }
-      triggerClassName="min-h-[34px] gap-1 rounded-md px-2.5 py-1 text-[13px] max-md:min-h-[34px] max-md:text-[13px] @max-[600px]:min-h-[44px]"
+      // The word and its arrow, with no box until it is pointed at or open.
+      className="w-fit"
+      triggerClassName="min-h-[44px] gap-1 rounded-md border-0 bg-transparent px-2 py-1 text-[14px] hover:bg-paper aria-expanded:bg-paper max-md:text-[15px]"
     />
   );
 }

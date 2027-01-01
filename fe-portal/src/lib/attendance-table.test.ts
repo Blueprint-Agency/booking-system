@@ -8,16 +8,21 @@ import {
   choiceDetail,
   confirmCopy,
   fetchBookingHistory,
-  filterTabs,
-  heldByFilter,
+  filterPills,
   historyLine,
   historyTitle,
+  keepOrder,
   methodLabel,
+  pageOf,
   rowMatches,
+  rowsUnder,
   sortRows,
   updatedByParts,
   updatedByText,
+  updatedHow,
+  type AttendanceFilter,
   type AttendanceRow,
+  type AttendanceTable,
   type BookingStatus,
   type StatusChange,
   type StatusChoice,
@@ -63,18 +68,22 @@ const row = (name: string, status: BookingStatus, over: Partial<AttendanceRow> =
   ...over,
 });
 
-test("CHK-80 each choice says what it does with the place and the credit", () => {
-  assert.equal(choiceDetail(choice("no_show"), "credit"), "Credit stays used");
-  assert.equal(choiceDetail(choice("late_cancel", { frees_place: true }), "credit"), "Frees the place, credit stays used");
+test("CHK-80 each choice says what it does with the credit", () => {
+  assert.equal(choiceDetail(choice("no_show"), "credit"), "Credit used");
+  assert.equal(choiceDetail(choice("late_cancel", { frees_place: true }), "credit"), "Credit used");
   const returned = { credit: "returned", frees_place: true } as const;
-  assert.equal(choiceDetail(choice("cancelled", returned), "credit"), "Frees the place, credit returned");
-  assert.equal(choiceDetail(choice("cancelled", { ...returned, credits: 2 }), "credit"), "Frees the place, credits returned");
+  assert.equal(choiceDetail(choice("cancelled", returned), "credit"), "Credit returned");
+  assert.equal(choiceDetail(choice("cancelled", { ...returned, credits: 2 }), "credit"), "2 credits returned");
   assert.equal(
     choiceDetail(choice("cancelled", { ...returned, package_ended: true }), "credit"),
-    "Frees the place, credit returned, but the package has ended",
+    "Credit returned, but the package has ended",
   );
-  assert.equal(choiceDetail(choice("no_show", { credit: "none", credits: 0 }), "credit"), "No credit was spent");
-  assert.equal(choiceDetail(choice("no_show", { credits: 2 }), "session"), "Sessions stay used");
+  assert.equal(choiceDetail(choice("no_show", { credit: "none", credits: 0 }), "credit"), "No credit spent");
+  assert.equal(choiceDetail(choice("no_show"), "session"), "Session used");
+  assert.equal(choiceDetail(choice("no_show", { credits: 2 }), "session"), "2 sessions used");
+  // Coming, and taking a mark back, move nothing.
+  assert.equal(choiceDetail(choice("attended"), "credit"), undefined);
+  assert.equal(choiceDetail(choice("booked"), "credit"), undefined);
 });
 
 test("CHK-81 what can't be chosen yet says why", () => {
@@ -147,41 +156,72 @@ test("CHK-84 the history says from what to what, how, who and when", () => {
   );
 });
 
-test("CHK-87 by name or in attended order, late cancels last either way", () => {
+test("CHK-87, CHK-95 by any column, up or down, late cancels last either way and nothing to say after the rest", () => {
+  const pkg = (name: string, remaining: number | null, expires_at: string | null) =>
+    ({ name, remaining, expires_at }) as AttendanceRow["package"];
   const rows = [
-    row("Zed", "attended", { attended_at: "2026-12-31T05:20:00.000Z" }),
-    row("Amy", "late_cancel"),
+    row("Zed", "attended", { change: change({ at: "2026-12-31T05:20:00.000Z" }), package: pkg("Ten", 4, "2027-02-01T00:00:00.000Z") }),
+    row("Amy", "late_cancel", { change: change({ at: "2026-12-31T01:00:00.000Z" }), package: pkg("Ten", 9, "2027-01-02T00:00:00.000Z") }),
     row("Bob", "booked"),
-    row("Cat", "attended", { attended_at: "2026-12-31T05:25:00.000Z" }),
-    row("Dan", "no_show"),
-    // Attended, and nothing recorded when.
-    row("Eve", "attended"),
+    row("Cat", "attended", { change: change({ at: "2026-12-31T05:25:00.000Z" }), package: pkg("Unlimited", null, "2027-01-04T00:00:00.000Z") }),
+    row("Dan", "no_show", { package: pkg("Five", 0, null) }),
   ];
-  const names = (sort: "name" | "attended") => sortRows(rows, sort).map((r) => r.name);
-  assert.deepEqual(names("name"), ["Bob", "Cat", "Dan", "Eve", "Zed", "Amy"]);
-  assert.deepEqual(names("attended"), ["Zed", "Cat", "Eve", "Bob", "Dan", "Amy"]);
+  const names = (sort: Parameters<typeof sortRows>[1], down?: boolean) => sortRows(rows, sort, down).map((r) => r.name);
+  assert.deepEqual(names("name"), ["Bob", "Cat", "Dan", "Zed", "Amy"]);
+  assert.deepEqual(names("name", true), ["Zed", "Dan", "Cat", "Bob", "Amy"]);
+  assert.deepEqual(names("updated"), ["Zed", "Cat", "Bob", "Dan", "Amy"]);
+  assert.deepEqual(names("updated", true), ["Cat", "Zed", "Bob", "Dan", "Amy"]);
+  assert.deepEqual(names("expires"), ["Cat", "Zed", "Bob", "Dan", "Amy"]);
+  assert.deepEqual(names("left"), ["Dan", "Zed", "Cat", "Bob", "Amy"], "unlimited is the most there is");
+  assert.deepEqual(names("package"), ["Dan", "Zed", "Cat", "Bob", "Amy"]);
+  assert.deepEqual(names("status"), ["Bob", "Cat", "Zed", "Dan", "Amy"]);
   assert.equal(rows[0].name, "Zed", "the rows it was given are left as they were");
 });
 
-test("CHK-94 the totals are what the table can be narrowed to, and All counts every row", () => {
-  const rows = [row("Amy", "booked"), row("Bob", "attended"), row("Cat", "late_cancel")];
-  const totals = { booked: 1, attended: 1, no_show: 0, late_cancel: 1 };
-  assert.deepEqual(
-    filterTabs({ rows, totals }).map((t) => `${t.label} ${t.count}`),
-    ["All 3", "Booked 1", "Attended 1", "No-show 0", "Late cancel 1"],
+const listOf = (rows: AttendanceRow[], cancelled: AttendanceRow[] = []): AttendanceTable => {
+  const n = (s: BookingStatus) => rows.filter((r) => r.status === s).length;
+  return { totals: { booked: n("booked"), attended: n("attended"), no_show: n("no_show"), late_cancel: n("late_cancel") }, rows, cancelled };
+};
+
+test("CHK-94 a filter for each status somebody has, and for cancelled bookings and the waitlist; an empty one only while it is chosen", () => {
+  const list = listOf(
+    [row("Amy", "booked"), row("Bob", "attended"), row("Cat", "late_cancel")],
+    // Dan is booked on again, so his older late cancel is under Cancelled.
+    [row("Eve", "cancelled"), row("Dan", "late_cancel")],
   );
+  const pills = (waiting: number, chosen: AttendanceFilter) => filterPills(list, waiting, chosen).map((f) => `${f.label} ${f.count}`);
+  assert.deepEqual(pills(0, "all"), ["All 3", "Booked 1", "Attended 1", "Late cancel 1", "Cancelled 2"]);
+  assert.deepEqual(pills(2, "no_show"), ["All 3", "Booked 1", "Attended 1", "No-show 0", "Late cancel 1", "Cancelled 2", "Waitlist 2"]);
+  assert.deepEqual(filterPills(listOf([]), 0, "waitlist").map((f) => f.value), ["all", "waitlist"]);
+  assert.deepEqual(rowsUnder(list, "late_cancel").map((r) => r.name), ["Cat"]);
+  assert.deepEqual(rowsUnder(list, "cancelled").map((r) => r.name), ["Eve", "Dan"]);
 });
 
-test("CHK-94 a row that changes while a filter is on stays until the filter is pressed again", () => {
-  const before = heldByFilter([row("Amy", "booked"), row("Bob", "booked"), row("Cat", "attended")], "booked", new Set());
-  assert.deepEqual([...before], ["Amy", "Bob"]);
-  // Amy is marked attended, and someone new is booked on.
-  const now = [row("Amy", "attended"), row("Bob", "booked"), row("Cat", "attended"), row("Dan", "booked")];
-  assert.deepEqual([...heldByFilter(now, "booked", before)], ["Amy", "Bob", "Dan"]);
-  // Pressed again, it starts from nobody.
-  assert.deepEqual([...heldByFilter(now, "booked", new Set())], ["Bob", "Dan"]);
-  // Nothing new: the same set, so the page does not draw itself again.
-  assert.equal(heldByFilter([row("Amy", "attended"), row("Bob", "booked")], "booked", before), before);
+test("CHK-94 a list that changes keeps everyone where they are, and puts anyone new in their place", () => {
+  const here = (...gone: string[]) => (id: string) => !gone.includes(id);
+  const before = keepOrder(null, ["Amy", "Bob", "Cat"], here());
+  assert.deepEqual(before, ["Amy", "Bob", "Cat"]);
+  // Amy is no longer under the filter, and Bea has joined it.
+  const now = keepOrder(before, ["Bea", "Bob", "Cat"], here());
+  assert.deepEqual(now, ["Bea", "Amy", "Bob", "Cat"]);
+  assert.deepEqual(keepOrder(now, ["Bea", "Bob", "Zoe"], here("Cat")), ["Bea", "Amy", "Bob", "Zoe"]);
+  // Nothing new: the very same list, so the page does not draw itself again.
+  assert.equal(keepOrder(before, ["Bob", "Cat"], here()), before);
+  // The filter pressed again starts afresh.
+  assert.deepEqual(keepOrder(null, ["Bob", "Cat"], here()), ["Bob", "Cat"]);
+});
+
+test("CHK-100 pages of ten say which rows they hold, and a page past the end is the last", () => {
+  const people = Array.from({ length: 15 }, (_, i) => i + 1);
+  const at = (page: number, items = people) => {
+    const p = pageOf(items, page);
+    return [p.items.length, `${p.from}–${p.to}`, p.page, p.pages];
+  };
+  assert.deepEqual(at(0), [10, "1–10", 0, 2]);
+  assert.deepEqual(at(1), [5, "11–15", 1, 2]);
+  assert.deepEqual(at(7), [5, "11–15", 1, 2]);
+  assert.deepEqual(at(0, people.slice(0, 10)), [10, "1–10", 0, 1]);
+  assert.equal(pageOf([], 0).pages, 1);
 });
 
 test("who changed it and when are told apart, so a long name can be cut and the time never is", () => {
@@ -189,6 +229,13 @@ test("who changed it and when are told apart, so a long name can be cut and the 
   assert.deepEqual(updatedByParts(ZONE, change({ at: "2027-01-01T05:22:00.000Z" }), CLASS_AT), { who: "Mei", when: "1 Jan, 1:22pm" });
   assert.deepEqual(updatedByParts(ZONE, change({ by: null, staff_name: null }), CLASS_AT), { who: null, when: "1:22pm" });
   assert.deepEqual(updatedByParts(ZONE, null, CLASS_AT), { who: null, when: null });
+});
+
+test("the details panel says how a status came about in one line", () => {
+  assert.equal(updatedHow(ZONE, change(), CLASS_AT), "QR scan, Mei, 1:22pm");
+  assert.equal(updatedHow(ZONE, change({ method: null }), CLASS_AT), "Mei, 1:22pm");
+  assert.equal(updatedHow(ZONE, change({ method: "system", by: null, staff_name: null, at: null }), CLASS_AT), "System");
+  assert.equal(updatedHow(ZONE, null, CLASS_AT), "–");
 });
 
 test("the search finds part of a name or the booking code, ignoring case", () => {

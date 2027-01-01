@@ -1,16 +1,15 @@
 "use client";
-// A private session's members on its detail page. Every session lists
-// who is on it, their attendance and the package paying their seat. A manual one
-// (staff put it on with no member request) is also managed here while it is to
-// come: remove one member (refunded on their own package, the others stay),
-// fill a free seat through the same package pick and Add anyway band as Add
-// manually, and — an Admin's alone — change the type, a downgrade confirming
-// who leaves and an upgrade asking for the partner through that same row.
+// Who is on a manual private session (staff put it on with no member request),
+// changed from its Details while it is to come: remove one member (refunded on
+// their own package, the others stay), fill a free seat through the same
+// package pick and Add anyway band as Add manually, and — an Admin's alone —
+// change the type, a downgrade confirming who leaves and an upgrade asking for
+// the partner through that same row. Any other session has nothing to change
+// here, and nothing is drawn: who is on it is its Attendance tab's.
 
 import { useState } from "react";
-import { Link } from "@/components/ui/link";
 import { Loader2, Plus, UserMinus } from "lucide-react";
-import { Badge, Button } from "@/components/ui";
+import { Button } from "@/components/ui";
 import { AddSeatForm } from "@/components/schedule/pt-seat";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -81,7 +80,7 @@ export function PtSessionMembers({
   }
 
   const retypeControl =
-    role === "admin" && editable && !upgrading ? (
+    role === "admin" && !upgrading ? (
       data.session_type === "2on1" ? (
         // Giving a session back by changing its type is refused from the start,
         // as a cancel is: offered only while Cancel session is.
@@ -107,6 +106,7 @@ export function PtSessionMembers({
       )
     ) : null;
 
+  if (!editable) return null;
   return (
     <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -122,38 +122,22 @@ export function PtSessionMembers({
         <ul className="divide-y divide-border">
           {data.clients.map((cl) => (
             <li key={cl.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2.5 text-sm">
-              <div className="min-w-0 flex-1">
-                {role === "admin" ? (
-                  <Link href={`/admin/customers/${cl.id}`} className="tap-area text-ink hover:text-accent">
-                    {cl.name}
-                  </Link>
-                ) : (
-                  <span className="text-ink">{cl.name}</span>
-                )}
-                <div className="break-words text-xs text-muted">
-                  {cl.code && <span className="whitespace-nowrap">Code {cl.code}</span>}
-                  {cl.code && paidFrom(cl) && " · "}
-                  {paidFrom(cl)}
-                </div>
-              </div>
-              <div className="ml-auto flex shrink-0 items-center gap-2">
-                <PtCheckInBadge state={cl.check_in_state} upcoming={state === "scheduled"} />
-                {/* The last member off is a cancel, not a removal: use Cancel session. */}
-                {editable && canCancelSession(data) && data.clients.length > 1 && cl.check_in_state !== "attended" && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-10 text-error hover:text-error sm:h-8"
-                    onClick={() => remove(cl)}
-                    disabled={busy !== null}
-                    aria-label={`Remove ${cl.name}`}
-                  >
-                    {busy === cl.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserMinus className="h-4 w-4" />}
-                    Remove
-                  </Button>
-                )}
-              </div>
+              <span className="min-w-0 flex-1 break-words text-ink">{cl.name}</span>
+              {/* The last member off is a cancel, not a removal: use Cancel session. */}
+              {canCancelSession(data) && data.clients.length > 1 && cl.check_in_state !== "attended" && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto h-10 text-error hover:text-error sm:h-8"
+                  onClick={() => remove(cl)}
+                  disabled={busy !== null}
+                  aria-label={`Remove ${cl.name}`}
+                >
+                  {busy === cl.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserMinus className="h-4 w-4" />}
+                  Remove
+                </Button>
+              )}
             </li>
           ))}
         </ul>
@@ -186,7 +170,7 @@ export function PtSessionMembers({
         </div>
       )}
 
-      {editable && !upgrading && canAddMember(data) && api && (
+      {!upgrading && canAddMember(data) && api && (
         <div className="mt-4">
           {adding ? (
             <AddSeatForm
@@ -220,19 +204,4 @@ export function PtSessionMembers({
       )}
     </section>
   );
-}
-
-function paidFrom(cl: SchedulePtAttendee): string | null {
-  if (!cl.package) return null;
-  const left = cl.package.sessions_left;
-  return `Paid from ${cl.package.name ?? "PT package"}${
-    left === null ? "" : ` · ${left} ${left === 1 ? "session" : "sessions"} left`
-  }`;
-}
-
-function PtCheckInBadge({ state, upcoming }: { state: SchedulePtAttendee["check_in_state"]; upcoming: boolean }) {
-  if (state === "attended") return <Badge tone="sage">Attended</Badge>;
-  if (state === "no_show") return <Badge tone="error">No-show</Badge>;
-  if (state === "pending") return <Badge tone="neutral">{upcoming ? "Booked" : "Not marked"}</Badge>;
-  return null;
 }

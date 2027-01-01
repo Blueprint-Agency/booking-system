@@ -8,7 +8,6 @@ import {
   memberSearchNotice,
   offersAddMember,
   packagePick,
-  placesTaken,
   seatTag,
   seatsSummary,
   sourceBadge,
@@ -42,11 +41,6 @@ test("the session stats read people over attendance capacity, and the seats by k
 
 test("an overbooked class says how many", () => {
   assert.strictEqual(seatsSummary({ ...CLASS, overbook_used: 2, attending: 10 }).overbooked, "2 overbooked");
-});
-
-test("the line under a class's name says how many places are taken, and when that is too many", () => {
-  assert.deepStrictEqual(placesTaken(CLASS), { text: "8 of 16 places taken", over: false });
-  assert.deepStrictEqual(placesTaken({ ...CLASS, attending: 17 }), { text: "17 of 16 places taken", over: true });
 });
 
 test("SEAT-07 cancelling a class counts everyone booked but the no-shows, whose bookings it leaves", () => {

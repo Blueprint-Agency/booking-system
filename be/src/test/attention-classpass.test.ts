@@ -344,7 +344,7 @@ describe('Staff attention: ClassPass', { skip: integrationTestsEnabled ? false :
     assert.equal(item.kind, 'classpass_overbooked')
     assert.match(item.title, /^atncp-.+ Hatha overbooked by 2$/)
     assert.match(item.detail, /^\w{3} \d{1,2} \w{3}, \d{1,2}:\d{2} [ap]m · expect 4$/)
-    assert.equal(item.href, `/admin/schedule/class/${classId}?location=${studio.locationId}`)
+    assert.equal(item.href, `/admin/schedule/class/${classId}?tab=attendance&location=${studio.locationId}`)
     assert.deepEqual(item.location, { id: studio.locationId, name: `${studio.slug} Studio` })
 
     await harness.db.update(schema.bookings).set({ state: 'cancelled' }).where(eq(schema.bookings.id, extra1))

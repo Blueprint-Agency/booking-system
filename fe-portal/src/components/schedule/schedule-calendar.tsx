@@ -9,6 +9,7 @@ import { localDay } from "@/lib/local-day";
 import { minutesFromMidnight, startsOnDay, type GridView } from "@/lib/schedule-grid";
 import { laterToday, openingMinute } from "@/lib/schedule-opening";
 import { addDays, isoWeekday, localDate, startOfMonth, startOfWeek } from "@/lib/studio-time";
+import { toMarkTag } from "@/lib/schedule-entry";
 import type { ScheduleEntry } from "@/lib/use-schedule";
 import type { Slot } from "@/lib/schedule";
 import { waitingTag } from "@/lib/class-waitlist";
@@ -562,7 +563,8 @@ function MonthView({
                       {e.kind === "class" && e.seriesId && <SeriesMark />}
                     </>
                   );
-                  const title = `${formatTime(timezone, e.startsAt)} · ${e.label}`;
+                  // No room on the chip, so how many are left to mark is in its tooltip.
+                  const title = [formatTime(timezone, e.startsAt), e.label, toMarkTag(e)].filter(Boolean).join(" · ");
                   return (
                     <li key={`${e.kind}-${e.id}`}>
                       {href ? (
@@ -938,7 +940,9 @@ function EventBlock({
     href && "transition-all duration-150 hover:z-20 hover:-translate-y-px hover:shadow-hover",
     kindClasses(entry)
   );
-  const title = `${formatTime(timezone, entry.startsAt)}–${formatTime(timezone, entry.endsAt)} · ${entry.label}${tooltipInstructor}`;
+  // In the tooltip too: a block too short for its last row drops it.
+  const toMark = toMarkTag(entry);
+  const title = `${formatTime(timezone, entry.startsAt)}–${formatTime(timezone, entry.endsAt)} · ${entry.label}${tooltipInstructor}${toMark ? ` · ${toMark}` : ""}`;
 
   const body = (
     <>
@@ -997,7 +1001,8 @@ function EventBlock({
               </span>
             )}
           </span>
-          {entry.capacity !== null && entry.bookedCount !== null && (
+          {toMark && <span className="shrink-0 text-[11px] font-bold tabular-nums text-warning-ink">{toMark}</span>}
+          {!toMark && entry.capacity !== null && entry.bookedCount !== null && (
             <span className="shrink-0 rounded bg-ink/[0.07] px-1 text-[11px] font-bold tabular-nums text-ink/75">
               {entry.bookedCount}/{entry.capacity}
             </span>

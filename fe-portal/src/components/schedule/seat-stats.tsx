@@ -1,13 +1,7 @@
 "use client";
-// The class page's seats and its attendance table, shared by the admin and
-// instructor portals (spec-waitlist.md §10). The table is the Attendance page's
-// own (components/attendance); everything that differs between the two roles is
-// the `role` prop and what the server sends each.
+// A class's seats on its page's Details, in both portals (spec-waitlist.md §10).
 
-import { useState } from "react";
-import { AttendanceTable } from "@/components/attendance/attendance-table";
-import type { AttendanceTable as AttendanceTableData } from "@/lib/attendance-table";
-import { seatsSummary, type ClassSeats, type StaffRole } from "@/lib/class-seats";
+import { seatsSummary, type ClassSeats } from "@/lib/class-seats";
 import { waitlistStat, type ClassWaitlist } from "@/lib/class-waitlist";
 
 export function Stat({
@@ -88,62 +82,5 @@ export function SeatStats({ seats }: { seats: ClassSeats & Pick<ClassWaitlist, "
         sub={noLine ? "no waitlist on this class" : "waiting / places"}
       />
     </>
-  );
-}
-
-export function ClassRoster({
-  role,
-  data,
-  canAdd,
-  onChanged,
-}: {
-  role: StaffRole;
-  data: {
-    id: string;
-    lifecycle: "active" | "cancelled";
-    starts_at: string;
-    ends_at: string;
-    class_type: { name: string } | null;
-    instructor: { name: string } | null;
-    location: { id: string; name: string } | null;
-    room: { name: string } | null;
-    attendance: AttendanceTableData;
-  };
-  /** Whether Add member is offered (`offersAddMember`): on any class but a cancelled one, started or not. */
-  canAdd: boolean;
-  /**
-   * A booking was added or changed, or a change to one was refused as out of
-   * date: re-read the class in place, so the seats and the table agree.
-   */
-  onChanged: () => void;
-}) {
-  // A change answers with the table as it now is: shown until the class itself
-  // has been read again, so the row moves at once.
-  const [answered, setAnswered] = useState<{ over: AttendanceTableData; table: AttendanceTableData } | null>(null);
-  const table = answered?.over === data.attendance ? answered.table : data.attendance;
-  const cancelled = data.lifecycle === "cancelled";
-  return (
-    <AttendanceTable
-      role={role}
-      session={{
-        kind: "class",
-        id: data.id,
-        name: data.class_type?.name ?? "Class",
-        starts_at: data.starts_at,
-        ends_at: data.ends_at,
-        instructor: data.instructor?.name ?? null,
-        place: data.room?.name ?? data.location?.name ?? null,
-        cancelled,
-      }}
-      heading={false}
-      table={table}
-      canAdd={canAdd}
-      onChanged={(t) => {
-        setAnswered({ over: data.attendance, table: t });
-        onChanged();
-      }}
-      onRefused={onChanged}
-      onAdded={onChanged}
-    />
   );
 }

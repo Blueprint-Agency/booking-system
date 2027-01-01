@@ -9,6 +9,7 @@ import { formatPlainDay, formatTime } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
 import { waitingTag } from "@/lib/class-waitlist";
 import { listWeeks, weeksOpenAtFirst, type ListWeek } from "@/lib/schedule-list";
+import { toMarkTag } from "@/lib/schedule-entry";
 import type { ScheduleEntry } from "@/lib/use-schedule";
 import { KIND, kindClasses, type CalendarResolver } from "./schedule-calendar";
 
@@ -175,6 +176,7 @@ function ListRow({
     entry.capacity !== null && entry.bookedCount !== null
       ? `${entry.bookedCount} booked of ${entry.capacity} places`
       : null;
+  const toMark = toMarkTag(entry);
   const dayChip =
     entry.kind === "workshop" && entry.dayCount > 1 ? `Day ${entry.dayIndex}/${entry.dayCount}` : null;
 
@@ -224,7 +226,8 @@ function ListRow({
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {cancelled && <StatusBadge status="cancelled" />}
-        {entry.capacity !== null && entry.bookedCount !== null && (
+        {toMark && <span className="text-xs font-bold tabular-nums text-warning-ink">{toMark}</span>}
+        {!toMark && entry.capacity !== null && entry.bookedCount !== null && (
           <span
             className="rounded bg-ink/[0.07] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-ink/75"
             title={places ?? undefined}

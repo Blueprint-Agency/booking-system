@@ -22,7 +22,8 @@ import type { AttentionContext, AttentionProvider, CountScope, ProviderItem } fr
  * bookings in an `online` seat (`countSeats`), and `waiting` entries on a class
  * that has not started (`waitingLine`).
  */
-const classPage = (ctx: AttentionContext, classId: string) => `/${ctx.role}/schedule/class/${classId}`
+const waitlistOf = (ctx: AttentionContext, classId: string) =>
+  `/${ctx.role}/schedule/class/${classId}?tab=attendance&filter=waitlist`
 
 const onlineUsed = sql<number>`(select count(*)::int from ${bookings} where ${bookings.tenantId} = ${classes.tenantId} and ${bookings.classId} = ${classes.id} and ${bookings.state} = 'confirmed' and ${bookings.seat} = 'online')`
 const waiting = sql<number>`(select count(*)::int from ${waitlistEntries} where ${waitlistEntries.tenantId} = ${classes.tenantId} and ${waitlistEntries.classId} = ${classes.id} and ${waitlistEntries.status} = 'waiting')`
@@ -82,7 +83,7 @@ export const waitlistSeatFree: AttentionProvider = {
         deadlineAt: r.startsAt,
         title: `${freeSeats(r.capacityOnline - Number(r.used))}, ${Number(r.waiting)} waiting`,
         detail: joinParts(r.label, formatStart(r.startsAt, ctx.timezone, ctx.now)),
-        href: withLocation(classPage(ctx, r.id), r.locationId),
+        href: withLocation(waitlistOf(ctx, r.id), r.locationId),
       }),
     )
   },

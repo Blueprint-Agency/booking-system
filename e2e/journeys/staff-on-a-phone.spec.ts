@@ -95,6 +95,38 @@ test('ADM-24 on a phone no instructor page scrolls sideways, and every button an
   for (const path of INSTRUCTOR_PAGES) await test.step(path, () => expectToFit(page, `/instructor/${path}`))
 })
 
+test('ADM-28 on a phone an admin has Schedule, Attendance and More along the bottom, More opens the whole menu, and a long form’s Save sits above them', async ({
+  page,
+  request,
+}) => {
+  const { urls, classes } = studio()
+  await holdAdminSession(page, await adminHeaders(request))
+  await page.goto(`${urls.portal}/admin/schedule`)
+  const bar = page.getByRole('navigation', { name: 'Main' })
+  await expect(bar.getByRole('link')).toHaveText([/Schedule$/, /Attendance$/])
+  await expect(bar.getByRole('link', { name: 'Schedule' })).toHaveAttribute('aria-current', 'page')
+  await bar.getByRole('link', { name: /Attendance$/ }).tap()
+  await page.waitForURL(/\/admin\/check-in$/)
+  await expect(bar.getByRole('link', { name: /Attendance$/ })).toHaveAttribute('aria-current', 'page')
+  // At the very foot of the screen, whatever the page is scrolled to.
+  const box = (await bar.boundingBox())!
+  expect(box.y + box.height).toBeCloseTo(740, 0)
+
+  const more = bar.getByRole('button', { name: /More$/ })
+  await more.tap()
+  const menu = page.getByRole('dialog', { name: 'Menu' })
+  await menu.getByRole('link', { name: 'Customers' }).tap()
+  await page.waitForURL(/\/admin\/customers/)
+  await expect(menu).toHaveCount(0)
+  await expect(bar.getByRole('link', { name: /Attendance$/ })).not.toHaveAttribute('aria-current', 'page')
+
+  await page.goto(`${urls.portal}/admin/schedule/class/${classes.staffWaitlist.id}`)
+  const save = page.getByRole('button', { name: 'Save changes' })
+  await expect(save).toBeInViewport({ ratio: 1 })
+  const pinned = (await save.boundingBox())!
+  expect(pinned.y + pinned.height).toBeLessThanOrEqual((await bar.boundingBox())!.y)
+})
+
 /** How far down the screen the middle of something is. */
 async function middle(locator: Locator): Promise<number> {
   const box = (await locator.boundingBox())!

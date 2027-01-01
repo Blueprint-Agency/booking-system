@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { MoreVertical } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -7,13 +7,8 @@ export interface MenuAction {
   key: string;
   label: string;
   danger?: boolean;
-  /** Where it goes, for an action that is a link (`tel:`, `mailto:`). */
-  href?: string;
-  onSelect?: () => void;
+  onSelect: () => void;
 }
-
-/** Room a menu keeps from the foot of the screen: the instructor's tab bar is there on a phone. */
-const FOOT = 72;
 
 /**
  * The three-dot menu on a row. Opening it puts focus on the first action; the
@@ -31,8 +26,6 @@ export function ActionsMenu({
   triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
-  /** Opens above its button when the screen ends before it would. */
-  const [upward, setUpward] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -55,13 +48,6 @@ export function ActionsMenu({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onEscape);
     };
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (!open || !menu.current || !button.current) return;
-    const at = button.current.getBoundingClientRect();
-    const height = menu.current.offsetHeight;
-    setUpward(at.bottom + height > window.innerHeight - FOOT && at.top > height);
   }, [open]);
 
   function close() {
@@ -113,35 +99,26 @@ export function ActionsMenu({
           role="menu"
           aria-label={label}
           onKeyDown={onKeyDown}
-          className={cn(
-            "absolute right-0 z-20 w-56 max-w-[calc(100vw-2.5rem)] rounded-lg border border-border bg-card p-1 shadow-modal",
-            upward ? "bottom-full mb-1" : "top-full mt-1",
-          )}
+          className="absolute right-0 top-full z-20 mt-1 w-56 max-w-[calc(100vw-2.5rem)] rounded-lg border border-border bg-card p-1 shadow-modal"
         >
-          {actions.map((a) => {
-            const item = {
-              role: "menuitem",
-              tabIndex: -1,
-              onClick: () => {
+          {actions.map((a) => (
+            <button
+              key={a.key}
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              onClick={() => {
                 close();
-                a.onSelect?.();
-              },
-              className: cn(
+                a.onSelect();
+              }}
+              className={cn(
                 "block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-paper focus-visible:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent max-sm:min-h-[44px]",
-                a.href && "flex items-center text-ink pointer-coarse:min-h-tap",
                 a.danger && "text-error",
-              ),
-            };
-            return a.href ? (
-              <a key={a.key} href={a.href} {...item}>
-                {a.label}
-              </a>
-            ) : (
-              <button key={a.key} type="button" {...item}>
-                {a.label}
-              </button>
-            );
-          })}
+              )}
+            >
+              {a.label}
+            </button>
+          ))}
         </div>
       )}
     </div>

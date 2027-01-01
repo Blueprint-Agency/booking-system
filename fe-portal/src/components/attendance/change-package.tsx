@@ -1,10 +1,7 @@
 "use client";
 // Change package: which of a member's packages pays for one class. An Admin
-// opens it from the package's name in the attendance table, and it holds the
+// opens it from the client's details (`client-panel.tsx`), and it holds the
 // whole of it: what pays now, the choice, what the change would do, and why.
-//
-// The table needs two lines of this file: `PackageButton` round the name, and
-// `ChangePackageDialog` beside its other dialogs.
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
@@ -32,33 +29,6 @@ import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
 const REASON_MAX = 2000;
-
-/**
- * The package's name in the table: a button where it opens the panel, and the
- * name alone where `onOpen` is not given (an Instructor's table, a private
- * session) or no package paid.
- */
-export function PackageButton({ row, onOpen, children }: { row: AttendanceRow; onOpen?: () => void; children: string }) {
-  if (!onOpen || !row.package) return children;
-  return (
-    <button
-      type="button"
-      data-compact
-      onClick={onOpen}
-      aria-haspopup="dialog"
-      aria-label={`${children}, package for ${row.name}`}
-      data-testid="package-open"
-      className={cn(
-        "relative max-w-full break-words rounded-sm text-left underline underline-offset-[3px] hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-        // A thumb's reach past the word, downwards only: on a phone the client's
-        // own name is the line above, and a tap on it must open their page.
-        "pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-bottom-[24px] pointer-coarse:after:-top-[2px] pointer-coarse:after:content-['']",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
 
 export function ChangePackageDialog({
   row,

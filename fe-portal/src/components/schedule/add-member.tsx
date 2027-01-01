@@ -8,7 +8,7 @@
 // it brings it to the top of the screen so its results show above the keyboard.
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Plus, Search, X } from "lucide-react";
+import { Loader2, Search, X } from "lucide-react";
 import { MatchRow } from "@/components/schedule/member-match-row";
 import { Button, Input, LoadFailure, SelectMenu } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -266,8 +266,8 @@ export function AddMember({
     <Button
       ref={opener}
       type="button"
-      variant="secondary"
-      className="h-[44px] gap-1.5 px-3.5 text-[14px] font-semibold text-accent @max-[600px]:border-transparent @max-[600px]:px-2 lg:h-10"
+      variant="ghost"
+      className="h-[44px] bg-accent/[0.08] px-4 text-[14px] font-semibold text-accent hover:bg-accent/[0.14]"
       aria-label="Add member"
       aria-expanded={open}
       onClick={() => {
@@ -277,10 +277,7 @@ export function AddMember({
         onOpen?.();
       }}
     >
-      <Plus className="h-4 w-4" />
-      <span>
-        Add<span className="@max-[600px]:hidden"> member</span>
-      </span>
+      Add
     </Button>
   );
 
