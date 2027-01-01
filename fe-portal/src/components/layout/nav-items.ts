@@ -48,7 +48,7 @@ export const NAV_ITEMS: NavItem[] = [
   // PT Requests IS location-scoped: pt_requests.location_id is set at request time
   // (the client picks a studio), so both this list and its count filter by the
   // active location. Contrast Corporate Requests, which has none until scheduled.
-  { group: "Location", label: "PT Requests", href: "/admin/pt-requests", icon: HandHeart, scope: "workspace", badge: "pt_requests" },
+  { group: "Location", label: "PT requests", href: "/admin/pt-requests", icon: HandHeart, scope: "workspace", badge: "pt_requests" },
   // ClassPass: its review queue and bookings are the active location's, and so is its
   // count. Its Setup tab is the studio's.
   { group: "Location", label: "ClassPass", href: "/admin/classpass", icon: Mail, scope: "global", badge: "classpass" },
@@ -59,7 +59,7 @@ export const NAV_ITEMS: NavItem[] = [
   // The page is /admin/customers; the API behind it stays /portal/admin/clients.
   // /admin/clients redirects here (next.config.ts) for old bookmarks.
   { group: "Studio", label: "Customers", href: "/admin/customers", icon: Users, scope: "both" },
-  { group: "Studio", label: "Corporate Requests", href: "/admin/corporate-requests", icon: Briefcase, scope: "both", badge: "corporate_requests" },
+  { group: "Studio", label: "Corporate requests", href: "/admin/corporate-requests", icon: Briefcase, scope: "both", badge: "corporate_requests" },
 
   // --- Money ---
   { group: "Money", label: "Finance", href: "/admin/finance", scope: "both" },
@@ -75,17 +75,17 @@ export const NAV_ITEMS: NavItem[] = [
   { group: "Money", label: "Receipts", href: "/admin/receipts", scope: "global" },
 
   // --- Packages: what the studio sells, shared across locations ---
-  { group: "Packages", label: "Class Packages", href: "/admin/classes", scope: "global" },
-  { group: "Packages", label: "Private Sessions", href: "/admin/private-sessions", scope: "global" },
+  { group: "Packages", label: "Class packages", href: "/admin/classes", scope: "global" },
+  { group: "Packages", label: "Private sessions", href: "/admin/private-sessions", scope: "global" },
   // What each costs, at every location. Their days are on the Schedule too.
-  { group: "Packages", label: "Workshops & Retreats", href: "/admin/workshops", scope: "global" },
-  { group: "Packages", label: "Corporate Packages", href: "/admin/packages/corporate", scope: "global" },
+  { group: "Packages", label: "Workshops & retreats", href: "/admin/workshops", scope: "global" },
+  { group: "Packages", label: "Corporate packages", href: "/admin/packages/corporate", scope: "global" },
   // Merch is shop-floor stock with no location: one shelf, every location hands it over.
   { group: "Packages", label: "Merch", href: "/admin/merch", scope: "both" },
   // A Promo Code crosses products, so it gets a page of its own rather than a
   // tab inside one package's editor — unlike a Promotion, which belongs to
   // exactly one product and is edited there (spec-pre-launch-batch.md §11).
-  { group: "Packages", label: "Promo Codes", href: "/admin/packages/promo-codes", scope: "global" },
+  { group: "Packages", label: "Promo codes", href: "/admin/packages/promo-codes", scope: "global" },
 
   // --- Team ---
   // Instructors are managed under Staff → Instructors tab (merged), not a separate item.
@@ -96,10 +96,10 @@ export const NAV_ITEMS: NavItem[] = [
   { group: "Team", label: "Leave", href: "/admin/leave", scope: "both", badge: "leave" },
 
   // --- Settings: set up once, changed now and then ---
-  { group: "Settings", label: "Class Types", href: "/admin/class-types", scope: "global" },
+  { group: "Settings", label: "Class types", href: "/admin/class-types", scope: "global" },
   // What the studio sells packages under (Yoga, Pilates).
   { group: "Settings", label: "Entities", href: "/admin/entities", scope: "global" },
-  { group: "Settings", label: "Global Policy", href: "/admin/policy", scope: "global" },
+  { group: "Settings", label: "Global policy", href: "/admin/policy", scope: "global" },
   // What the studio's business documents say: its Business name,
   // the details its Receipts print and their number prefix.
   { group: "Settings", label: "Business details", href: "/admin/business-details", scope: "global" },

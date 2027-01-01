@@ -8,6 +8,7 @@ import { AppLoader } from "@/components/layout/app-loader";
 import { MaintenanceGate } from "@/components/layout/maintenance-gate";
 import { isSuperPortalHost } from "@/lib/tenant-host";
 import { TelemetryUser } from "@/components/telemetry-user";
+import { ConfirmHost } from "@/components/ui/confirm-dialog";
 import "./globals.css";
 
 const sans = Manrope({ subsets: ["latin"], variable: "--font-sans" });
@@ -48,6 +49,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <AppLoader />
         <BrandProvider brand={brand}>
           {superPortal ? children : <MaintenanceGate>{children}</MaintenanceGate>}
+          <ConfirmHost />
         </BrandProvider>
         <TelemetryUser />
         <Toaster position="top-right" richColors />

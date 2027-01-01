@@ -1,40 +1,26 @@
-import Link from "next/link";
-import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { cn } from "@/lib/utils";
-import { buttonStyles } from "./button";
+import { TableCard } from "./data-table";
 
 export interface EmptyStateProps {
-  icon?: LucideIcon;
+  /** One sentence: "No rooms yet." */
   title: string;
-  description?: string;
-  cta?: { href: string; label: string } | ReactNode;
+  /** Only where the way on is not already on the page. */
+  action?: ReactNode;
   /** Inside a card already, so it draws none of its own. */
   bare?: boolean;
+  /** TRANSITION: drawn by nothing, and gone once every page has moved over. */
+  icon?: unknown;
+  description?: string;
+  cta?: unknown;
 }
 
-export function EmptyState({ icon: Icon, title, description, cta, bare }: EmptyStateProps) {
-  const isLinkCta = cta && typeof cta === "object" && "href" in (cta as object);
-  const ctaNode = isLinkCta ? (
-    <Link
-      href={(cta as { href: string }).href}
-      className={buttonStyles()}
-    >
-      {(cta as { label: string }).label}
-    </Link>
-  ) : (
-    (cta as ReactNode)
-  );
-  return (
-    <div className={cn("px-6 py-12 text-center", !bare && "rounded-xl border border-border bg-card shadow-soft")}>
-      {Icon && (
-        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-warm">
-          <Icon className="h-6 w-6 text-muted" />
-        </div>
-      )}
-      <h3 className="text-base font-semibold text-ink">{title}</h3>
-      {description && <p className="mx-auto mt-1 max-w-sm text-sm text-muted">{description}</p>}
-      {ctaNode && <div className="mt-6">{ctaNode}</div>}
+/** A list with nothing in it: one quiet sentence where its rows would be. */
+export function EmptyState({ title, action, bare }: EmptyStateProps) {
+  const line = (
+    <div className="px-6 py-10 text-center text-sm text-muted">
+      <p>{title}</p>
+      {action && <div className="mt-3">{action}</div>}
     </div>
   );
+  return bare ? line : <TableCard>{line}</TableCard>;
 }

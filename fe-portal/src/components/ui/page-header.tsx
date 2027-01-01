@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { BackLink } from "./back-link";
 
 /** A page's name: the one `h1`, at the one size a title has. */
 export function PageTitle({ children, className }: { children: ReactNode; className?: string }) {
@@ -8,23 +9,38 @@ export function PageTitle({ children, className }: { children: ReactNode; classN
 
 export interface PageHeaderProps {
   title: string;
+  /** On a page opened from another: that page's own name, and nothing before it. */
+  back?: { href: string; label: string };
+  /** A `Tag`, only for an exception: cancelled, archived, blocked. */
+  tag?: ReactNode;
+  /** One line under the name of the thing the page is about, commas between. */
+  facts?: ReactNode;
+  /** What can be done to the whole page, the main one last. */
   actions?: ReactNode;
-  /** A tab bar follows and draws the line under the header itself: one line, not two. */
+  /** A tab bar follows, and stands close under it. */
   overTabs?: boolean;
 }
 
-/** A page's name and what can be done on it. No description: the page has to say what it is by itself. */
-export function PageHeader({ title, actions, overTabs }: PageHeaderProps) {
+/**
+ * The top of every page: the way back, its name, and what can be done on it. No
+ * line under it, and no description: the page has to say what it is by itself.
+ */
+export function PageHeader({ title, back, tag, facts, actions, overTabs }: PageHeaderProps) {
   return (
-    // Wraps: one action sits beside the title even on a phone, and more than fit drop under it.
-    <header
-      className={cn(
-        "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-3 md:min-h-14",
-        overTabs ? "mb-1" : "mb-4 border-b border-border pb-3 md:mb-6 md:pb-4",
-      )}
-    >
-      <PageTitle>{title}</PageTitle>
-      {actions && <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
-    </header>
+    <>
+      {back && <BackLink href={back.href}>{back.label}</BackLink>}
+      {/* A long name takes more lines beside its button; buttons too wide for that drop under it. */}
+      <header className={cn("flex flex-wrap items-start justify-between gap-x-4 gap-y-2", overTabs ? "mb-1" : "mb-4 md:mb-5")}>
+        {/* As tall as a button, with or without one, so no page's name sits higher than another's. */}
+        <div className="min-w-0 flex-1 basis-36 py-2 md:py-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <PageTitle>{title}</PageTitle>
+            {tag}
+          </div>
+          {facts && <div className="break-words text-xs text-muted md:mt-0.5 md:text-sm">{facts}</div>}
+        </div>
+        {actions && <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-2 md:min-h-10">{actions}</div>}
+      </header>
+    </>
   );
 }
