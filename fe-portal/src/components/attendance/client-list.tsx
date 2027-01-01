@@ -8,7 +8,7 @@
 // it has room for and the name opens the rest under it: from 640px six columns,
 // and on a phone (a screen under `md`) the name over its package, and Status.
 
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Search } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ChangePackageDialog } from "@/components/attendance/change-package";
@@ -57,15 +57,18 @@ export interface ListSession {
 /** Every row is a grid of the same template, so the columns line up however long a name is. */
 const COLUMNS = cn(
   "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 pl-4 pr-2",
-  "md:@[640px]:grid-cols-[minmax(0,1.3fr)_94px_minmax(0,1.2fr)_84px_64px_96px] md:@[640px]:gap-x-4 md:px-6",
-  "@[950px]:grid-cols-[minmax(0,1.45fr)_94px_minmax(0,1fr)_84px_62px_34px_96px_88px_90px]",
-  "@[1080px]:grid-cols-[minmax(0,1.6fr)_94px_minmax(0,1.1fr)_84px_64px_36px_96px_88px_104px] @[1080px]:gap-x-6",
+  "md:@[640px]:grid-cols-[minmax(0,1.3fr)_94px_minmax(0,1.2fr)_88px_64px_96px] md:@[640px]:gap-x-4 md:px-6",
+  "@[950px]:grid-cols-[minmax(0,1.27fr)_94px_minmax(0,1fr)_88px_62px_34px_96px_70px_90px]",
+  "@[1080px]:grid-cols-[minmax(0,1.65fr)_94px_minmax(0,1.1fr)_88px_64px_36px_96px_88px_104px] @[1080px]:gap-x-6",
 );
+const COLUMN_COUNT = 9;
 /** Cells of their own only from the width named. */
 const WIDE = "hidden md:@[640px]:block";
 const WIDEST = "hidden @[950px]:block";
 /** Where there are columns, a row's words share the name's baseline: the room over them is the Status button's. */
 const CELL = "min-w-0 md:@[640px]:pb-3";
+/** Brought into view, it stops clear of the bars at the top and the foot of the screen. A touch screen's page keeps the foot's itself. */
+const CLEAR_OF_BARS = "scroll-mt-16 scroll-mb-20 pointer-coarse:scroll-mb-0";
 
 const LINK =
   "rounded-sm font-semibold text-accent hover:text-accent-deep hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
@@ -169,6 +172,20 @@ export function ClientList({
     (row?.querySelector<HTMLElement>("[role=combobox]") ?? row)?.focus({ preventScroll: true });
   }, [saved]);
 
+  // Opening one client closes another, and a tall one above would take the row
+  // just pressed off the screen with it.
+  const [toggled, setToggled] = useState<{ id: string } | null>(null);
+  useLayoutEffect(() => {
+    if (toggled) show(section.current?.querySelector(`[data-booking-id="${toggled.id}"]`));
+  }, [toggled]);
+  function toggle(id: string) {
+    setOpenId(openId === id ? null : id);
+    setToggled({ id });
+  }
+  useLayoutEffect(() => {
+    if (error && !error.inDialog) show(section.current?.querySelector("[data-testid=attendance-error]"));
+  }, [error]);
+
   async function save({ row, choice }: PendingChange) {
     if (!api || savingId) return;
     setSavingId(row.booking_id);
@@ -208,7 +225,7 @@ export function ClientList({
   const plain = isClass && seenAtOnce(table, waiting.length, filter, query);
   const term = query.trim();
   const refused = error && !error.inDialog && (
-    <p role="alert" data-testid="attendance-error" className="mx-4 my-2.5 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-sm text-error md:mx-6">
+    <p role="alert" data-testid="attendance-error" className={cn(CLEAR_OF_BARS, "mx-4 my-2.5 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-sm text-error md:mx-6")}>
       {error.text}
     </p>
   );
@@ -326,25 +343,18 @@ export function ClientList({
             </thead>
             <tbody role="rowgroup" className="block">
               {shown.items.map((row) => (
-                <Fragment key={row.booking_id}>
-                  <ClientRow
-                    role={role}
-                    row={row}
-                    startsAt={session.starts_at}
-                    status={status(row)}
-                    open={openId === row.booking_id}
-                    onToggle={() => setOpenId((id) => (id === row.booking_id ? null : row.booking_id))}
-                    // An Admin's to change, and only for a class a package paid for.
-                    onPackage={role === "admin" && isClass && row.package ? () => setPackageOf(row) : undefined}
-                  />
-                  {refusedRow === row && (
-                    <tr role="row" className="block">
-                      <td role="cell" className="block">
-                        {refused}
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
+                <ClientRow
+                  key={row.booking_id}
+                  role={role}
+                  row={row}
+                  startsAt={session.starts_at}
+                  status={status(row)}
+                  refused={refusedRow === row && refused}
+                  open={openId === row.booking_id}
+                  onToggle={() => toggle(row.booking_id)}
+                  // An Admin's to change, and only for a class a package paid for.
+                  onPackage={role === "admin" && isClass && row.package ? () => setPackageOf(row) : undefined}
+                />
               ))}
             </tbody>
           </table>
@@ -370,6 +380,9 @@ export function ClientList({
     </section>
   );
 }
+
+/** Scrolls no further than it takes, and not at all when it is in sight. */
+const show = (el: Element | null | undefined) => el?.scrollIntoView({ block: "nearest", behavior: "instant" });
 
 function Head({
   className,
@@ -411,6 +424,7 @@ function ClientRow({
   row,
   startsAt,
   status,
+  refused,
   open,
   onToggle,
   onPackage,
@@ -419,6 +433,8 @@ function ClientRow({
   row: AttendanceRow;
   startsAt: string;
   status: ReactNode;
+  /** Why a change just tried here was refused: next to the Status, over the details. */
+  refused: ReactNode;
   /** Whether what the row has no room for is shown under it. */
   open: boolean;
   onToggle: () => void;
@@ -450,14 +466,14 @@ function ClientRow({
         data-status={row.status}
         className={cn(
           COLUMNS,
-          "min-h-[68px] items-center border-t border-border/70 first:border-t-0 hover:bg-paper/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+          CLEAR_OF_BARS,
+          "relative min-h-[68px] items-center border-t border-border/70 first:border-t-0 hover:bg-paper/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
           "md:@[640px]:min-h-0 md:@[640px]:items-baseline md:@[640px]:py-1",
-          outcome && "@[950px]:grid-rows-[auto_1fr]",
         )}
       >
         <td
           role="cell"
-          className={cn(CELL, "relative self-stretch content-center py-2 md:@[640px]:self-auto md:@[640px]:pt-0", outcome && "@[950px]:row-span-2")}
+          className={cn(CELL, "relative self-stretch content-center py-2 md:@[640px]:self-auto md:@[640px]:pt-0")}
         >
           {/* Its press reaches over the line under it: on a phone the whole left of the row opens the details. */}
           <button
@@ -478,7 +494,16 @@ function ClientRow({
           </span>
           <div className={cn(WIDEST, "break-words")}>
             {role === "admin" ? (
-              <a {...profile} aria-label={`${row.name}, profile, opens in a new tab`} className={cn(LINK, "text-ink hover:text-accent")}>
+              // On a touch screen this and the phone under it answer a thumb 44px tall each, and meet halfway between.
+              <a
+                {...profile}
+                aria-label={`${row.name}, profile, opens in a new tab`}
+                className={cn(
+                  LINK,
+                  "text-ink hover:text-accent pointer-coarse:relative pointer-coarse:block pointer-coarse:w-fit pointer-coarse:min-w-tap",
+                  "pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-top-[15px] pointer-coarse:after:-bottom-[9px] pointer-coarse:after:content-['']",
+                )}
+              >
                 {row.name}
               </a>
             ) : (
@@ -488,20 +513,24 @@ function ClientRow({
               <a
                 href={telHref(phone)}
                 aria-label={`Call ${phone}`}
-                className={cn(LINK, "mt-0.5 block w-fit text-xs font-normal tabular-nums text-muted pointer-coarse:py-1")}
+                className={cn(
+                  LINK,
+                  "mt-0.5 block w-fit text-xs font-normal tabular-nums text-muted pointer-coarse:relative pointer-coarse:mt-[18px]",
+                  "pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-top-[9px] pointer-coarse:after:-bottom-[19px] pointer-coarse:after:content-['']",
+                )}
               >
                 {phone}
               </a>
             )}
             {email && (
-              <span className="mt-0.5 block text-xs text-muted">
+              <span className="mt-0.5 block text-xs text-muted pointer-coarse:mt-[19px]">
                 <Email address={email} />
               </span>
             )}
           </div>
         </td>
         <td role="cell" className={cn(WIDE, CELL, "whitespace-nowrap tabular-nums text-muted")}>{row.code}</td>
-        <td role="cell" className={cn(WIDE, CELL, "break-words")}>
+        <td role="cell" className={cn(WIDE, CELL, "break-words", outcome && "@[950px]:pb-9.5")}>
           {onPackage ? (
             <button
               type="button"
@@ -514,7 +543,14 @@ function ClientRow({
               <Opens>{pays}</Opens>
             </button>
           ) : (
-            pays
+            <span className="block">{pays}</span>
+          )}
+          {outcome && (
+            // Said of the package, and as long as a sentence: it runs on under the columns after, in room this cell keeps.
+            <span data-testid="client-outcome" className={cn(WIDEST, "absolute mt-2 text-xs text-muted")}>
+              <span className="sr-only">Cancelled: </span>
+              {outcome}
+            </span>
           )}
         </td>
         <td role="cell" className={cn(WIDE, CELL, "whitespace-nowrap tabular-nums", expiry.warn && "font-semibold text-error")}>{expiry.text}</td>
@@ -527,15 +563,17 @@ function ClientRow({
           {when && <span className={cn("block tabular-nums", who && "mt-0.5 text-xs")}>{when}</span>}
           {!who && !when && NONE}
         </td>
-        {outcome && (
-          <td role="cell" data-testid="client-outcome" className={cn(WIDEST, CELL, "col-start-3 -col-end-1 text-xs text-muted")}>
-            {outcome}
-          </td>
-        )}
       </tr>
+      {refused && (
+        <tr role="row" className="block">
+          <td role="cell" colSpan={COLUMN_COUNT} aria-colspan={COLUMN_COUNT} className="block">
+            {refused}
+          </td>
+        </tr>
+      )}
       {open && (
         <tr role="row" id={detailsId} data-testid="client-details" className="block bg-paper @[950px]:hidden">
-          <td role="cell" className="block px-4 py-4 md:px-6">
+          <td role="cell" colSpan={COLUMN_COUNT} aria-colspan={COLUMN_COUNT} className="block px-4 py-4 md:px-6">
             <dl className="grid grid-cols-2 gap-x-4 gap-y-4 text-sm text-ink md:@[640px]:grid-cols-4">
               <Fact name="Package" className="col-span-2 md:@[640px]:hidden">
                 <span className="flex items-baseline gap-3">
@@ -600,14 +638,16 @@ function Fact({ name, className, children }: { name: string; className?: string;
   );
 }
 
-/** In full, on two lines where it must be, broken at the @ before anywhere else. */
+/** In full, on more lines where it must be: broken before the @ or a dot, and inside a word only when one is too long for a line. */
 function Email({ address }: { address: string }) {
-  const at = address.lastIndexOf("@");
   return (
-    <span className="[overflow-wrap:anywhere]">
-      {address.slice(0, at)}
-      <wbr />
-      {address.slice(at)}
+    <span className="break-words">
+      {address.split(/(?=[@.])/).map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
     </span>
   );
 }

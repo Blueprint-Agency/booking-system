@@ -173,6 +173,21 @@ test('CXL-95 a late cancel stays where it is until the list is asked for again, 
   await expect(filter(page, 'All')).toHaveText(/All\s*16/)
 })
 
+/** All of it on the screen, and under neither the bar at the top nor the one at the foot of a phone. */
+async function expectClearOfBars(page: Page, what: Locator) {
+  await expect
+    .poll(() =>
+      what.evaluate(el => {
+        const box = el.getBoundingClientRect()
+        const foot = document.querySelector('[data-tab-bar]')?.getBoundingClientRect()
+        const top = document.querySelector('header')!.getBoundingClientRect().bottom
+        const bottom = foot?.height ? foot.top : window.innerHeight
+        return box.top >= top - 1 && box.bottom <= bottom + 1
+      }),
+    )
+    .toBe(true)
+}
+
 /** At every width, nothing runs past the page or the list, and no cell holds more than it shows. */
 async function expectNothingCutOff(page: Page) {
   for (const width of WIDTHS) {
@@ -211,10 +226,13 @@ test('CHK-92 the list has all nine columns on a desktop and two lines a client o
   for (const width of [1280, 1440, 1600]) {
     await page.setViewportSize({ width, height: 900 })
     await expect(heads).toHaveText(COLUMNS)
+    if (width === 1280) continue
+    // The client's own cell is the tallest thing in every row: a name, a phone and an email make 83px, and an
+    // address as long as these studios' wraps onto one 16px line more.
+    const heights = await rows(page).evaluateAll(all => all.map(r => r.getBoundingClientRect().height))
+    expect(heights).toHaveLength(10)
+    expect(Math.max(...heights), `${width}px`).toBeLessThanOrEqual(100)
   }
-  // At most the name, the phone and this long an email on two lines, with nothing taller beside them.
-  const tall = await rowOf(page, 'Cleo Marsh').evaluate(r => r.getBoundingClientRect().height)
-  expect(tall).toBeLessThan(102)
   await page.setViewportSize({ width: 1024, height: 768 })
   await expect(heads).toHaveText(['Client', 'Booking code', 'Package', 'Expires', 'Left', 'Status'])
   // Always with its year.
@@ -427,6 +445,18 @@ test('CHK-101 every fact about a client is in their row on a desktop; narrower, 
   await page.keyboard.press('Enter')
   await expect(details).toHaveCount(0)
   await expect(name).toBeFocused()
+
+  // A client opened from under a tall one: that one closes, and the row pressed is still in sight. Safari does
+  // not keep a page's place as what is above it goes, so this browser is told not to either.
+  await page.addStyleTag({ content: '* { overflow-anchor: none !important }' })
+  await page.setViewportSize({ width: 390, height: 600 })
+  await openDetails(page, 'Alex Morgan')
+  const edith = rowOf(page, 'Edith Van Der Westhuizen')
+  // At the top of the screen, just under the bar.
+  await edith.evaluate(el => window.scrollBy({ top: el.getBoundingClientRect().top - 70, behavior: 'instant' }))
+  await openDetails(page, 'Edith Van Der Westhuizen')
+  await expect(edith.getByRole('button', { expanded: true })).toBeVisible()
+  await expectClearOfBars(page, edith)
 })
 
 test('CHK-107 a change that is refused says so under the client’s row, in view, and leaves the keyboard on their Status', async ({ page }) => {
@@ -444,10 +474,16 @@ test('CHK-107 a change that is refused says so under the client’s row, in view
           })
         : route.fallback(),
   )
-  for (const width of [1440, 390]) {
+  for (const { width, open } of [
+    { width: 1440, open: false },
+    { width: 390, open: false },
+    { width: 390, open: true },
+  ]) {
     await page.setViewportSize({ width, height: 700 })
     const last = rows(page).last()
     const status = last.getByRole('combobox')
+    if (open) await last.getByRole('button', { expanded: false }).click()
+    await expect(page.getByTestId('client-details')).toHaveCount(open ? 1 : 0)
     await status.scrollIntoViewIfNeeded()
     await status.focus()
     await page.keyboard.press('Enter')
@@ -455,6 +491,7 @@ test('CHK-107 a change that is refused says so under the client’s row, in view
     const error = page.getByTestId('attendance-error')
     await expect(error).toContainText('Someone else changed this.')
     await expect(status).toBeFocused()
+    await expectClearOfBars(page, error)
     const gap = await error.evaluate(el => {
       const line = el.closest('tr')!
       return el.getBoundingClientRect().top - line.previousElementSibling!.getBoundingClientRect().bottom
