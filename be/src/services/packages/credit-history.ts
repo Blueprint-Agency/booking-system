@@ -6,7 +6,9 @@
  *
  * The ledger keeps every No-show ever marked; the history shows the one that
  * stands. A mark staff took back, or one the member's check-in cleared, forfeited
- * nothing, and one marked again is still one No-show.
+ * nothing, and one marked again is still one No-show. One whose booking another
+ * package pays for now (`services/bookings/package-change.ts`) forfeited that
+ * package's credit, and is in that package's history instead.
  */
 import { and, desc, eq } from 'drizzle-orm'
 import { db } from '../../db'
@@ -34,6 +36,12 @@ interface CreditMovementView {
     /** On a `kept` row: whether its cancel was a Late cancel (else over the cap, or staff's Keep). */
     cancelledLate: boolean | null
   } | null
+  /**
+   * A `returned` or `booked` made by a Package change: the class moved to or
+   * from another of the member's packages, and was neither cancelled nor booked
+   * then. Only a Package change writes a note on either cause.
+   */
+  packageChanged: boolean
   staffName: string | null
   note: string | null
 }
@@ -49,7 +57,7 @@ interface CreditHistory {
 /** The member's own package's history. Another member's, or another studio's, is not found. */
 export async function creditHistory(tenantId: string, clientId: string, clientPackageId: string): Promise<CreditHistory> {
   const [pkg] = await db
-    .select({ purchasedAt: clientPackages.purchasedAt })
+    .select({ id: clientPackages.id, purchasedAt: clientPackages.purchasedAt })
     .from(clientPackages)
     .where(
       and(
@@ -73,6 +81,7 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
       staffName: staffUsers.name,
       bookingId: bookings.id,
       bookingKind: bookings.kind,
+      paidBy: bookings.clientPackageId,
       checkInState: bookings.checkInState,
       classTitle: classTypes.name,
       classStartsAt: classes.startsAt,
@@ -102,7 +111,7 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
   const noShowShown = new Set<string>()
   const superseded = (r: (typeof rows)[number]): boolean => {
     if (r.cause !== 'no_show' || !r.bookingId) return false
-    if (r.checkInState !== 'no_show' || noShowShown.has(r.bookingId)) return true
+    if (r.checkInState !== 'no_show' || r.paidBy !== pkg.id || noShowShown.has(r.bookingId)) return true
     noShowShown.add(r.bookingId)
     return false
   }
@@ -129,6 +138,7 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
                     cancelledLate: r.wasWithinWindow === null ? null : !r.wasWithinWindow,
                   }
                 : null,
+              packageChanged: (r.cause === 'returned' || r.cause === 'booked') && r.note !== null,
               staffName: r.staffName,
               note: r.note,
             },
@@ -159,6 +169,7 @@ export function serializeCreditHistory(h: CreditHistory, audience: 'member' | 's
         starts_at: m.booking.startsAt,
         cancelled_late: m.booking.cancelledLate,
       },
+      package_changed: m.packageChanged,
       ...(audience === 'staff' ? { staff_name: m.staffName, note: m.note } : {}),
     })),
   }

@@ -79,6 +79,8 @@ interface CreditMovementInput {
   bookingId?: string | null
   /** Staff actor, when one initiated it (admin cancel). */
   actedByStaffId?: string | null
+  /** What a staff member wrote about it, kept on the Credit movement. Staff-only: never sent to the member. */
+  note?: string | null
   /**
    * Write the `manual_adjustments` audit row. Default true.
    *
@@ -186,6 +188,7 @@ async function move(tx: Tx, input: CreditMovementInput, sign: 1 | -1): Promise<M
     balanceAfter: result.remaining,
     actor: input.actor,
     actedByStaffId: input.actedByStaffId ?? null,
+    note: input.note ?? null,
   })
 
   if (input.audit !== false) {

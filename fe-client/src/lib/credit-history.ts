@@ -27,6 +27,8 @@ export interface CreditMovement {
     starts_at: string | null;
     cancelled_late: boolean | null;
   } | null;
+  /** A return or a booking made by the studio changing which package pays for the class. Absent from an older backend. */
+  package_changed?: boolean;
 }
 
 export interface CreditHistory {
@@ -62,9 +64,9 @@ export function movementParts(m: CreditMovement, unit: "credit" | "session"): Mo
   const [label, moved] = ((): [string, string | null] => {
     switch (m.cause) {
       case "booked":
-        return ["Booked", amount];
+        return [m.package_changed ? "Moved from another package" : "Booked", amount];
       case "returned":
-        return ["Returned", amount];
+        return [m.package_changed ? "Moved to another package" : "Returned", amount];
       case "kept":
         if (m.actor === "staff") return [`Cancelled by the studio · ${kept}`, null];
         return [m.booking?.cancelled_late ? `Late cancel · ${kept}` : `Over the cancellation limit · ${kept}`, null];

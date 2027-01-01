@@ -390,6 +390,10 @@ const EXPECTATIONS: Record<string, Expectation> = {
   'POST /api/v1/portal/admin/bookings/:id/no-show': { gate: STUDIO_ADMIN },
   'POST /api/v1/portal/admin/bookings/:id/status': { gate: STUDIO_ADMIN },
   'GET /api/v1/portal/admin/bookings/:id/history': { gate: STUDIO_ADMIN },
+  // Which package pays for it: the Admin's alone, so the Instructor's bookings have no such route.
+  'GET /api/v1/portal/admin/bookings/:id/package-options': { gate: STUDIO_ADMIN },
+  'GET /api/v1/portal/admin/bookings/:id/package-change': { gate: STUDIO_ADMIN },
+  'POST /api/v1/portal/admin/bookings/:id/package-change': { gate: STUDIO_ADMIN },
 
   // The Admin's private session (PT Request) surface.
   'GET /api/v1/portal/admin/pt-sessions': { gate: STUDIO_ADMIN },

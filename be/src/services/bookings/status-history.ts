@@ -16,7 +16,7 @@
  * what its other rows show — the check-in, the cancellation, the credit ledger —
  * and where they name nobody, neither does this.
  */
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import type { BookingChangeActor, BookingChangeMethod, BookingStatus, CancellationSource } from '../../db/enums'
 import { bookings, bookingStatusChanges, cancellations, checkIns, waitlistEntries } from '../../db/schema/bookings'
@@ -271,6 +271,8 @@ export async function bookingHistory(
         eq(creditMovements.tenantId, tenantId),
         eq(creditMovements.bookingId, bk.id),
         inArray(creditMovements.cause, ['booked', 'no_show']),
+        // A Package change's own, which says who moved the class and not who booked or marked it.
+        isNull(creditMovements.note),
       ),
     )
     .orderBy(asc(creditMovements.createdAt), asc(creditMovements.id))
