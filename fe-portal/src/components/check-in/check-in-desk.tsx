@@ -28,9 +28,11 @@ import {
   createScanGate,
   deskHref,
   notMarkedCount,
+  notMarkedTitle,
   nowLineIndex,
   parseDeskParams,
   pickActiveSession,
+  scanDetail,
   sessionKey,
   sessionPhase,
   type CheckInAudience,
@@ -100,15 +102,14 @@ function attendedCount(s: CheckInSession) {
   return s.roster.filter((r) => r.check_in_state === "attended").length;
 }
 
-function scanBanner(timezone: string, res: ScanResult): Banner {
-  const where = res.session.location?.name;
-  const detail = [res.session.name, formatTime(timezone, res.session.starts_at), where].filter(Boolean).join(" · ");
+function scanBanner(timezone: string, res: ScanResult, showLocation: boolean): Banner {
+  const detail = scanDetail(timezone, res, { showLocation });
   const key = sessionKey(res.session);
   return res.outcome === "checked_in"
     ? {
         tone: "success",
         outcome: res.outcome,
-        title: `${res.member.name} is marked attended`,
+        title: `${res.member.name} attended`,
         detail,
         at: Date.now(),
         sessionKey: key,
@@ -129,7 +130,7 @@ function refusalBanner(err: unknown): Banner {
   return {
     tone: "error",
     outcome: code,
-    title: "Not marked attended",
+    title: notMarkedTitle(err),
     detail: checkInErrorMessage(err, "Couldn't mark attendance"),
     at: Date.now(),
   };
@@ -206,6 +207,8 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
   // at the top of the portal); an instructor's desk is already narrowed to
   // their own sessions.
   const locationId = audience === "admin" && accessibleLocations.length > 1 ? activeLocationId : null;
+  // A scan's banner names its Location only where there is more than one it could mean.
+  const manyLocations = accessibleLocations.length > 1;
 
   // A link may name another day and a session on it (an overdue check-in); the
   // wrapper remounts this desk when the link changes.
@@ -301,7 +304,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
       setScanning(true);
       try {
         const res = await api.post<ScanResult>(`${base}/scan`, body);
-        setBanner(scanBanner(timezone, res));
+        setBanner(scanBanner(timezone, res, manyLocations));
         setPickedKey(sessionKey(res.session));
         void load({ quiet: true });
         refreshAttention();
@@ -314,7 +317,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
         setScanning(false);
       }
     },
-    [api, base, load, refreshAttention, timezone],
+    [api, base, load, refreshAttention, timezone, manyLocations],
   );
 
   const onQrToken = useCallback(

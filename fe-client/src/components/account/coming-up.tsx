@@ -48,6 +48,7 @@ import { mayCancelPt } from "@/lib/my-bookings";
 import { settleOptional } from "@/lib/booking-sources";
 import type { BookingKind } from "@/lib/booking-gaps";
 import { MissingBookingsNote } from "@/components/account/missing-bookings-note";
+import { useOnAttended } from "@/lib/use-attendance-watch";
 
 /** The ticket, and what a Cancel on it acts on. */
 type Next =
@@ -63,6 +64,7 @@ function ptTicket(r: RawPtRequest): Ticket {
     location: r.location_name ?? null,
     instructor: r.session!.instructor_name,
     qr_token: r.booking!.qr_token,
+    bookingId: r.booking!.id ?? null,
     code: r.booking!.code,
     attended: r.booking!.check_in_state === "attended",
   };
@@ -76,6 +78,7 @@ function workshopTicket(w: ApiWorkshopBooking): Ticket {
     location: w.location?.name ?? null,
     instructor: null,
     qr_token: null,
+    bookingId: null,
     code: w.code,
     attended: w.check_in_state === "attended",
   };
@@ -212,6 +215,8 @@ function ComingUpTicket({
   const next = read.data?.next ?? null;
   const missing = read.data?.missing ?? [];
   const reload = read.refresh;
+  // A QR closed on Attended: the ticket says so without a reload.
+  useOnAttended(() => void reload());
 
   // On the schedule the ticket sits above the class list with no placeholder:
   // the page waits for it under the spinner rather than be pushed down when it lands.

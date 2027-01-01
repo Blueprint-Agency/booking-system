@@ -1,0 +1,88 @@
+import { expect, test, type Browser, type Page } from '@playwright/test'
+import { signInMember, signInStaff, studio } from '../src/studio'
+
+/**
+ * The member's phone and the desk show a scan's result at once. Two browsers:
+ * the member holds their QR open while an admin types the code under it (a
+ * camera cannot be pointed at a headless browser; the backend suite covers the
+ * scan by token). Neither page is reloaded.
+ */
+
+async function memberPhone(browser: Browser, member: { token: string }, path: string): Promise<Page> {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  await signInMember(page, member)
+  await page.goto(`${studio().urls.client}${path}`)
+  return page
+}
+
+async function desk(browser: Browser): Promise<Page> {
+  const { urls, staff } = studio()
+  const page = await browser.newPage()
+  await signInStaff(page, staff.admin)
+  await page.waitForURL(/\/admin/)
+  await page.goto(`${urls.portal}/admin/check-in`)
+  return page
+}
+
+async function type(page: Page, code: string): Promise<void> {
+  await page.getByTestId('check-in-code-input').fill(code)
+  await page.getByTestId('check-in-code-submit').click()
+}
+
+test('CHK-75 a scan shows on the member’s open QR and on the desk at once, and the ticket behind says so', async ({ browser }) => {
+  const { catalogue, members } = studio()
+  const member = await memberPhone(browser, members.scanned, '/account')
+  const card = member.getByTestId('next-class-card')
+  await expect(card).toContainText(catalogue.checkInClassType)
+  await card.getByTestId('next-class-show-qr').click()
+  const dialog = member.getByTestId('booking-qr-dialog')
+  const code = (await dialog.getByTestId('booking-qr-code').innerText()).trim()
+  const front = await desk(browser)
+
+  await type(front, code)
+
+  const banner = front.getByTestId('check-in-result')
+  await expect(banner).toContainText('E2E Scanned attended')
+  await expect(banner).toContainText(`${catalogue.packageName}, expires`)
+
+  const result = dialog.getByTestId('attendance-result')
+  await expect(result).toHaveAttribute('data-outcome', 'attended', { timeout: 10_000 })
+  await expect(result).toContainText(catalogue.checkInClassType)
+  await expect(result).toContainText('Marked at')
+  await expect(dialog.getByRole('img', { name: 'Attendance QR code' })).toHaveCount(0)
+  await expect(dialog.getByRole('status')).toContainText('Attended.')
+
+  await result.getByRole('button', { name: 'Done' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(member.getByTestId('next-class-checked-in')).toBeVisible()
+})
+
+test('CHK-76 a refused scan says why on both screens, and the QR can be shown again', async ({ browser }) => {
+  // The holder's class is days away: the desk refuses it, and nothing of theirs changes.
+  const { catalogue, members } = studio()
+  const member = await memberPhone(browser, members.holder, '/account/bookings')
+  const card = member.getByRole('listitem').filter({ hasText: catalogue.myBookingsClassType })
+  await card.getByRole('button', { name: 'Show QR code' }).click()
+  const dialog = member.getByRole('dialog', { name: /^QR code/ })
+  const code = (await dialog.getByText(/RT-[0-9A-Z]{6}/).innerText()).match(/RT-[0-9A-Z]{6}/)![0]
+  const front = await desk(browser)
+
+  await type(front, code)
+
+  const banner = front.getByTestId('check-in-result')
+  await expect(banner).toContainText('E2E Holder was not marked')
+  await expect(banner).toContainText('not today')
+
+  const result = dialog.getByTestId('attendance-result')
+  await expect(result).toHaveAttribute('data-outcome', 'not_marked', { timeout: 10_000 })
+  await expect(result).toContainText('Attendance opens on')
+  await expect(result).toContainText('Please speak to the front desk.')
+
+  // Back to the QR, and the refusal already seen stays gone through the next reads.
+  await result.getByRole('button', { name: 'Show my QR again' }).click()
+  await expect(dialog.getByText('Show this code at the studio to mark your attendance.')).toBeVisible()
+  const read = () => member.waitForResponse(res => res.url().includes('/attendance') && res.ok())
+  await read()
+  await read()
+  await expect(result).toHaveCount(0)
+})

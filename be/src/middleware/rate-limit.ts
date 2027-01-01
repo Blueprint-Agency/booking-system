@@ -24,6 +24,15 @@ export const RATE_LIMITS = {
   publicPerAddress: 600,
   /** Before the sign-in is read: five staff at their whole personal budget, or 75 members opening a page of 20. */
   signedInPerAddress: 1_500,
+  /**
+   * A member's open QR asking whether it has been scanned
+   * (`services/bookings/scan-result.ts`): a share of the signed-in budget, not
+   * an addition to it, so that a class queueing at the door on the studio's
+   * wifi always leaves the desk 300 calls a minute. 40 phones ask 1,000 times
+   * in their first minute (every 2 seconds for 30, then every 3) and 800 a
+   * minute after; past the share, a phone waits and asks again.
+   */
+  scanResultPerAddress: 1_200,
   /** The sign-in pools: a class of 40 signing in together at up to 10 calls each, with room for retries. */
   authPerAddress: 600,
   /**
@@ -117,12 +126,17 @@ export const sayWhenToRetry: MiddlewareHandler = async (c, next) => {
   c.res.headers.set('Retry-After', c.res.headers.get('X-Retry-After') ?? byDefault)
 }
 
-/** At most `limit` calls a minute from one network. */
-export function limitPerAddress(limit: number): MiddlewareHandler {
+/**
+ * At most `limit` calls a minute from one network. With `within`, a share of
+ * that budget: a call must fit both, and one over its share spends nothing of
+ * the larger budget.
+ */
+export function limitPerAddress(limit: number, within?: MiddlewareHandler): MiddlewareHandler {
   const counter = callCounter({ limit })
   return async (c, next) => {
     const wait = counter.spend(clientNetwork(c))
     if (wait !== null) return tooMany(c, wait)
+    if (within) return within(c, next)
     await next()
   }
 }
