@@ -21,11 +21,11 @@ Locations are workspaces. Surfaces are partitioned as follows:
 
 | Tier | Surfaces |
 |---|---|
-| **Global (admin-only)** | Locations CRUD, Class Types, Rooms, Packages → Classes, Packages → Private Sessions, Promotions (nested in packages), Global Policy, Staff |
+| **Global (admin-only)** | Locations CRUD, Class Types, Rooms, Packages → Classes, Packages → Private Sessions, Packages → Workshops & Retreats, Promotions (nested in packages), Global Policy, Staff |
 | **Workspace-scoped** | Schedule, Check-in, PT Requests (clients pick a `location_id` at request time — see §9) |
 | **Cross-workspace (global)** | Clients — cross-location credits mean a client record spans workspaces; admin sees and manages every client (kebab actions, expiry edits, set-balance, manual adjustments, block/unblock) |
 
-> **Workshops live on the Schedule.** There is no Packages → Workshops page and no list of workshops: one is created with "+ Workshop" on the Schedule, and clicking it there opens its editor (§7c). Each workshop carries a `location_id` chosen in the editor (its days' rooms come from that location), so its days show on that workspace's Schedule.
+> **Workshops are in two places.** Their days are on the Schedule, where "+ Workshop" makes one and clicking one opens its editor (§7c). Packages → **Workshops & Retreats** lists them all, at every location, with their prices (§7e), and opens the same editor. Each workshop carries a `location_id` chosen in the editor (its days' rooms come from that location), so its days show on that workspace's Schedule.
 
 ### Location switcher
 
@@ -79,7 +79,7 @@ The admin's sidebar keeps what the front desk uses all day in view, and folds th
 - **At the active location**, under the location switcher: **Schedule, Check-in, PT Requests, ClassPass, Rooms**. Every page the switcher filters is here, and nowhere else in the menu. All are filtered by `activeLocationId`; flipping the switcher reloads them. **PT Requests is location-scoped** — clients pick a `location_id` at request time, so the triage queue shows only the active location's requests. **ClassPass** (#407, `/admin/classpass`, admins only) is right under PT Requests: its bookings and review queue, and its badge, are the active location's; its Setup tab is where the studio sets up the import — see §21. **Rooms** is set up once like the pages in Settings, but each location has its own.
 - **Across the studio**, under a divider: **Customers, Corporate Requests**. **Corporate Requests is not above the divider** — a request records no `location_id` until it is scheduled, so there is nothing for the switcher to filter it by.
 - **Money** (folds): Finance (§20), PayNow payments (§22), Partial payments, Receipts.
-- **Packages** (folds): Class Packages, Private Sessions, Corporate Packages, Merch, Promo Codes: what the studio sells, shared across locations. Merch is shop-floor stock (mats, props, apparel) rather than catalogue governance, but like the rest of Packages it is managed by admins. A Promo Code crosses products, so it has a page of its own (contrast a Promotion, which belongs to exactly one product and is edited there).
+- **Packages** (folds): Class Packages, Private Sessions, Workshops & Retreats (§7e), Corporate Packages, Merch, Promo Codes: what the studio sells, shared across locations. Merch is shop-floor stock (mats, props, apparel) rather than catalogue governance, but like the rest of Packages it is managed by admins. A Promo Code crosses products, so it has a page of its own (contrast a Promotion, which belongs to exactly one product and is edited there).
 - **Team** (folds): Staff, Leave. **Leave** is the queue of every staff member's requests, each labelled with the applicant's role, where any admin decides any request, their own included. **My leave** (`/admin/my-leave`) is personal, so it is in the account menu: the admin's own balances, request form, documents and history, the same page instructors have at `/instructor/leave` (#315).
 - **Settings** (folds): Class Types, Entities, Global Policy, Business details, PayNow settings: set up once and changed now and then, and the same for every location. **Business details** (#391, #398, `/admin/business-details`, admins only) holds the studio's **Logo** (PNG or JPG, up to 2MB; a PNG up to 2 million pixels, a JPG up to 4096 × 4096; saved the moment it is picked), which takes the place of its initials and name in the portal's menu and sign-in, heads the member app (its top bar only, not the sign-in photo), and is drawn on its emails and Receipts; and sets what the studio's business documents say about it: first its **Business name** (required), the name it trades under, then the registration number, address and footer note its Receipts print, and the Receipt number prefix (default `R`), with a live preview of the number the next Receipt will take under the prefix being typed. A save applies to Receipts issued afterwards; earlier ones keep what they were issued with. The super portal's New studio form takes the same fields, optional: its "Domain name" field is `tenants.name`, the platform's own label, and a blank Business name is that Domain name. **Instructors are merged into Staff** — the Staff page has **Admin** and **Instructors** tabs. "+ Invite staff" (Admin tab) invites a staff member, and its role picker offers only Admin and Instructor; "+ Add instructor" (Instructors tab) routes to the instructor creation flow (which still captures bio and eligible class types, and no photo: the instructor sets their own picture). Instructor rows link to their detail page. There is no separate "Instructors" sidebar item.
 
@@ -98,14 +98,14 @@ The admin's sidebar keeps what the front desk uses all day in view, and folds th
 **Packages + Policies** (configure before creating scheduled sessions):
 5. Classes — credit bundles and unlimited memberships, any of them a trial (+ promotions)
 6. Private Sessions — PT packages (+ promotions)
-7. Workshops — multi-day workshop editor (housed under Packages; global/shared, not workspace-scoped — each workshop still picks its own location)
+7. Workshops & Retreats — multi-day workshops and their prices (§7e); each picks its own location
 
 **Schedule:**
 8. Schedule
    - **Timetable** — unified calendar view of all sessions (classes + workshops + PT) scoped to the active workspace
    - **Create Schedule** — every flow starts by arming the grid and clicking a slot (§7f):
      - Class instance (class type, instructor, date/time, duration, capacity, credit cost)
-     - Workshop — the slot becomes the first day of a new workshop in the Packages editor (§7c)
+     - Workshop — the slot becomes the first day of a new workshop in its editor (§7c)
      - Corporate session (via corporate request picker — see §9b)
      - PT session (via PT Request triage — see §9)
 
@@ -422,7 +422,7 @@ Classes made by a series show a repeat mark on the Schedule. Their detail page s
 
 ### 7c. Workshops on the Schedule
 
-The Schedule is the only place a workshop is created and edited; there is no workshop page under Packages and no list of workshops.
+A workshop is created and edited here or from Workshops & Retreats (§7e), in the same editor.
 
 - The scheduler's **"+ Workshop"** button arms the timetable grid (§7f). Clicking a slot opens the workshop editor at `/admin/schedule/new/workshop` with that slot as the workshop's **first day** — date, start and end pre-filled, range mode ready to extend across further days. Nothing is saved until the admin completes the editor (Basics → Days → Tiers, §18); saving or leaving goes back to the timetable on the week it was left on.
 - An existing workshop opens straight in the same editor, at `/admin/schedule/workshop/:id/edit`, from any of its `WorkshopDay` tiles (one tile per day, `Day N/M` chip) or its row in the List; saving or leaving goes back to the timetable. There is no separate workshop page: `/admin/schedule/workshop/:id` goes on to the editor.
@@ -449,9 +449,15 @@ A shared `<CapacityFields />` block appears on every scheduling form, reading "A
 
 **Session page** (admin and instructor): **Booked** `attending / attendance capacity` (e.g. 8 / 16); **Seats** `online used / online · buffer used / buffer`, plus "N overbooked" when any; the roster tags each buffer and overbook row; **Add member** searches the studio's members and books one on; when the member holds more than one package that can pay, a **Pay with** select opens on their row with the Default payer chosen and Ineligible packages greyed with their reason (a Dormant one says "Starts today, runs until {date}"), and with one or none the booking goes straight through (#333). Add member is there before, during and after the class, however long ago it ended, and gone only on a cancelled one (§11 Adding someone who didn't book). The timetable cell reads `attending / attendance capacity`. An instructor reaches this page for the classes they lead.
 
-### 7e. No Workshops page under Packages
+### 7e. Workshops & Retreats
 
-The old Packages → Workshops list and its `/admin/packages/workshops` pages are gone, with no redirect: workshops are created and edited on the Schedule (§7c). Each is tied to a `location_id`, so it shows on that workspace's Schedule. See §18 for the full spec.
+`/admin/workshops`, in the sidebar's Packages group, admins only: what every workshop costs, at every location whichever one the switcher is on. A retreat is a workshop, shown by its own name.
+
+- **Tabs:** Upcoming (the default), Past and Cancelled, each with its count. A workshop is upcoming until its last day ends, and one with no day yet is upcoming too. Upcoming is sorted by the next day still to end, soonest first; Past and Cancelled latest first. The list is paged on the server (`GET /portal/admin/workshops/price-list`).
+- **Each card:** the name, its dates, its location, and every tier with the price checkout charges now ("Free" at 0). When an early bird or a Promotion lowers it, the regular price is beside it struck through, with which one and until when. Under each tier is how many places are left, counted on the fullest day it covers, or "Full". A past or cancelled workshop is not on sale, so its tiers show their regular price alone.
+- **The name** opens the workshop editor (§18); **Edit prices**, on an upcoming one, opens it at Pricing tiers. **New workshop** opens the same form as the Schedule's, with no day picked yet. Opened from here the editor is at `/admin/workshops/:id/edit` or `/admin/workshops/new`, and saving, cancelling or going back returns to the list, on the tab and page it was on.
+
+See §18 for the full spec. The old `/admin/packages/workshops` pages are gone, with no redirect.
 
 ### 7g. An Instructor's Full studio schedule
 
@@ -1005,7 +1011,7 @@ The emails' triggers, for reference. The variables column is what this spec firs
 
 ## 18. Workshops (multi-day, on the Schedule)
 
-Workshops are created and edited from the Schedule (§7c) — **workspace-scoped** (each workshop carries a `location_id`, so its days show on that workspace's Schedule). There is no Packages → Workshops page.
+Workshops are created and edited from the Schedule (§7c), where each one's days show at its own location (`location_id`), or from Workshops & Retreats (§7e), which lists every location's.
 
 ### 18a. Data shape
 
@@ -1064,7 +1070,7 @@ Unchanged from prior spec: workshops are non-refundable and non-cancellable by c
 The staff portal draws a failed read as a failure, never as an empty list, a zero or "Unknown" (`fe-portal/src/lib/failed-read.ts`; the member app's rule is `fe-client-features` § 9.3). Where a screen cannot stand without a read, it replaces the list with one line, "Couldn't load the staff list." and so on, with **Try again** (`components/ui/load-failure.tsx`); where it can, the line sits beside what did load.
 
 - **Waiting, not failing.** A `401` on any call that sent the person's token ends the session (`lib/session-expiry.ts`, wired in `lib/api.ts`, handled by `lib/portal-auth.ts`): the token is forgotten and the session reads as signed out, so a studio's portal (`lib/workspace-context.tsx`) and the super portal (`components/platform/platform-shell.tsx`) each send the person to `/login?next=…`. A `503 maintenance` answer is the maintenance screen (`components/layout/maintenance-gate.tsx`). A screen whose read got either draws no failure of its own. A `401` on a call with no token, or a late one for a token since replaced, ends nothing.
-- **Lists.** Staff, Leave, PT requests, Corporate requests (the tab's old rows are dropped on a failed tab switch), Partial payments, Merch, the Studios list on the super portal, Finance's transactions and period figures, the admin and instructor timetables, My schedule, the Instructor's PT requests, the Teaching log and My leave each say what could not be loaded, with no tab count (a "(0)") and no empty state beside it. The pickers behind "+ PT" and "+ Corporate" say they couldn't load the pending requests, not "No pending PT requests."
+- **Lists.** Staff, Leave, PT requests, Corporate requests (the tab's old rows are dropped on a failed tab switch), Partial payments, Merch, Workshops & Retreats, the Studios list on the super portal, Finance's transactions and period figures, the admin and instructor timetables, My schedule, the Instructor's PT requests, the Teaching log and My leave each say what could not be loaded, with no tab count (a "(0)") and no empty state beside it. The pickers behind "+ PT" and "+ Corporate" say they couldn't load the pending requests, not "No pending PT requests."
 - **Searches and forms.** A failed member search (Add member on a roster, a private session's seat) says "Couldn't search members.", not "No members match.". Scheduling a PT request says it couldn't load the instructors and rooms rather than calling the bound coach no longer active, and cannot be submitted until they load. The workshop editor says it couldn't load the locations, instructors and rooms and cannot be saved until they do. The ClassPass setup guide says it couldn't check the locations waiting in review. The super portal's Studios page says when it couldn't check for running imports, and the maintenance switch says when it couldn't be read.
 - **The bell.** When the first notification summary read fails the bell shows a warning mark ("!") and reads "couldn't check what needs attention", and the panel's To do tab shows no count; the sidebar badges draw nothing until a summary has loaded. Once a summary has loaded, a failed poll keeps the last number.
 - **Shell.** If `/portal/auth/me` fails for any reason but a sign-out or a refusal, the page says it couldn't load the workspace, with Try again, instead of a spinner that never ends.

@@ -2,7 +2,8 @@ import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
-const buttonStyles = cva(
+/** A button's classes, for a link that looks like one. */
+export const buttonStyles = cva(
   // shrink-0 + whitespace-nowrap: in a narrow row a button must keep its own
   // width and push the row to wrap, never let its label collapse to one word
   // per line while the text beside it gets crushed to nothing.

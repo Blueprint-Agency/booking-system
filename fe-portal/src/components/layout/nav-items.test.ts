@@ -47,6 +47,19 @@ test("CPS-19 the sidebar offers ClassPass to an admin among the active location'
   assert.equal(visibleToRole(classpass, "instructor"), false);
 });
 
+test("WSP-78 the sidebar offers Workshops & Retreats under Packages to an admin, right after Private Sessions, and never to an instructor", () => {
+  const workshops = NAV_ITEMS.find((item) => item.href === "/admin/workshops");
+  assert.ok(workshops, "Workshops & Retreats is in the nav");
+  assert.equal(workshops.label, "Workshops & Retreats");
+  const packages = NAV_ITEMS.filter((item) => item.group === "Packages").map((item) => item.label);
+  assert.equal(packages[packages.indexOf("Private Sessions") + 1], "Workshops & Retreats");
+  assert.equal(visibleToRole(workshops, "admin"), true);
+  assert.equal(visibleToRole(workshops, "instructor"), false);
+  // The editor opened from there keeps the group open, and lists every location's.
+  assert.equal(groupOf("/admin/workshops/123/edit"), "Packages");
+  assert.equal(followsLocation("/admin/workshops"), false);
+});
+
 test("ADM-14 the location's pages and the everyday ones are always in view and everything else folds into four groups", () => {
   const labels = (place: string) => NAV_ITEMS.filter((item) => item.group === place).map((item) => item.label);
   assert.deepEqual(labels("Location"), ["Schedule", "Check-in", "PT Requests", "ClassPass", "Rooms"]);
