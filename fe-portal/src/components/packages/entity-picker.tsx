@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Label } from "@/components/ui";
+import { Label, Notice } from "@/components/ui";
 import { EntitySelect } from "@/components/entity-select";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useEntities } from "@/lib/use-entities";
@@ -113,7 +113,9 @@ export function EntityPicker({
         <p className="text-xs text-muted">Checking who holds this package…</p>
       )}
       {moving && preview?.for === value && preview.state === "loaded" && (
-        <p className="rounded-lg bg-warning/10 px-3 py-2 text-xs text-ink">{moveNotice(preview.members)}</p>
+        <Notice tone="amber" role="status">
+          {moveNotice(preview.members)}
+        </Notice>
       )}
       {moving && preview?.for === value && preview.state === "failed" && (
         <p className="text-xs text-error">

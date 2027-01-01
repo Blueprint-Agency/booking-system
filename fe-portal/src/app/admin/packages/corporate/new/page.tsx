@@ -1,14 +1,27 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
-import Link from "next/link";
-import { Loader2 } from "lucide-react";
-import { Button, FieldGrid, FormSection, PageHeader, Input, Label, Textarea, FormActions } from "@/components/ui";
+import { useState } from "react";
+import { Link } from "@/components/ui/link";
+import {
+  Button,
+  buttonStyles,
+  FieldGrid,
+  FormActions,
+  FormSection,
+  Input,
+  Label,
+  Notice,
+  PageHeader,
+  Textarea,
+} from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { EntityPicker } from "@/components/packages/entity-picker";
 import { entityRefusal } from "@/lib/entities";
+import { useBusy } from "@/lib/use-busy";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
+
+const LIST_HREF = "/admin/packages/corporate";
 
 export default function NewCorporatePackagePage() {
   const router = useRouter();
@@ -20,7 +33,9 @@ export default function NewCorporatePackagePage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [priceSgd, setPriceSgd] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  // Stays true once it is made, until the list has opened.
+  const [added, setAdded] = useState(false);
+  const [saving, run] = useBusy();
   const [error, setError] = useState<string | null>(null);
 
   // The first Entity is the picker's own choice, not an edit.
@@ -33,11 +48,9 @@ export default function NewCorporatePackagePage() {
     name !== "" || description !== "" || priceSgd !== "" || entityId !== firstEntityId,
   );
 
-  const onSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!api) return;
+  async function save() {
+    if (!api || added) return;
     setError(null);
-    setSubmitting(true);
     try {
       await api.post("/portal/admin/corporate-packages", {
         name: name.trim(),
@@ -45,23 +58,25 @@ export default function NewCorporatePackagePage() {
         description: description.trim() ? description.trim() : null,
         price_sgd: priceSgd,
       });
+      setAdded(true);
       unsaved.saved();
-      router.push("/admin/packages/corporate");
+      router.push(LIST_HREF);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(entityRefusal(err, `Failed (HTTP ${err.status})`));
-      } else {
-        setError("Network error");
-      }
-      setSubmitting(false);
+      setError(err instanceof ApiError ? entityRefusal(err, `Failed (HTTP ${err.status})`) : "Network error");
     }
-  };
+  }
 
   return (
     <div>
-      <PageHeader title="New corporate package" />
+      <PageHeader title="Add corporate package" back={{ href: LIST_HREF, label: "Corporate packages" }} />
 
-      <form onSubmit={onSubmit} className="space-y-6">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(save);
+        }}
+        className="space-y-6"
+      >
         <FormSection title="Package">
           <FieldGrid>
             <EntityPicker value={entityId} onChange={pickEntity} onReady={setEntityReady} />
@@ -74,7 +89,7 @@ export default function NewCorporatePackagePage() {
                 onChange={(e) => setName(e.target.value)}
                 maxLength={200}
                 required
-                placeholder="e.g. Acme Corp — Monthly"
+                placeholder="e.g. Acme Corp, monthly"
               />
             </div>
 
@@ -105,21 +120,14 @@ export default function NewCorporatePackagePage() {
           </FieldGrid>
         </FormSection>
 
-        {error && (
-          <div className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error">
-            {error}
-          </div>
-        )}
+        {error && <Notice tone="red">{error}</Notice>}
 
         <FormActions className="items-center">
-          <Link href="/admin/packages/corporate">
-            <Button type="button" variant="ghost">
-              Cancel
-            </Button>
+          <Link href={LIST_HREF} className={buttonStyles({ variant: "ghost" })}>
+            Cancel
           </Link>
-          <Button type="submit" disabled={submitting || !name.trim() || !priceSgd || !entityReady}>
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            Create
+          <Button type="submit" disabled={saving || added || !name.trim() || !priceSgd || !entityReady}>
+            {saving ? "Adding…" : "Add package"}
           </Button>
         </FormActions>
       </form>

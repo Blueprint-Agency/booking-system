@@ -24,16 +24,8 @@ export interface WorkshopAttendees {
 export const fetchWorkshopAttendees = (api: Api, role: "admin" | "instructor", id: string): Promise<WorkshopAttendees> =>
   api.get(role === "admin" ? `/portal/admin/workshops/${id}/attendees` : `/portal/instructor/sessions/workshop/${id}/roster`);
 
-/** The badge on a person's row. */
-export function paymentBadge(a: WorkshopAttendee): { label: string; tone: "sage" | "warning" | "neutral" } {
-  if (a.payment === "paid") return { label: "Paid", tone: "sage" };
-  if (a.payment === "unpaid") return { label: "Unpaid", tone: "warning" };
-  if (a.payment === "refunded") return { label: "Refunded", tone: "neutral" };
-  return { label: "Free", tone: "neutral" };
-}
-
-/** Under the name: the ticket, and why someone listed holds no place. */
+/** The ticket, and why someone listed holds no place. */
 export function attendeeLine(a: WorkshopAttendee): string {
   const why = a.has_place ? null : a.payment === "unpaid" ? "no place until paid" : "place cancelled";
-  return [a.ticket ?? "Ticket type removed", why].filter(Boolean).join(" · ");
+  return [a.ticket ?? "Ticket type removed", why].filter(Boolean).join(", ");
 }

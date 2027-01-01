@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Dialog, DialogFooter, Button, Input, Label } from "@/components/ui";
+import { Dialog, DialogFooter, Button, Input, Label, RadioGroup, Textarea } from "@/components/ui";
 import { PromotionsEditor } from "./promotions-editor";
 import { EntityPicker } from "./entity-picker";
 import { TrialCheckbox } from "./trial-checkbox";
@@ -8,11 +8,6 @@ import { hasPromotionOverlap } from "@/lib/promotions";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useBusy } from "@/lib/use-busy";
 import type { ClassPackage, ClassPackageKind, Promotion } from "@/types";
-
-const KIND_LABELS: Record<ClassPackageKind, string> = {
-  credit_bundle: "Credit bundle",
-  unlimited: "Unlimited",
-};
 
 export function ClassPackageDialog({
   pkg,
@@ -67,30 +62,22 @@ export function ClassPackageDialog({
       onOpenChange={(o) => !o && onClose()}
       title={pkg ? "Edit package" : "Add package"}
       busy={busy}
-      // The type and the promotions are changed by buttons, which the dialog can't see.
-      dirty={
-        kind !== (pkg?.kind ?? "credit_bundle") || !sameValue(promotions, pkg?.promotions ?? []) ? true : undefined
-      }
+      // Promotions are added and removed by buttons, which the dialog can't see.
+      dirty={sameValue(promotions, pkg?.promotions ?? []) ? undefined : true}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
           <Label>Type</Label>
-          <div className="flex gap-2">
-            {(["credit_bundle", "unlimited"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setKind(k)}
-                className={`min-h-10 min-w-0 flex-1 rounded-lg border px-1.5 py-2 text-sm font-medium transition sm:px-3 ${
-                  kind === k
-                    ? "border-accent bg-accent/10 text-accent"
-                    : "border-border bg-paper text-muted hover:bg-warm hover:text-ink"
-                }`}
-              >
-                {KIND_LABELS[k]}
-              </button>
-            ))}
-          </div>
+          <RadioGroup
+            label="Type"
+            value={kind}
+            onValueChange={setKind}
+            options={[
+              { value: "credit_bundle", label: "Credit bundle" },
+              { value: "unlimited", label: "Unlimited" },
+            ]}
+            className="grid gap-2 space-y-0 min-[340px]:grid-cols-2"
+          />
         </div>
 
         <TrialCheckbox
@@ -130,7 +117,7 @@ export function ClassPackageDialog({
           <Label htmlFor="pkg-desc">
             Description {isTrial ? "" : "(optional)"}
           </Label>
-          <textarea
+          <Textarea
             id="pkg-desc"
             required={isTrial}
             rows={2}
@@ -138,7 +125,6 @@ export function ClassPackageDialog({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Shown to customers"
-            className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
           />
         </div>
 
@@ -209,7 +195,7 @@ export function ClassPackageDialog({
             Cancel
           </Button>
           <Button type="submit" disabled={busy || promosOverlap ||!entityReady}>
-            {pkg ? "Save" : "Create"}
+            {pkg ? "Save" : "Add"}
           </Button>
         </DialogFooter>
       </form>

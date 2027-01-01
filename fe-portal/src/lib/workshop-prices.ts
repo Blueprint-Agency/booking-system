@@ -1,14 +1,14 @@
 /**
- * The Workshops & Retreats page: what `GET /portal/admin/workshops/price-list`
+ * The Workshops & retreats page: what `GET /portal/admin/workshops/price-list`
  * sends, the page's place in the address bar, and how a workshop's dates, prices
  * and places read. The backend works every price out; nothing here does.
  */
 import { formatDate, formatSgd, formatTime } from "./formatters";
 
 export const WORKSHOP_VIEWS = [
-  { value: "upcoming", label: "Upcoming", empty: "No upcoming workshops" },
-  { value: "past", label: "Past", empty: "No past workshops" },
-  { value: "cancelled", label: "Cancelled", empty: "No cancelled workshops" },
+  { value: "upcoming", label: "Upcoming", empty: "No upcoming workshops." },
+  { value: "past", label: "Past", empty: "No past workshops." },
+  { value: "cancelled", label: "Cancelled", empty: "No cancelled workshops." },
 ] as const;
 export type WorkshopView = (typeof WORKSHOP_VIEWS)[number]["value"];
 
@@ -105,18 +105,29 @@ export const editWorkshopHref = (id: string, s: WorkshopListState) => `${LIST_PA
 /** The link back from the editor, off the query it was opened with. */
 export const workshopListBack = (search: string) => ({
   href: workshopListHref(readWorkshopList(search)),
-  label: "Back to Workshops & Retreats",
+  label: "Workshops & retreats",
 });
 
-/** "Sat 9 Jan 2027, 9:00am – 5:00pm", or "9 Jan – 11 Jan 2027 · 3 days". */
-export function workshopDates(timezone: string, w: Pick<PricedWorkshop, "starts_at" | "ends_at" | "days_count">): string {
-  if (!w.starts_at || !w.ends_at) return "No dates yet";
+type Dated = Pick<PricedWorkshop, "starts_at" | "ends_at" | "days_count">;
+
+/** Its day and its times, or its first and last day and how many it has. */
+export function workshopWhen(timezone: string, w: Dated): { days: string; detail: string | null } {
+  if (!w.starts_at || !w.ends_at) return { days: "No dates yet", detail: null };
   if (w.days_count === 1) {
-    return `${formatDate(timezone, w.starts_at, "EEE d MMM yyyy")}, ${formatTime(timezone, w.starts_at)} – ${formatTime(timezone, w.ends_at)}`;
+    return {
+      days: formatDate(timezone, w.starts_at, "EEE d MMM yyyy"),
+      detail: `${formatTime(timezone, w.starts_at)} – ${formatTime(timezone, w.ends_at)}`,
+    };
   }
   const sameYear = formatDate(timezone, w.starts_at, "yyyy") === formatDate(timezone, w.ends_at, "yyyy");
   const from = formatDate(timezone, w.starts_at, sameYear ? "d MMM" : "d MMM yyyy");
-  return `${from} – ${formatDate(timezone, w.ends_at, "d MMM yyyy")} · ${w.days_count} days`;
+  return { days: `${from} – ${formatDate(timezone, w.ends_at, "d MMM yyyy")}`, detail: `${w.days_count} days` };
+}
+
+/** The same on one line: "Sat 9 Jan 2027, 9:00am – 5:00pm", or "9 Jan – 11 Jan 2027 · 3 days". */
+export function workshopDates(timezone: string, w: Dated): string {
+  const { days, detail } = workshopWhen(timezone, w);
+  return detail ? `${days}${w.days_count === 1 ? ", " : " · "}${detail}` : days;
 }
 
 export const tierPrice = (sgd: string) => (Number(sgd) === 0 ? "Free" : formatSgd(Number(sgd)));
