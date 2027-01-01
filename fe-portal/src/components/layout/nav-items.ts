@@ -125,7 +125,8 @@ export function groupOf(pathname: string): NavGroup | null {
 
 /**
  * Whether the page at `pathname` shows only the location picked in the switcher.
- * On a phone the switcher is in the top bar on these pages only.
+ * On a phone the switcher is in the menu on every page, and in the top bar on
+ * these only.
  */
 export function followsLocation(pathname: string): boolean {
   return NAV_ITEMS.some((item) => item.group === "Location" && isCurrent(item, pathname));

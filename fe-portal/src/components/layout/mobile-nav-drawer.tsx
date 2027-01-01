@@ -6,12 +6,14 @@ import { useModalFocus } from "@/lib/use-modal-focus";
 
 interface NavContents {
   brand: React.ReactNode;
+  /** Kept in view above the links, which scroll under it, as in `SidebarFrame`. */
+  top?: React.ReactNode;
   /** The links, given what closes the drawer as one is followed. */
   children: (close: () => void) => React.ReactNode;
 }
 
 /** The menu button in the top bar, and the drawer of links it opens, below `lg`. */
-export function MobileNavDrawer({ brand, children }: NavContents) {
+export function MobileNavDrawer({ brand, top, children }: NavContents) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -24,7 +26,7 @@ export function MobileNavDrawer({ brand, children }: NavContents) {
         <Menu className="h-5 w-5" />
       </button>
       {open && (
-        <Drawer brand={brand} onClose={() => setOpen(false)}>
+        <Drawer brand={brand} top={top} onClose={() => setOpen(false)}>
           {children}
         </Drawer>
       )}
@@ -32,7 +34,7 @@ export function MobileNavDrawer({ brand, children }: NavContents) {
   );
 }
 
-function Drawer({ brand, children, onClose }: NavContents & { onClose: () => void }) {
+function Drawer({ brand, top, children, onClose }: NavContents & { onClose: () => void }) {
   const panel = useRef<HTMLElement>(null);
   useModalFocus(panel, { onEscape: onClose });
   const close = useRef(onClose);
@@ -40,14 +42,23 @@ function Drawer({ brand, children, onClose }: NavContents & { onClose: () => voi
     close.current = onClose;
   });
   // Widened past `lg` (a tablet turned on its side) the drawer is hidden, and
-  // left open it would keep the page from scrolling.
+  // left open it would keep the page from scrolling. A dialog opened from it would
+  // go with it, and what was typed there, so it waits for that one to close:
+  // `useModalFocus` marks a covered dialog `aria-hidden`.
   useEffect(() => {
+    const el = panel.current;
+    if (!el) return;
     const wide = window.matchMedia("(min-width: 1024px)");
     const onChange = () => {
-      if (wide.matches) close.current();
+      if (wide.matches && !el.hasAttribute("aria-hidden")) close.current();
     };
+    const uncovered = new MutationObserver(onChange);
+    uncovered.observe(el, { attributeFilter: ["aria-hidden"] });
     wide.addEventListener("change", onChange);
-    return () => wide.removeEventListener("change", onChange);
+    return () => {
+      uncovered.disconnect();
+      wide.removeEventListener("change", onChange);
+    };
   }, []);
   return createPortal(
     <div className="fixed inset-0 z-50 lg:hidden">
@@ -71,7 +82,8 @@ function Drawer({ brand, children, onClose }: NavContents & { onClose: () => voi
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto">{children(onClose)}</div>
+        {top && <div className="shrink-0 px-2.5 pb-1 pt-2.5">{top}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto">{children(onClose)}</div>
       </aside>
     </div>,
     document.body,
