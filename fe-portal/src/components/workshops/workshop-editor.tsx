@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Save, Ban, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FormSection, Input, Label, LoadFailure, namedOptions, PageHeader, SelectMenu, StatusBadge } from "@/components/ui";
+import { Button, FormSection, Input, Label, LoadFailure, namedOptions, PageHeader, SelectMenu, StatusBadge, FormActions } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { WorkshopDaysEditor, newDay } from "./workshop-days-editor";
 import { WorkshopTiersEditor } from "./workshop-tiers-editor";
@@ -675,7 +675,7 @@ export function WorkshopEditor({
         </div>
       )}
 
-      <div className="flex flex-wrap justify-end gap-2">
+      <FormActions className="flex-wrap">
         <Button variant="ghost" onClick={() => unsaved.leave(onCancel)}>
           Cancel
         </Button>
@@ -690,7 +690,7 @@ export function WorkshopEditor({
             </>
           )}
         </Button>
-      </div>
+      </FormActions>
       {unsaved.dialog}
     </div>
   );

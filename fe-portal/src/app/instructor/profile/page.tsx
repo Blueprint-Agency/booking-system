@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Save } from "lucide-react";
-import { Button, FormSection, Input, Label, LoadFailure, PageHeader, Textarea } from "@/components/ui";
+import { Button, FormSection, Input, Label, LoadFailure, PageHeader, Textarea, FormActions } from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError } from "@/lib/api";
@@ -143,7 +143,7 @@ export default function InstructorProfilePage() {
             </div>
           </FormSection>
 
-          <div className="flex justify-end">
+          <FormActions>
             <Button type="submit" className="w-full sm:w-auto" disabled={saving}>
               {saving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -152,7 +152,7 @@ export default function InstructorProfilePage() {
               )}
               Save profile
             </Button>
-          </div>
+          </FormActions>
         </form>
       )}
     </div>

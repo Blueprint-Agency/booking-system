@@ -3,7 +3,7 @@ import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { redirect } from "next/navigation";
 import { Ban, Loader2, Save } from "lucide-react";
-import { Badge, Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
+import { Badge, Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu, FormActions } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { SeriesPanel } from "@/components/schedule/series-panel";
@@ -407,6 +407,19 @@ function ClassEditor({
   }
 
   const cancelCopy = confirmCancel ? wouldCancelCopy(confirmCancel.count) : null;
+  const cancelButton = onCancelClass && (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={onCancelClass}
+      disabled={saving}
+      className="text-error hover:text-error"
+    >
+      <Ban className="h-4 w-4" />
+      Cancel class
+    </Button>
+  );
 
   return (
     <section
@@ -522,26 +535,16 @@ function ClassEditor({
           />
         </div>
       </div>
+      {/* Ending the class is not the form's main action: on a phone it is not pinned with Save. */}
+      {!disabled && cancelButton && <div className="mt-4 flex justify-end md:hidden">{cancelButton}</div>}
       {err && (
         <p className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
           {err}
         </p>
       )}
       {!disabled && (
-        <div className="mt-4 flex flex-wrap justify-end gap-2">
-          {onCancelClass && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={onCancelClass}
-              disabled={saving}
-              className="text-error hover:text-error"
-            >
-              <Ban className="h-4 w-4" />
-              Cancel class
-            </Button>
-          )}
+        <FormActions className="mt-4 flex-wrap">
+          {cancelButton && <div className="max-md:hidden">{cancelButton}</div>}
           <Button
             size="sm"
             onClick={handleSave}
@@ -554,7 +557,7 @@ function ClassEditor({
             )}
             Save changes
           </Button>
-        </div>
+        </FormActions>
       )}
       {cancelCopy && (
         <Dialog
@@ -951,7 +954,7 @@ function PtEditor({
         </p>
       )}
       {!disabled && (
-        <div className="mt-4 flex justify-end">
+        <FormActions className="mt-4">
           <Button
             size="sm"
             onClick={handleSave}
@@ -964,7 +967,7 @@ function PtEditor({
             )}
             Save changes
           </Button>
-        </div>
+        </FormActions>
       )}
     </section>
   );
@@ -1372,7 +1375,7 @@ function CorporateEditor({
         </p>
       )}
       {!cancelled && (
-        <div className="mt-4 flex justify-end">
+        <FormActions className="mt-4">
           <Button
             size="sm"
             onClick={handleSave}
@@ -1387,7 +1390,7 @@ function CorporateEditor({
             )}
             Save changes
           </Button>
-        </div>
+        </FormActions>
       )}
     </section>
   );

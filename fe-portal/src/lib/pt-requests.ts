@@ -1,6 +1,7 @@
 // Wire shape for the admin PT-request triage queue.
 // Mirrors be/src/routes/portal/pt-request-routes.ts `ptRequestJson()`.
-import { formatPlainDay } from "./formatters";
+import { formatShortDay } from "./formatters";
+import { sessionTypeLabel } from "./pt-manual";
 
 export type PtStatus =
   | "pending"
@@ -28,9 +29,12 @@ export function ptSlotTime(s: PtProposedSlot): string {
   return s.end_time ? `${hhmm(s.start_time)}–${hhmm(s.end_time)}` : hhmm(s.start_time);
 }
 
-/** "Thu 3 Apr, 09:00": a proposed slot as staff read it. */
-export function ptSlotLabel(s: PtProposedSlot): string {
-  return `${formatPlainDay(s.proposed_date)}, ${ptSlotTime(s)}`;
+/**
+ * "Thu 3 Apr, 09:00": a proposed slot as staff read it, with the year when it
+ * is not the studio's current one. The day is the day proposed in every zone.
+ */
+export function ptSlotLabel(timezone: string, s: PtProposedSlot): string {
+  return `${formatShortDay(timezone, s.proposed_date)}, ${ptSlotTime(s)}`;
 }
 
 /** Start as HH:MM, for prefilling a scheduling form. */
@@ -226,8 +230,8 @@ export function ptInFilter(r: ApiPtRequest, f: PtFilter): boolean {
  * no request from the member — no proposed slots, class type or message — so
  * it reads "Manual" and names who and where it was put on instead.
  */
-export function ptRequestSummary(r: ApiPtRequest): string {
-  const type = r.session_type.toUpperCase();
+export function ptRequestSummary(timezone: string, r: ApiPtRequest): string {
+  const type = sessionTypeLabel(r.session_type);
   if (r.origin === "portal") {
     return [
       type,
@@ -243,7 +247,7 @@ export function ptRequestSummary(r: ApiPtRequest): string {
   const more = r.slots.length - 1;
   return (
     `${type} · ${ptClassTypeName(r.class_type)}` +
-    (first ? ` · ${first.proposed_date} ${ptSlotTime(first)}` : "") +
+    (first ? ` · ${ptSlotLabel(timezone, first)}` : "") +
     (more > 0 ? ` +${more} more` : "") +
     (r.session_type === "2on1" && !r.co_client?.clientId ? " · partner: needs account" : "") +
     (r.bound_instructor ? ` · with ${r.bound_instructor.name}` : "")
