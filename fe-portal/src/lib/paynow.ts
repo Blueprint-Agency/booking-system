@@ -1,6 +1,6 @@
 import { ApiError, type Api } from "@/lib/api";
 import { refusalCode } from "./access-refusal";
-import { formatShortDateTime, formatTime } from "./formatters";
+import { formatDate, formatShortDateTime, formatTime } from "./formatters";
 import { localDay } from "./local-day";
 import { ALREADY_REFUNDED, type SaleSold } from "./refund-copy";
 import { refusalMessage } from "./refusal-message";
@@ -165,3 +165,7 @@ export function messagePreview(template: string): string {
   const example: Record<string, string> = { package: "10-class pack", price: "S$180.00", name: "Mei Tan" };
   return template.replace(/\{(package|price|name)\}/g, (_, key: string) => example[key]!);
 }
+
+/** When a payment was decided, and by whom: "26 Dec 2026, 3:05pm, Jo". */
+export const decidedLine = (timezone: string, p: Pick<PaynowPayment, "decided_at" | "decided_by_name">): string =>
+  [p.decided_at && `${formatDate(timezone, p.decided_at, "d MMM yyyy")}, ${formatTime(timezone, p.decided_at)}`, p.decided_by_name].filter(Boolean).join(", ");

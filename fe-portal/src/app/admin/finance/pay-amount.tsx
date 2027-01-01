@@ -9,6 +9,7 @@
  * typed down the list as fast as somebody can type them.
  */
 import { useId, useRef, useState } from "react";
+import { toast } from "sonner";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import {
@@ -28,6 +29,7 @@ import {
   commit,
   conflicted,
   failed,
+  payPrefix,
   RESTING,
   saved,
   shownAmount,
@@ -79,6 +81,7 @@ export function PayAmount({
   // Read by the handlers in place of the state: Enter commits and then moves
   // focus, and the blur that follows must find the save already begun.
   const now = useRef(box);
+  const input = useRef<HTMLInputElement>(null);
   const statusId = useId();
   const manual = row.pay_kind === "manual";
   const stored = row.pay_sgd;
@@ -88,6 +91,11 @@ export function PayAmount({
     if (unsaved(next)) drafts.set(key, next);
     else drafts.delete(key);
     setBox(next);
+  }
+
+  /** A save may fail after its row was left: on another tab, page or filter, nobody would see it say so. */
+  function sayIfUnseen(why: string) {
+    if (!input.current?.getClientRects().length) toast.error(`Pay for ${what} was not saved. ${why}`, { duration: 12000 });
   }
 
   async function store(amount: number | null, typed: string, isUndo = false) {
@@ -100,11 +108,13 @@ export function PayAmount({
       const theirs = payChangedTo(err);
       if (theirs !== undefined) {
         put(conflicted(typed));
+        sayIfUnseen(`Someone else changed it to ${amountText(theirs)}.`);
         onStored(row, theirs);
         return;
       }
       const why = financeErrorMessage(err);
       put(failed(typed, why));
+      sayIfUnseen(why);
       if (financeNeedsReload(err)) onGone(why);
     }
   }
@@ -164,13 +174,16 @@ export function PayAmount({
     }
   })();
 
+  const shown = shownAmount(box, stored);
+  const prefix = payPrefix(shown);
   return (
     <div className="ml-auto w-36">
       <span className="relative block">
         <span aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">
-          S$
+          {prefix}
         </span>
         <input
+          ref={input}
           {...{ [PAY_BOX]: "" }}
           type="text"
           // A phone's decimal keypad has no minus key, which a deduction needs.
@@ -184,12 +197,13 @@ export function PayAmount({
           // Not `disabled`, which would throw the focus away: read-only holds
           // the box while its save is on the way.
           readOnly={box.status === "saving"}
-          value={shownAmount(box, stored)}
+          value={shown}
           onChange={(e) => put(typeInto(e.target.value))}
           onBlur={() => leave()}
           onKeyDown={onKeyDown}
           className={cn(
-            "h-11 w-full rounded-lg border bg-card pl-9 pr-3 text-right text-sm font-semibold tabular-nums text-ink placeholder:font-medium placeholder:text-warning-ink read-only:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-9",
+            "h-11 w-full rounded-lg border bg-card pr-3 text-right text-sm font-semibold tabular-nums text-ink placeholder:font-medium placeholder:text-warning-ink read-only:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-9",
+            prefix.startsWith("Pay") ? "pl-16" : "pl-11",
             unsaved(box) ? "border-error bg-error/5" : row.unpriced && box.text === null ? "border-warning bg-warning/10" : "border-border",
           )}
         />

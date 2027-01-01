@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { presetRange } from "./date-range";
 import { localDay } from "./local-day";
-import { monthOf, periodName, periodOf, PERIODS, spanOf, stepMonth } from "./period";
+import { monthOf, periodLabel, periodName, periodOf, PERIODS, spanOf, stepMonth } from "./period";
 
 const SG = "Asia/Singapore";
 const TODAY = "2026-12-30";
@@ -37,6 +37,15 @@ test("FIN-147 every period there was is still offered, and each reads as what it
     assert.ok(periodOf(SG, range), label);
     assert.notEqual(periodName(SG, range, localDay(SG)), "Custom dates", label);
   }
+});
+
+test("FIN-147 a period that is no month says its dates, and dates of the reader's own are its name", () => {
+  const now = localDay(SG);
+  assert.deepEqual(periodLabel(SG, NOVEMBER, TODAY), { name: "November 2026", dates: null });
+  assert.deepEqual(periodLabel(SG, null, TODAY), { name: "All time", dates: null });
+  assert.deepEqual(periodLabel(SG, { from: "2020-03-04", to: "2020-03-10" }, TODAY), { name: "4 to 10 Mar 2020", dates: null });
+  const week = presetRange(SG, "7d");
+  assert.deepEqual(periodLabel(SG, week, now), { name: "Last 7 days", dates: spanOf(week, "") });
 });
 
 test("FIN-147 a period's dates, with the year where it is not this one", () => {

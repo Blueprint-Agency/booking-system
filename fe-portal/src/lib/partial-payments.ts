@@ -1,4 +1,5 @@
 import type { Api } from "@/lib/api";
+import { formatDate } from "./formatters";
 import type { RefundProgress } from "./refund-copy";
 
 /**
@@ -13,6 +14,8 @@ export interface PartialPayment {
   client_id: string | null;
   client_name: string | null;
   client_phone: string | null;
+  /** When they began paying for it. */
+  created_at: string;
   paid_sgd: string;
   outstanding_sgd: string;
   last_payment_at: string;
@@ -37,6 +40,9 @@ export interface PartialPayments {
 }
 
 export const listPartialPayments = (api: Api) => api.get<PartialPayments>("/portal/admin/purchases");
+
+/** When they began paying: "Started 4 Dec 2026". */
+export const startedLine = (timezone: string, p: Pick<PartialPayment, "created_at">) => `Started ${formatDate(timezone, p.created_at, "d MMM yyyy")}`;
 
 /** How long ago the last payment landed: "41 days ago". */
 export function lastPaid(days: number): string {

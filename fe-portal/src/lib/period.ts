@@ -50,6 +50,17 @@ export function periodName(timezone: string, range: DateRange, today: string): s
   return periodOf(timezone, range)?.label ?? "Custom dates";
 }
 
+/**
+ * What the control's button says. A month is its own dates. Any other period has
+ * them beside its name, and dates of the reader's own are their name.
+ */
+export function periodLabel(timezone: string, range: DateRange, today: string): { name: string; dates: string | null } {
+  const name = periodName(timezone, range, today);
+  const dates = spanOf(range, "");
+  if (!dates || monthOf(range, today)) return { name, dates: null };
+  return periodOf(timezone, range) ? { name, dates } : { name: dates, dates: null };
+}
+
 /** "1 to 30 Dec", "28 Nov to 4 Dec", "14 Dec"; with the year when it is not `today`'s. Null for All time. */
 export function spanOf(range: DateRange, today: string): string | null {
   if (!range) return null;

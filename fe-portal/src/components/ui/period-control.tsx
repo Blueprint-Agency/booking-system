@@ -6,13 +6,13 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { presetRange, sameRange, type DateRange } from "@/lib/date-range";
 import { EARLIEST_DATE, LATEST_DATE } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
-import { monthOf, periodName, periodOf, PERIODS, spanOf, stepMonth } from "@/lib/period";
+import { monthOf, periodLabel, periodOf, PERIODS, spanOf, stepMonth } from "@/lib/period";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
 import { Input } from "./input";
 
 const PART =
-  "inline-flex h-full items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-40";
+  "inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:opacity-40";
 
 /**
  * The period a page is about: a month at a time with the arrows, or from the
@@ -54,6 +54,7 @@ export function PeriodControl({ value, onChange }: { value: DateRange; onChange:
 
   const isMonth = monthOf(value, today) !== null;
   const chosen = periodOf(timezone, value)?.key;
+  const { name, dates } = periodLabel(timezone, value, today);
   const step = (by: -1 | 1) => {
     const to = stepMonth(value, today, by);
     const Icon = by < 0 ? ChevronLeft : ChevronRight;
@@ -72,7 +73,7 @@ export function PeriodControl({ value, onChange }: { value: DateRange; onChange:
 
   return (
     <div ref={root} className="relative flex w-full items-center gap-3 md:w-auto">
-      <div className="flex h-11 w-full min-w-0 rounded-lg border border-border bg-card md:h-10 md:w-auto pointer-coarse:h-tap">
+      <div className="flex min-h-11 w-full min-w-0 rounded-lg border border-border bg-card md:min-h-10 md:w-auto pointer-coarse:min-h-tap">
         {isMonth && step(-1)}
         <button
           ref={trigger}
@@ -80,16 +81,20 @@ export function PeriodControl({ value, onChange }: { value: DateRange; onChange:
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
-          aria-label={`Period: ${periodName(timezone, value, today)}`}
+          aria-label={`Period: ${[name, dates].filter(Boolean).join(", ")}`}
           onClick={() => setOpen((o) => !o)}
           className={cn(PART, "min-w-0 flex-1 gap-2 px-3 text-sm font-semibold text-ink md:min-w-44", !isMonth && "rounded-lg")}
         >
-          <span className="truncate">{periodName(timezone, value, today)}</span>
+          <span className="min-w-0">
+            <span className="block truncate">{name}</span>
+            {/* Beside the control where there is room. */}
+            {dates && <span className="block truncate text-xs font-normal text-muted md:hidden">{dates}</span>}
+          </span>
           <ChevronDown aria-hidden className={cn("h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-180")} />
         </button>
         {isMonth && step(1)}
       </div>
-      {value && <span className="hidden whitespace-nowrap text-sm text-muted md:block">{spanOf(value, "")}</span>}
+      {(isMonth || dates) && <span className="hidden whitespace-nowrap text-sm text-muted md:block">{spanOf(value, "")}</span>}
       {open && (
         <div
           id={menuId}

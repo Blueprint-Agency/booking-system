@@ -78,6 +78,18 @@ export function conductedByOptions(staff: readonly Processor[], chosen: string, 
   return [...options, { value: chosen, label: staff.find((s) => s.id === chosen)?.name ?? nameOf(chosen) ?? "This person", group: "Staff" }];
 }
 
+/** How many filters are on, what is searched for among them. */
+export const narrowedBy = (f: ReportFilter) => [f.show, f.type, f.paid, f.by, f.location, f.q.trim()].filter(Boolean).length;
+
+/**
+ * How many sessions need an amount, or null where nobody has said. The summary
+ * counts them; a list of exactly those is as good. Not knowing is not none.
+ */
+export function unsetCount(summary: number | undefined, filter: ReportFilter, listed: number | undefined): number | null {
+  if (summary !== undefined) return summary;
+  return filter.show === NEEDS_AMOUNT && narrowedBy(filter) === 1 && listed !== undefined ? listed : null;
+}
+
 /** The filter as the backend takes it. */
 export function toLedger(f: ReportFilter): Omit<FinanceFilters, "range"> {
   const [kind, what] = f.type.split(":") as [string, string | undefined];

@@ -111,6 +111,7 @@ test('FIN-113, FIN-125 a sale waits until staff say who conducted it, and Financ
     await expect(change.getByRole('button', { name: 'Save' })).toBeDisabled()
     await choose(change.getByLabel('Conducted by'), customer.name)
     await change.getByRole('button', { name: 'Save' }).click()
+    await expect(page.getByText(`Saved. Conducted by ${customer.name}.`, { exact: true })).toBeVisible()
     await expect(change).toHaveCount(0)
     await expect(details(page).getByRole('definition').filter({ hasText: 'Change' })).toContainText(customer.name)
 

@@ -52,7 +52,18 @@ import {
   type LedgerSort,
   type LedgerSortKey,
 } from "@/lib/finance";
-import { conductedByOptions, NEEDS_AMOUNT, NO_FILTER, PAID_OPTIONS, SHOW_OPTIONS, toLedger, TYPE_OPTIONS, type ReportFilter } from "@/lib/finance-report";
+import {
+  conductedByOptions,
+  narrowedBy,
+  NEEDS_AMOUNT,
+  NO_FILTER,
+  PAID_OPTIONS,
+  SHOW_OPTIONS,
+  toLedger,
+  TYPE_OPTIONS,
+  unsetCount,
+  type ReportFilter,
+} from "@/lib/finance-report";
 import {
   amountOf,
   cameBack,
@@ -92,6 +103,7 @@ const NEWEST: LedgerSort = { by: "date", down: true };
 const startsDown = (by: LedgerSortKey) => by === "date" || by === "amount";
 
 export function Report({
+  active,
   range,
   entity,
   filter,
@@ -100,21 +112,25 @@ export function Report({
   onSort,
   unset,
   focusFirst,
+  onFocused,
   reloadKey,
   nameOf,
   onChanged,
   onReady,
 }: {
+  /** Whether this tab is the one shown. It stays mounted, so what is typed outlives a look at another, and reads only while it is. */
+  active: boolean;
   range: DateRange;
   entity: string;
   filter: ReportFilter;
   onFilter: Dispatch<SetStateAction<ReportFilter>>;
   sort: LedgerSort;
   onSort: (sort: LedgerSort) => void;
-  /** How many sessions in the period need an amount, whatever the filter. */
-  unset: number;
-  /** Bumped when somebody came here to fill in amounts: the first box takes the cursor. */
-  focusFirst: number;
+  /** How many sessions in the period need an amount, whatever the filter; undefined while the summary has not said. */
+  unset: number | undefined;
+  /** Somebody came here to fill in amounts: the first box takes the cursor, once. */
+  focusFirst: boolean;
+  onFocused: () => void;
   /** Bumped when an entry was added. */
   reloadKey: number;
   /** An instructor's name, for a filter on one who is in no list of staff. */
@@ -145,15 +161,23 @@ export function Report({
   const [stale, setStale] = useState(false);
   const data = loaded?.period === period ? loaded.answer : null;
   const current = loaded?.asked === asked;
-  /** Rows given an amount while only those without are shown: they stay, to be seen and undone. */
-  const [justSet, setJustSet] = useState<ReadonlySet<string>>(new Set());
+  /**
+   * Rows given an amount while only those without are shown: they stay, to be
+   * seen and undone. A ref, read when an answer lands: amounts are typed faster
+   * than they save, and each save must keep the ones before it.
+   */
+  const justSet = useRef<ReadonlySet<string>>(new Set());
   const [drafts] = useState<PayDrafts>(() => new Map());
 
   // Only the newest read may land: a slow answer for the filters just left must
   // not be drawn under the ones now shown.
   const latest = useRef(0);
+  /** What the list on screen answers; null while there is none, a first read that failed included. */
+  const have = useRef<string | null>(null);
   const load = useCallback(
-    async (keep?: ReadonlySet<string>) => {
+    async ({ fresh = false }: { fresh?: boolean } = {}) => {
+      // The same question again is read behind the rows, and leaves each where it is.
+      const same = !fresh && have.current === asked;
       if (!api) return;
       const seq = ++latest.current;
       setStale(false);
@@ -164,20 +188,34 @@ export function Report({
         setLoaded((was) => ({
           period,
           asked,
-          answer: keep && was?.asked === asked ? { ...answer, rows: inPlace(was.answer.rows, answer.rows, keep) } : answer,
+          answer: same && was?.asked === asked ? { ...answer, rows: inPlace(was.answer.rows, answer.rows, justSet.current) } : answer,
         }));
+        have.current = asked;
       } catch (err) {
         // A `401` or maintenance is answered by the sign-in and the maintenance screen.
         if (seq !== latest.current || answeredElsewhere(err)) return;
-        if (keep) setStale(true);
-        else setError(loadError(err));
+        if (same) return setStale(true);
+        have.current = null;
+        setError(loadError(err));
       }
     },
     [api, timezone, filter, sort, range, entity, period, asked],
   );
+  // Read on coming to the tab, too. A row just added takes its own place in the order.
+  const added = useRef(reloadKey);
   useEffect(() => {
-    void load();
-  }, [load, reloadKey]);
+    if (!active) return;
+    void load({ fresh: added.current !== reloadKey });
+    added.current = reloadKey;
+  }, [active, load, reloadKey]);
+  // Text that is no amount was refused on the way out of its box, and nobody is left looking at it.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (wasActive.current && !active && drafts.size > 0) {
+      toast.warning(`${plural(drafts.size, "pay amount")} not saved. ${drafts.size === 1 ? "It is" : "They are"} still in Report.`, { duration: 12000 });
+    }
+    wasActive.current = active;
+  }, [active, drafts]);
   // A save may answer after the filter moved on: it reads again for the one now shown.
   const reload = useRef(load);
   useEffect(() => {
@@ -196,34 +234,32 @@ export function Report({
 
   const [opened, setOpened] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const [focused, setFocused] = useState(0);
-  if (ready && focusFirst !== focused) setFocused(focusFirst);
   useEffect(() => {
-    if (!focused) return;
+    if (!focusFirst || !active || !current) return;
+    onFocused();
     const box = list.current?.querySelector<HTMLElement>('[data-unset="true"] input');
     box?.focus({ preventScroll: true });
     box?.scrollIntoView({ block: "center" });
-  }, [focused]);
+  }, [focusFirst, active, current, onFocused]);
 
   function narrow(patch: Partial<ReportFilter>) {
-    setJustSet(new Set());
+    justSet.current = new Set();
     onFilter((f) => ({ ...f, ...patch }));
   }
   const search = useCallback((q: string) => onFilter((f) => (f.q === q ? f : { ...f, q })), [onFilter]);
 
   function stored(row: FinanceRow, amount: number | null) {
     const key = rowKey(row);
-    const keep = new Set(justSet).add(key);
-    setJustSet(keep);
+    justSet.current = new Set(justSet.current).add(key);
     const now = { pay_sgd: amount, unpriced: amount === null && row.pay_kind !== "manual" };
     setLoaded((l) => l && { ...l, answer: { ...l.answer, rows: l.answer.rows.map((r) => (rowKey(r) === key ? { ...r, ...now } : r)) } });
-    void reload.current(keep);
+    void reload.current();
     onChanged();
   }
 
   function gone(why: string) {
     toast.error(why);
-    void reload.current(justSet);
+    void reload.current();
     onChanged();
   }
 
@@ -237,16 +273,15 @@ export function Report({
       if (!financeNeedsReload(err)) return;
     }
     // One changed a moment ago is kept on the list, but not once it is gone.
-    const keep = new Set(justSet);
-    keep.delete(rowKey(row));
-    setJustSet(keep);
-    await reload.current(keep);
+    justSet.current = new Set([...justSet.current].filter((key) => key !== rowKey(row)));
+    await reload.current();
     onChanged();
   }
 
   const onlyUnset = filter.show === NEEDS_AMOUNT;
   const selects = [filter.show, filter.type, filter.paid, filter.by, filter.location].filter(Boolean).length;
-  const narrowed = selects > 0 || filter.q.trim() !== "";
+  const narrowed = narrowedBy(filter) > 0;
+  const toSet = unsetCount(unset, filter, current ? data?.unpriced_count : undefined);
   const edited = new Set((data?.edited_pay ?? []).map((e) => `${e.pay_kind}:${e.id}:${e.instructor_id}`));
   const pastMonth = rows.some((r) => r.editable) ? pastMonthNotice(range, today) : null;
   const head = (by: LedgerSortKey, label: string, className?: string, end?: boolean) => (
@@ -262,9 +297,9 @@ export function Report({
 
   return (
     <div className="space-y-3">
-      {(unset > 0 || onlyUnset) && (
+      {((toSet ?? 0) > 0 || onlyUnset) && (
         <p className="flex items-center justify-between gap-x-4 rounded-lg bg-warning/15 px-3.5 py-2.5 text-sm font-medium text-warning-ink">
-          <span className="min-w-0">{unset > 0 ? `${needsAmount(unset)}. Not in the totals yet.` : "Every session has an amount."}</span>
+          <span className="min-w-0">{toSet ? `${needsAmount(toSet)}. Not in the totals yet.` : toSet === 0 ? "Every session has an amount." : "Only sessions that need an amount."}</span>
           <button
             type="button"
             onClick={() => narrow(onlyUnset ? { show: "" } : { ...NO_FILTER, show: NEEDS_AMOUNT })}
@@ -308,7 +343,7 @@ export function Report({
       {locations.status === "failed" && (
         <LoadFailure what="the locations" variant="inline" detail="The Location filter is incomplete." onRetry={retryLocations} />
       )}
-      {stale && <LoadFailure what="the latest amounts" variant="inline" onRetry={() => load(justSet)} />}
+      {stale && <LoadFailure what="the latest amounts" variant="inline" onRetry={() => load()} />}
 
       <div>
         <ListCount onClear={narrowed ? () => narrow(NO_FILTER) : undefined}>
@@ -331,7 +366,7 @@ export function Report({
           <TableCard>
             {rows.length === 0 ? (
               <p className="px-4 py-10 text-center text-sm text-muted">
-                {onlyUnset ? "Every session has an amount" : narrowed ? "Nothing matches these filters" : "Nothing in this period"}
+                {onlyUnset && narrowedBy(filter) === 1 ? "Every session has an amount" : narrowed ? "Nothing matches these filters" : "Nothing in this period"}
               </p>
             ) : (
               <>

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "./api";
 import {
+  decidedLine,
   alreadyRefunded,
   checkoutSummary,
   decisionTag,
@@ -118,4 +119,9 @@ test("PAY-98 the settings page previews the message, and reads the payment a bel
   assert.equal(messagePreview("Paid {price} for {package}, {name}"), "Paid S$180.00 for 10-class pack, Mei Tan");
   assert.equal(paymentParam("?payment=abc"), "abc");
   assert.equal(paymentParam(""), null);
+});
+
+test("PAY-135 a decided payment says when, to the minute, and by whom", () => {
+  assert.equal(decidedLine("Asia/Singapore", { decided_at: "2026-12-26T07:05:00.000Z", decided_by_name: "Jo" }), "26 Dec 2026, 3:05pm, Jo");
+  assert.equal(decidedLine("Asia/Singapore", { decided_at: null, decided_by_name: null }), "");
 });

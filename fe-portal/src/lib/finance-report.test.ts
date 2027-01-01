@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseFinancePeriod, parseFinanceTab } from "./finance";
-import { conductedByOptions, financeSearch, NEEDS_AMOUNT, NO_FILTER, PAID_OPTIONS, parseReportFilter, SHOW_OPTIONS, toLedger, TYPE_OPTIONS } from "./finance-report";
+import { conductedByOptions, financeSearch, NEEDS_AMOUNT, NO_FILTER, PAID_OPTIONS, parseReportFilter, SHOW_OPTIONS, toLedger, TYPE_OPTIONS, unsetCount } from "./finance-report";
 
 const MONTH = { from: "2026-12-01", to: "2026-12-31" };
 const ANYA = "0a08f14d-d856-488a-9fed-cc4358b70401";
@@ -31,6 +31,16 @@ test("FIN-92 the bell's link opens what needs an amount, and the older tabs what
   assert.equal(parseReportFilter("?tab=pay").show, "pay");
   assert.deepEqual(parseReportFilter("?tab=transactions"), NO_FILTER);
   assert.deepEqual(parseReportFilter("?tab=report&show=profit&type=type:soap&paid=shells&by=anyone&location=here"), NO_FILTER);
+});
+
+test("FIN-151 not knowing how many sessions need an amount is never none", () => {
+  const needs = { ...NO_FILTER, show: NEEDS_AMOUNT };
+  assert.equal(unsetCount(2, NO_FILTER, undefined), 2);
+  assert.equal(unsetCount(0, needs, 3), 0, "the summary's count is the period's");
+  assert.equal(unsetCount(undefined, NO_FILTER, 0), null);
+  assert.equal(unsetCount(undefined, needs, undefined), null);
+  assert.equal(unsetCount(undefined, needs, 3), 3);
+  assert.equal(unsetCount(undefined, { ...needs, by: ANYA }, 0), null, "one instructor's are not everybody's");
 });
 
 test("FIN-130, FIN-145 each choice asks the backend for its rows", () => {

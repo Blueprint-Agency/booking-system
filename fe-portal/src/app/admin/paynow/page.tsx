@@ -31,11 +31,12 @@ import {
   WIDE,
 } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { formatDate, formatSgd } from "@/lib/formatters";
+import { formatSgd } from "@/lib/formatters";
 import {
   alreadyRefunded,
   confirmPaynowPayment,
   DECISION_OPTIONS,
+  decidedLine,
   decisionTag,
   filterDecided,
   listPaynowPayments,
@@ -261,7 +262,7 @@ function DecidedRow({
   const [asking, setAsking] = useState(false);
   const tag = decisionTag(p);
   const amount = money(p.amount_sgd);
-  const decided = [p.decided_at && formatDate(timezone, p.decided_at, "d MMM yyyy"), p.decided_by_name].filter(Boolean).join(", ");
+  const decided = decidedLine(timezone, p);
   const action = "-mr-3 @[640px]:-my-1.5";
   return (
     <TableRow columns={COLUMNS} className="grid-rows-[auto_1fr] items-start @[640px]:grid-rows-none">
@@ -278,7 +279,10 @@ function DecidedRow({
       <Cell className={WIDE}>
         <Tag tone={tag.tone}>{tag.label}</Tag>
       </Cell>
-      <Cell className={cn(WIDE, "text-muted")}>{decided || "–"}</Cell>
+      <Cell className={cn(WIDE, "text-muted")}>
+        {decidedLine(timezone, { ...p, decided_by_name: null }) || "–"}
+        {p.decided_by_name && <p className="text-xs">{p.decided_by_name}</p>}
+      </Cell>
       <Cell end className="font-semibold">
         {amount}
       </Cell>

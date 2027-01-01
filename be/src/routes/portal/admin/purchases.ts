@@ -67,6 +67,7 @@ function heldView(p: HeldPurchaseView) {
     client_id: p.clientId,
     client_name: p.clientName,
     client_phone: p.clientPhone,
+    created_at: p.createdAt,
     paid_sgd: p.paidSgd,
     outstanding_sgd: p.outstandingSgd,
     last_payment_at: p.lastPaymentAt,

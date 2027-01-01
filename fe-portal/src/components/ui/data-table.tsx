@@ -85,7 +85,7 @@ export function ColumnHead({
           onClick={onSort}
           className={cn(
             "-mx-1 inline-flex min-h-[40px] items-center gap-1 rounded-sm px-1 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent pointer-coarse:min-h-tap",
-            sorted !== "none" && "font-semibold text-ink",
+            sorted && sorted !== "none" && "font-semibold text-ink",
           )}
         >
           {children}

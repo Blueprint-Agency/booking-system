@@ -526,6 +526,8 @@ describe('admin inbox and purchases over HTTP', { skip: integrationTestsEnabled 
     assert.equal(row.client_id, ana.clientId)
     assert.equal(row.client_name, 'Ana Quietest')
     assert.equal(row.client_phone, '+6580000000')
+    const [sale] = await harness.db.select({ at: schema.purchases.createdAt }).from(schema.purchases).where(eq(schema.purchases.id, quiet.purchaseId))
+    assert.equal(row.created_at, sale!.at.toISOString(), 'when they began paying')
     assert.equal(row.item_name, BUNDLE_NAME)
     assert.equal(row.paid_sgd, '70.00')
     assert.equal(row.outstanding_sgd, '130.00')

@@ -56,16 +56,18 @@ const TAB_LABEL: Record<FinanceTab, string> = { summary: "Summary", report: "Rep
 function FinanceScreen() {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
-  // Read once: afterwards the screen owns its state and writes it back.
+  // Read at first, and again when something else changes it: Back, or a link to
+  // this page followed on it. Otherwise the screen owns its state and writes it back.
   const searchParams = useSearchParams();
-  const [initial] = useState(() => {
-    const search = searchParams.toString();
-    return {
+  const readAddress = useCallback(
+    (search: string) => ({
       tab: parseFinanceTab(search),
       range: parseFinancePeriod(search, presetRange(timezone, "month")),
       filter: parseReportFilter(search),
-    };
-  });
+    }),
+    [timezone],
+  );
+  const [initial] = useState(() => readAddress(searchParams.toString()));
 
   const [tab, setTab] = useState<FinanceTab>(initial.tab);
   const [range, setRange] = useState<DateRange>(initial.range);
@@ -77,9 +79,21 @@ function FinanceScreen() {
   // The tab, the period and the filters live in the address bar, so a bell link
   // opens on them and a reload keeps them. After commit, not in an updater:
   // Next patches `replaceState` to update its Router.
+  const written = useRef<string | null>(null);
   useEffect(() => {
-    window.history.replaceState(null, "", financeSearch({ tab, range, filter }));
+    written.current = financeSearch({ tab, range, filter });
+    window.history.replaceState(null, "", written.current);
   }, [tab, range, filter]);
+  // Our own writes come back round as `searchParams`, some after the next: the
+  // address bar is what says whether anybody else has written since.
+  useEffect(() => {
+    const search = window.location.search;
+    if (written.current === null || search === written.current) return;
+    const to = readAddress(search);
+    setTab(to.tab);
+    setRange(to.range);
+    setFilter(to.filter);
+  }, [searchParams, readAddress]);
 
   // Only the newest read may land: a slow answer for the period just left must
   // not be drawn under the one now shown.
@@ -119,15 +133,22 @@ function FinanceScreen() {
   });
 
   const [reportReload, setReportReload] = useState(0);
-  const [focusFirst, setFocusFirst] = useState(0);
+  const [focusFirst, setFocusFirst] = useState(false);
+  const focused = useCallback(() => setFocusFirst(false), []);
+  // Report stays mounted once opened, so what is typed there outlives a look at Summary.
+  const [reportOpened, setReportOpened] = useState(tab === "report");
+  if (tab === "report" && !reportOpened) setReportOpened(true);
   const [reportReady, setReportReady] = useState(false);
   const [adding, setAdding] = useState(false);
 
   /** A line's own rows, and nothing narrower left over from before. */
   function open(to: Partial<ReportFilter>) {
-    setFilter({ ...NO_FILTER, ...to });
+    const next = { ...NO_FILTER, ...to };
+    // A place of its own in the browser's history, so Back returns to the summary.
+    window.history.pushState(null, "", financeSearch({ tab: "report", range, filter: next }));
+    setFilter(next);
     setSort(NEWEST);
-    if (to.show === NEEDS_AMOUNT) setFocusFirst((n) => n + 1);
+    setFocusFirst(to.show === NEEDS_AMOUNT);
     setTab("report");
     window.scrollTo({ top: 0 });
   }
@@ -197,23 +218,28 @@ function FinanceScreen() {
         <LoadFailure what="the entities" variant="inline" detail="Showing all of them." onRetry={reloadEntities} className="mb-4" />
       )}
 
-      <div {...tabPanelProps("finance", tab)}>
-        {tab === "report" ? (
+      <div {...tabPanelProps("finance", "report")} hidden={tab !== "report"}>
+        {reportOpened && (
           <Report
+            active={tab === "report"}
             range={range}
             entity={entity}
             filter={filter}
             onFilter={setFilter}
             sort={sort}
             onSort={setSort}
-            unset={overview?.unpriced_count ?? 0}
+            unset={overview?.unpriced_count}
             focusFirst={focusFirst}
+            onFocused={focused}
             reloadKey={reportReload}
             nameOf={(id) => overview?.by_instructor.find((i) => i.instructor_id === id)?.instructor_name}
             onChanged={refreshFigures}
             onReady={setReportReady}
           />
-        ) : overview && attention.status !== "loading" ? (
+        )}
+      </div>
+      <div {...tabPanelProps("finance", "summary")} hidden={tab !== "summary"}>
+        {overview && attention.status !== "loading" ? (
           <Summary overview={overview} attention={attention} onRetryAttention={retryAttention} onOpen={open} />
         ) : overviewFailed ? (
           <div className={CARD}>

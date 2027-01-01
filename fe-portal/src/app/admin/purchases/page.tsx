@@ -26,10 +26,11 @@ import {
 } from "@/components/ui";
 import { useRead } from "@/lib/use-read";
 import { RefundDialog } from "@/components/clients/refund-dialog";
+import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { runsStudio } from "@/lib/staff-role";
 import { ApiError } from "@/lib/api";
-import { lastPaid, listPartialPayments, returnedSgd, type PartialPayment } from "@/lib/partial-payments";
+import { lastPaid, listPartialPayments, returnedSgd, startedLine, type PartialPayment } from "@/lib/partial-payments";
 import { refundFailureMessage, refundProgressTag, refundReplyToast, type RefundReply } from "@/lib/refund-copy";
 import { formatSgd } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
@@ -182,7 +183,9 @@ function PartialPaymentRow({
   /** Left out where there is nothing to refund, or a refund is already on its way. */
   onRefund?: () => void;
 }) {
+  const timezone = useStudioZone();
   const name = p.client_name ?? "Deleted member";
+  const started = startedLine(timezone, p);
   const progress = refundProgressTag(p.refund_progress);
   const returned = returnedSgd(p);
   const when = lastPaid(p.days_silent);
@@ -212,13 +215,17 @@ function PartialPaymentRow({
         )}
         <div className={cn(NARROW, "text-xs text-muted")}>
           <p>{p.item_name}</p>
+          <p>{started}</p>
           <p>
             Paid {money(p.paid_sgd)}, {when.charAt(0).toLowerCase() + when.slice(1)}
           </p>
           {returnedLine}
         </div>
       </Cell>
-      <Cell className={WIDE}>{p.item_name}</Cell>
+      <Cell className={WIDE}>
+        {p.item_name}
+        <p className="text-xs text-muted">{started}</p>
+      </Cell>
       <Cell end className={WIDE}>
         {money(p.paid_sgd)}
         {returnedLine}
