@@ -12,7 +12,7 @@ import { and, eq } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { merch, merchOrders } from '../../db/schema/catalog'
 import { auditLog } from '../../db/schema/ledger'
-import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { toCents, toSgd } from '../../shared/money'
 import { SOLD_BY_STAFF } from '../billing/gift-sale'
 import { linesTotalCents, saleLine } from '../billing/purchase-lines'
@@ -22,6 +22,7 @@ import {
   assertAgreedTotal,
   assertSameRequest,
   holdMember,
+  requestAlreadyUsed,
   staffPrice,
   staffReduction,
   type StaffSaleMethod,
@@ -58,7 +59,7 @@ export function sellMerchByStaff(tenantId: string, asked: MerchStaffSaleInput): 
     const before = await purchaseById(tenantId, input.requestId)
     if (before) {
       const order = await staffOrder(tenantId, clientId, before.id)
-      if (!order) throw new ConflictError('conflict')
+      if (!order) throw requestAlreadyUsed()
       await assertSameRequest(
         tenantId,
         { table: 'merch_orders', id: order.id, action: AUDIT_ACTION },

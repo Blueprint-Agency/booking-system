@@ -21,7 +21,7 @@ import { afterCommit, db } from '../../db'
 import { locations } from '../../db/schema/catalog'
 import { auditLog } from '../../db/schema/ledger'
 import { classPackages, ptPackages } from '../../db/schema/packages'
-import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { sgdText, toCents, toSgd } from '../../shared/money'
 import { linesTotalCents, saleLine } from '../billing/purchase-lines'
 import { openPurchase, openSettledPurchase, purchaseById } from '../billing/purchases'
@@ -30,6 +30,7 @@ import {
   assertAgreedTotal,
   assertSameRequest,
   holdMember,
+  requestAlreadyUsed,
   staffPrice,
   staffReduction,
   type StaffSaleMethod,
@@ -86,7 +87,7 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
     if (before) {
       const clientPackageId =
         before.clientId === input.clientId ? await packageForPurchase(tenantId, before.id) : undefined
-      if (!clientPackageId) throw new ConflictError('conflict')
+      if (!clientPackageId) throw requestAlreadyUsed()
       await assertSameRequest(
         tenantId,
         { table: 'client_packages', id: clientPackageId, action: 'package_added' },

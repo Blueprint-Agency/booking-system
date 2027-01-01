@@ -117,5 +117,12 @@ export async function assertSameRequest(
   })
 }
 
+/** The request id is another sale's: the form was changed to another kind of item after a reply that never arrived. */
+export const requestAlreadyUsed = () =>
+  new ConflictError('conflict', {
+    message:
+      'This form has already added something else, so this was not added. Close this form, reload the page and check what was added first.',
+  })
+
 /** The price as the audit log keeps it, so 150 and 150.00 are one request. */
 export const askedPrice = (priceSgd: string): string => toSgd(toCents(priceSgd))

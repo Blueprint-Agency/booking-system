@@ -538,6 +538,8 @@ export function SelectMenu({
                       className={cn(
                         "sticky top-0 z-10 truncate border-b border-border bg-card px-3 pb-1.5 pt-3 text-xs font-bold uppercase tracking-[0.12em] text-ink",
                         n > 0 && "mt-1",
+                        // A list that starts with no heading keeps its top padding: stick over that too.
+                        sections[0].group === null && "-top-1",
                       )}
                     >
                       {s.group}

@@ -143,6 +143,7 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
       fake.restore()
       await fixtures.cleanup()
       await harness.db.delete(schema.merch).where(like(schema.merch.title, `${NAME}%`))
+      await harness.db.delete(schema.classPackages).where(like(schema.classPackages.name, `${NAME}%`))
       await harness.close()
     }
   })
@@ -320,7 +321,47 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
     }
   })
 
-  test('MRC-19 an archived item, another studio’s item or member, an instructor and a blocked member are refused, and nothing is recorded', async () => {
+  test('MRC-22 a request sent again for another kind of item is refused in words, whichever was sold first, and records nothing', async () => {
+    const mat = await item()
+    const [bundle] = await harness.db
+      .insert(schema.classPackages)
+      .values({ tenantId: one.id, name: `${NAME} bundle`, kind: 'credit_bundle', credits: 5, validityDays: 30, priceSgd: '45.00' })
+      .returning({ id: schema.classPackages.id })
+    const sale = { price_sgd: '45.00', total_sgd: '45.00', payment_method: 'card' }
+    const sellPackage = (clientId: string, request_id: string) =>
+      call(admin.headers, 'POST', `/portal/admin/clients/${clientId}/packages`, {
+        ...sale,
+        request_id,
+        package_kind: 'class',
+        package_id: bundle!.id,
+      })
+    const sellPlace = (clientId: string, request_id: string) =>
+      call(admin.headers, 'POST', `/portal/admin/clients/${clientId}/workshop-bookings`, {
+        ...sale,
+        request_id,
+        workshop_id: randomUUID(),
+        workshop_tier_id: randomUUID(),
+      })
+    const toldWhy = async (reply: Promise<Reply>) =>
+      assert.match((await refused(reply, 409, 'conflict')).body.message, /already added something else/)
+
+    const merchFirst = (await member()).clientId
+    const id = await sold(sell(merchFirst, mat))
+    await toldWhy(sellPackage(merchFirst, id))
+    await toldWhy(sellPlace(merchFirst, id))
+    assert.deepEqual((await salesOf(merchFirst)).map(s => s.kind), ['merch'])
+
+    const packageFirst = (await member()).clientId
+    const request_id = randomUUID()
+    const added = await sellPackage(packageFirst, request_id)
+    assert.equal(added.status, 201, added.text)
+    await toldWhy(sell(packageFirst, mat, { request_id }))
+    await toldWhy(sell(packageFirst, mat, { ...GIFT, request_id }))
+    assert.deepEqual((await salesOf(packageFirst)).map(s => s.kind), ['class_package'])
+    assert.deepEqual(await ordersOf(packageFirst), [])
+  })
+
+  test('MRC-19an archived item, another studio’s item or member, an instructor and a blocked member are refused, and nothing is recorded', async () => {
     const mat = await item()
     const archived = await item()
     const done = await call(admin.headers, 'PATCH', `/portal/admin/merch/${archived.id}`, { archived: true })
