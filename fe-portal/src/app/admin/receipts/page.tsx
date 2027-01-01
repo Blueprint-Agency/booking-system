@@ -234,21 +234,21 @@ function ReceiptsList() {
 
             {/* Desktop table */}
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[760px]">
+              <table className="w-full min-w-[700px]">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted">
-                    <th className="px-5 py-3 font-medium">Receipt</th>
-                    <th className="px-5 py-3 font-medium">Date</th>
-                    <th className="px-5 py-3 font-medium">Member</th>
-                    <th className="px-5 py-3 font-medium">Item</th>
-                    <th className="px-5 py-3 text-right font-medium">Total</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
+                    <th className="px-3 py-3 lg:px-5 font-medium">Receipt</th>
+                    <th className="px-3 py-3 lg:px-5 font-medium">Date</th>
+                    <th className="px-3 py-3 lg:px-5 font-medium">Member</th>
+                    <th className="px-3 py-3 lg:px-5 font-medium">Item</th>
+                    <th className="px-3 py-3 lg:px-5 text-right font-medium">Total</th>
+                    <th className="px-3 py-3 lg:px-5 font-medium">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {rows.map((r) => (
                     <tr key={r.id} className="hover:bg-paper">
-                      <td className="whitespace-nowrap px-5 py-3">
+                      <td className="whitespace-nowrap px-3 py-3 lg:px-5">
                         <Link
                           href={detailHref(r.id)}
                           className="tap-area rounded-md font-medium tabular-nums text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -256,8 +256,8 @@ function ReceiptsList() {
                           {r.number}
                         </Link>
                       </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-sm text-muted">{formatDate(timezone, r.issued_at, "d MMM yyyy")}</td>
-                      <td className="max-w-[16rem] px-5 py-3">
+                      <td className="whitespace-nowrap px-3 py-3 lg:px-5 text-sm text-muted">{formatDate(timezone, r.issued_at, "d MMM yyyy")}</td>
+                      <td className="max-w-[16rem] px-3 py-3 lg:px-5">
                         <div className="truncate text-sm text-ink">{r.buyer_name ?? "Deleted member"}</div>
                         {r.buyer_email && (
                           <div className="truncate text-xs text-muted" title={r.buyer_email}>
@@ -265,16 +265,16 @@ function ReceiptsList() {
                           </div>
                         )}
                       </td>
-                      <td className="max-w-[16rem] px-5 py-3">
+                      <td className="max-w-[16rem] px-3 py-3 lg:px-5">
                         <div className="truncate text-sm text-ink" title={r.item}>
                           {r.item}
                         </div>
                         <div className="text-xs text-muted">{receiptKindLabel(r.kind)}</div>
                       </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-right text-sm font-medium tabular-nums text-ink">
+                      <td className="whitespace-nowrap px-3 py-3 lg:px-5 text-right text-sm font-medium tabular-nums text-ink">
                         {receiptAmount(r.total_sgd)}
                       </td>
-                      <td className="px-5 py-3">
+                      <td className="px-3 py-3 lg:px-5">
                         <StatusBadge status={r.status} />
                       </td>
                     </tr>
