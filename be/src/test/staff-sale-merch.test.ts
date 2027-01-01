@@ -452,7 +452,11 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
     const [own] = await salesOf(member2.clientId)
     await refused(refund(member2.clientId, own!.id), 400, 'purchase_not_refundable')
     assert.deepEqual(await historyOf(member2), [[sticker.title, '0.00', false, false]])
-    assert.deepEqual(await shownOf(member2.clientId), [])
+    // Shown, so staff can say who processed it, and with nothing to press but that.
+    assert.deepEqual(
+      (await shownOf(member2.clientId)).map((p: any) => [p.item_name, p.amount_sgd, p.free, p.gift, p.sale_refund]),
+      [[sticker.title, '0.00', true, false, null]],
+    )
   })
 
   test('FIN-116 Merch staff sold reads the same in Finance after its member is permanently deleted', async () => {

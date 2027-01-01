@@ -1,13 +1,16 @@
-import { and, desc, eq, inArray, notInArray, type SQL } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, notExists, notInArray, sql, type SQL } from 'drizzle-orm'
 import { db } from '../../db'
+import { bookings } from '../../db/schema/bookings'
 import { merchOrders } from '../../db/schema/catalog'
 import { purchases, receipts, stripePayments } from '../../db/schema/ledger'
-import { toSgd } from '../../shared/money'
+import { corporatePackages } from '../../db/schema/packages'
+import { workshops } from '../../db/schema/schedule'
+import { toCents, toSgd } from '../../shared/money'
 import { disputeOpen, refundInFlight } from './balance'
 import { isGift } from './gift-sale'
 import { partRefundedCents } from './part-refunds'
-import type { SaleRef } from './sale-processor'
-import { heldPaymentsFor, isSaleKind, lessParts, SALE_KINDS } from './refunds'
+import { heldPaymentsFor, isSaleKind, lessParts, SALE_KINDS, workshopPurchaseListed } from './refunds'
+import { orderStaffSale, saleRef, type SaleRef } from './sale-processor'
 
 /**
  * A member's payments, through the payment provider or taken by the studio,
@@ -17,7 +20,8 @@ import { heldPaymentsFor, isSaleKind, lessParts, SALE_KINDS } from './refunds'
  * system when a studio migrated carry no payment: what was paid for those lives
  * on the package itself (`amount_paid_sgd`), and the page shows it there. Merch
  * staff gave free has no package or place of its own, so it is listed here too,
- * off its sale: this is where it is taken back.
+ * off its sale: this is where it is taken back. So is every other sale Finance
+ * lists that would be nowhere on the page (`historyOnly`).
  */
 export interface MemberPaymentView {
   id: string
@@ -53,6 +57,8 @@ export interface MemberPaymentView {
   createdAt: Date
   /** Merch staff gave free (`giftedMerch`): nothing was paid, and `status` is `refunded` once taken back. */
   gift: boolean
+  /** A free item, place or corporate package the member took themselves: nothing was paid, and nobody gave it. */
+  free: boolean
 }
 
 /** What the Refund dialog says about Merch, a corporate package or an Add-On bought on its own. */
@@ -100,15 +106,17 @@ export async function listMemberPayments(
 ): Promise<MemberPaymentView[]> {
   const mine = and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.clientId, clientId))
   const newest = await paymentRows(mine).limit(limit)
-  // A sale refunded only from this list is always on it, however long ago it was.
+  // A sale that may be nowhere else on the page is always on this list, however
+  // long ago it was: to be refunded from it, or to correct who processed it. A
+  // package has its own row whatever became of it.
   const older =
     newest.length < limit
       ? []
       : await paymentRows(
           and(
             mine,
-            inArray(purchases.kind, [...SALE_KINDS]),
-            eq(purchases.status, 'paid'),
+            inArray(purchases.kind, [...SALE_KINDS, 'workshop']),
+            inArray(purchases.status, ['paid', 'refunded']),
             notInArray(stripePayments.id, newest.map(r => r.id)),
           ),
         )
@@ -148,10 +156,139 @@ export async function listMemberPayments(
     saleRefund: saleRefundOf(r),
     sale: ['paid', 'refunded'].includes(r.purchaseStatus) ? { of: 'purchase', id: r.purchaseId } : null,
     createdAt: r.createdAt,
+    free: false,
     gift: false,
   }))
-  const gifts = await giftedMerch(tenantId, clientId)
-  return [...paid, ...gifts].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+  const [gifts, free, places, corporate] = await Promise.all([
+    giftedMerch(tenantId, clientId),
+    freeMerch(tenantId, clientId),
+    endedPlaces(tenantId, clientId),
+    freeCorporate(tenantId, clientId),
+  ])
+  return [...paid, ...gifts, ...free, ...places, ...corporate].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+}
+
+/**
+ * A sale that Finance lists and nothing else on the customer's page would: no
+ * payment stands for it, and it is no package or workshop purchase there. Here
+ * to be read and to have who processed it corrected. There is nothing to refund.
+ */
+const historyOnly = (
+  row: Pick<MemberPaymentView, 'id' | 'itemName' | 'kind' | 'amountSgd' | 'sale' | 'createdAt'> & Partial<MemberPaymentView>,
+): MemberPaymentView => ({
+  status: 'succeeded',
+  purchaseStatus: 'paid',
+  receiptId: null,
+  receiptUrl: null,
+  refundedAt: null,
+  refundProcessing: false,
+  partRefundedSgd: null,
+  dispute: null,
+  saleRefund: null,
+  gift: false,
+  free: !row.gift && toCents(row.amountSgd) === 0,
+  ...row,
+})
+
+/** Free items the member ordered themselves: an order with no payment, and no Purchase of its own id as a Staff Sale's has. */
+async function freeMerch(tenantId: string, clientId: string): Promise<MemberPaymentView[]> {
+  const rows = await db
+    .select({ id: merchOrders.id, itemName: merchOrders.title, amountSgd: merchOrders.amountSgd, createdAt: merchOrders.createdAt })
+    .from(merchOrders)
+    .leftJoin(purchases, orderStaffSale)
+    .where(
+      and(
+        eq(merchOrders.tenantId, tenantId),
+        eq(merchOrders.clientId, clientId),
+        isNull(merchOrders.stripePaymentIntentId),
+        isNull(purchases.id),
+      ),
+    )
+  return rows.map(r => historyOnly({ ...r, kind: 'merch', sale: { of: 'order', id: r.id } }))
+}
+
+/**
+ * Workshop places that are over and that no payment here stands for: one brought
+ * over and since refunded, a gift taken back, a free one cancelled. What is left
+ * once `listWorkshopPurchases` has listed its own.
+ */
+async function endedPlaces(tenantId: string, clientId: string): Promise<MemberPaymentView[]> {
+  const rows = await db
+    .select({
+      id: bookings.id,
+      itemName: workshops.name,
+      amountSgd: bookings.amountPaidSgd,
+      createdAt: bookings.bookedAt,
+      purchaseId: bookings.purchaseId,
+      purchaseStatus: purchases.status,
+      refundedAt: purchases.refundedAt,
+      receiptId: receipts.id,
+      receiptRefundedAt: receipts.refundedAt,
+      gift: isGift,
+    })
+    .from(bookings)
+    .innerJoin(workshops, eq(workshops.id, bookings.workshopId))
+    .leftJoin(purchases, eq(purchases.id, bookings.purchaseId))
+    .leftJoin(receipts, and(eq(receipts.tenantId, purchases.tenantId), eq(receipts.purchaseId, purchases.id)))
+    .where(
+      and(
+        eq(bookings.tenantId, tenantId),
+        eq(bookings.clientId, clientId),
+        eq(bookings.kind, 'workshop'),
+        sql`(${workshopPurchaseListed()}) is not true`,
+        notExists(
+          db
+            .select({ id: stripePayments.id })
+            .from(stripePayments)
+            .where(and(eq(stripePayments.tenantId, tenantId), eq(stripePayments.purchaseId, bookings.purchaseId))),
+        ),
+      ),
+    )
+  return rows.map(({ purchaseId, purchaseStatus, receiptRefundedAt, ...r }) =>
+    historyOnly({
+      ...r,
+      kind: 'workshop',
+      amountSgd: r.amountSgd ?? '0.00',
+      status: purchaseStatus === 'refunded' ? 'refunded' : 'succeeded',
+      purchaseStatus: purchaseStatus ?? 'paid',
+      // A gift's Purchase has no date of its own: nothing was given back.
+      refundedAt: r.refundedAt ?? receiptRefundedAt,
+      sale: saleRef(purchaseId, { of: 'booking', id: r.id }),
+    }),
+  )
+}
+
+/** Corporate packages sold at S$0, which reached no payment provider. Finance reads the same rows. */
+async function freeCorporate(tenantId: string, clientId: string): Promise<MemberPaymentView[]> {
+  const rows = await db
+    .select({
+      id: purchases.id,
+      itemName: sql<string>`coalesce(${corporatePackages.name}, nullif(${purchases.lines}->0->>'description', ''), 'Purchase')`,
+      purchaseStatus: purchases.status,
+      receiptId: receipts.id,
+      createdAt: sql`coalesce(${purchases.settledAt}, ${purchases.createdAt})`.mapWith(purchases.createdAt),
+    })
+    .from(purchases)
+    .leftJoin(corporatePackages, eq(corporatePackages.id, purchases.corporatePackageId))
+    .leftJoin(receipts, and(eq(receipts.tenantId, purchases.tenantId), eq(receipts.purchaseId, purchases.id)))
+    .where(
+      and(
+        eq(purchases.tenantId, tenantId),
+        eq(purchases.clientId, clientId),
+        eq(purchases.kind, 'corporate_package'),
+        eq(purchases.totalSgd, '0.00'),
+        inArray(purchases.status, ['paid', 'refunded']),
+      ),
+    )
+  return rows.map(r =>
+    historyOnly({
+      ...r,
+      kind: 'corporate_package',
+      amountSgd: '0.00',
+      status: r.purchaseStatus === 'refunded' ? 'refunded' : 'succeeded',
+      sale: { of: 'purchase', id: r.id },
+    }),
+  )
 }
 
 /** All of them, however old, as a sale refunded only from this list is. */
@@ -190,6 +327,7 @@ async function giftedMerch(tenantId: string, clientId: string): Promise<MemberPa
         : null,
     sale: { of: 'purchase', id: r.id },
     createdAt: r.createdAt,
+    free: false,
     gift: true,
   }))
 }

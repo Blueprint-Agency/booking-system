@@ -426,6 +426,8 @@ function paymentView(p: MemberPaymentView, processedBy: ProcessedByView | null) 
     dispute: p.dispute,
     // Merch given free: nothing was paid, and the Refund button takes it back.
     gift: p.gift,
+    // Taken free by the member themselves: nothing to refund or take back.
+    free: p.free,
     // The Refund button for what has no package or booking to hang one on.
     sale_refund: p.saleRefund && {
       purchase_id: p.saleRefund.purchaseId,

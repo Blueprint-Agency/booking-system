@@ -952,6 +952,17 @@ export async function listUnrefundedWorkshopPlaces(
   }))
 }
 
+/**
+ * Which workshop places `listWorkshopPurchases` lists, over `bookings` left
+ * joined to `purchases`. The rest are only history, and the customer's Payments
+ * list shows those no payment stands for (`member-payments.ts`).
+ */
+export const workshopPurchaseListed = () =>
+  or(
+    eq(bookings.state, 'confirmed'),
+    and(cancelledHoldingMoney(), inArray(bookings.refundOutcome, ['n_a', 'stripe_refunded'])),
+  )!
+
 export async function listWorkshopPurchases(
   tenantId: string,
   clientId: string,
@@ -981,10 +992,7 @@ export async function listWorkshopPurchases(
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
         eq(bookings.kind, 'workshop'),
-        or(
-          eq(bookings.state, 'confirmed'),
-          and(cancelledHoldingMoney(), inArray(bookings.refundOutcome, ['n_a', 'stripe_refunded'])),
-        ),
+        workshopPurchaseListed(),
       ),
     )
   if (rows.length === 0) return []

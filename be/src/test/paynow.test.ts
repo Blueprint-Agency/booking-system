@@ -771,6 +771,34 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.deepEqual(fake.calls, [])
   })
 
+  test('FIN-127 who staff said processed a PayNow purchase is kept when its confirmation is undone and made again; where nobody did, it stays the customer’s', async () => {
+    const processorOf = async (who: Member) => {
+      const page = await call(admin.headers, 'GET', `/portal/admin/clients/${who.clientId}`)
+      return page.body.packages[0].processed_by
+    }
+    for (const correct of [true, false]) {
+      const mia = await member()
+      const id = await buyBundle(mia)
+      await submit(mia, id)
+      await confirm(id)
+      const before = await processorOf(mia)
+      assert.equal(before.by, 'customer')
+      if (correct) {
+        const path = `/portal/admin/finance/sales/${before.sale.of}/${before.sale.id}/processed-by`
+        const set = await call(admin.headers, 'PUT', path, { processed_by: instructor.row.id })
+        assert.equal(set.status, 200, set.text)
+      }
+      assert.equal((await undo(id)).status, 200)
+      assert.equal((await confirm(id)).status, 200)
+
+      const after = await processorOf(mia)
+      assert.notEqual(after.sale.id, before.sale.id, 'confirmed again, it is a new Purchase')
+      assert.deepEqual([after.by, after.staff_id], correct ? ['staff', instructor.row.id] : ['customer', null])
+      const stored = await purchasesOf(mia)
+      assert.deepEqual(stored.map(p => p.processedByStaffId), correct ? [instructor.row.id, instructor.row.id] : [null, null])
+    }
+  })
+
   test('PAY-110 a trial whose confirmation was undone can still be confirmed', async () => {
     const mia = await member()
     const [source] = await harness.db.select().from(schema.classPackages).where(eq(schema.classPackages.id, bundleId))

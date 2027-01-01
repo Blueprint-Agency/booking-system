@@ -209,8 +209,13 @@ const app = new Hono()
         c.req.valid('param'),
         c.req.valid('json').processed_by,
       )
-      c.set('auditTarget', target)
-      c.set('auditDetail', { processed_by: { from, to } })
+      if (from === to) {
+        // Nothing changed, so there is nothing to file.
+        c.set('auditFiled', true)
+      } else {
+        c.set('auditTarget', target)
+        c.set('auditDetail', { processed_by: { from, to } })
+      }
       // A customer is not named here: whoever asked has their name.
       return c.json({ processed_by: processedByView(sale, now, null) })
     },

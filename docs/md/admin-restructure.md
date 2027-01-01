@@ -927,6 +927,7 @@ One read, `GET /portal/admin/clients/:id`, fills the page.
 - Every payment recorded here, online or taken by the studio, newest first: date, what it was for, amount, status (Paid / Pending / Refunded / Failed, or Refund processing / Payment disputed / Lost to dispute / Part refunded, with how much went back), receipt link.
 - **Refund…** is on the line of a sale with no card of its own above: Merch, a corporate package, or an Add-On bought on its own. Refunding an Add-On puts the plan back to its home studio only.
 - Merch given as a gift has no payment, and is listed here all the same, at S$0.00 and badged **Gift**, with **Take back gift…**. Once taken back it says when.
+- A sale with no payment that is on no other list here is a plain line too, with **Processed by** and no Refund: a free item or S$0 corporate package the customer took (badged **Free**), and a workshop place that is over (an imported one since refunded, a gift taken back, a free one cancelled). So everything Finance lists for a customer can be corrected from this page.
 - Empty for a member whose packages were all imported or given free — what was paid for those is on the package's row, and the empty state says so.
 
 **Notes:** there is no notes field on a member (`clients` has none). Adding one is a schema change, not built.

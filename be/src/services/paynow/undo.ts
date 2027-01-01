@@ -64,6 +64,10 @@ export async function undoPaynowConfirmation(tenantId: string, id: string, staff
       metadata: purchase.metadata as Record<string, string>,
       lines: purchase.lines,
       billTo: purchase.billTo,
+      // Whoever staff said processed it still did. Nobody chosen, it stays the customer's.
+      processor: purchase.processedBy
+        ? { processedBy: purchase.processedBy, processedByStaffId: purchase.processedByStaffId }
+        : undefined,
     })
     await db
       .update(paynowPayments)

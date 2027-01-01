@@ -198,7 +198,8 @@ export interface SaleProcessorChange {
  * Say, or correct, who processed a sale already made, however it was made. It
  * can be anyone `chosenProcessor` allows, and never nobody.
  *
- * Returns what it was and is, for the caller's audit entry.
+ * Returns what it was and is, for the caller's audit entry. The same, where it
+ * was theirs already: then nothing was written.
  */
 export function setSaleProcessor(
   tenantId: string,
@@ -218,7 +219,8 @@ export function setSaleProcessor(
     }
     const from = asChosen((await saleProcessors(tenantId, [sale]))(sale))
     const columns = await chosenProcessor(tenantId, chosen, { pastStaff: true })
-    await db.update(table).set(columns).where(thisOne)
+    // Already theirs: nothing to write, and no change to record.
+    if ((columns.processedByStaffId ?? CUSTOMER) !== from) await db.update(table).set(columns).where(thisOne)
     const now = (await saleProcessors(tenantId, [sale]))(sale)
     return { target: { table: tableName(sale.of), id: sale.id }, from, to: asChosen(now), sale, now }
   })

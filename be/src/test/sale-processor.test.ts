@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
-import { and, eq, inArray, like } from 'drizzle-orm'
+import { and, between, eq, inArray, isNull, like } from 'drizzle-orm'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { memberFixtures, type Staff, type Tenant } from './member-fixtures'
 
@@ -213,6 +213,14 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
   after(async () => {
     if (!harness) return
     await fixtures.cleanup()
+    // The sales of the members deleted here name nobody, so nothing above finds
+    // them: a later run on this database could meet them in its own months.
+    const nobodys = (t: typeof schema.purchases | typeof schema.merchOrders) =>
+      and(eq(t.tenantId, one.id), isNull(t.clientId), between(t.createdAt, new Date(BASE), new Date(BASE + months * 40 * DAY)))
+    const left = (await harness.db.select({ id: schema.purchases.id }).from(schema.purchases).where(nobodys(schema.purchases))).map(p => p.id)
+    for (const t of [schema.receipts, schema.stripePayments]) await harness.db.delete(t).where(inArray(t.purchaseId, left))
+    await harness.db.delete(schema.purchases).where(inArray(schema.purchases.id, left))
+    await harness.db.delete(schema.merchOrders).where(nobodys(schema.merchOrders))
     await harness.close()
   })
 
@@ -529,6 +537,125 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.deepEqual([after.own.name, after.imported.name, after.payments.class_package], [`Seller ${run}`, `Typist ${run}`, `Seller ${run}`])
     assert.equal((await lineOf(month, own.packageId)).processed_by.name, `Seller ${run}`)
     assert.equal((await lineOf(month, imported)).processed_by.name, `Typist ${run}`)
+  })
+
+  test('FIN-126 every purchase Finance lists for a customer can be changed from their page, those with no payment and nothing to refund included', async () => {
+    const month = aMonth()
+    const who = await member()
+    const place = async (day: number, over: Record<string, unknown> = {}) => {
+      const [row] = await harness.db
+        .insert(schema.bookings)
+        .values({
+          tenantId: one.id, clientId: who.clientId, kind: 'workshop', workshopId, workshopTierId: tierId,
+          listPriceSgd: '90.00', amountPaidSgd: '90.00', bookedAt: month.on(day), qrToken: `qr-${randomUUID()}`, code: randomUUID().slice(0, 8), ...over,
+        })
+        .returning({ id: schema.bookings.id })
+      return row!.id
+    }
+    const sticker = (await fixtures.insertRow('merch_orders', one.id, {
+      client_id: who.clientId, title: `${NAME} sticker`, amount_sgd: '0.00', created_at: month.on(1).toISOString(),
+    })).id as string
+    const given = (await onDay(month.on(3), () =>
+      ok(sell(who, sales()[2], { payment_method: 'gift', price_sgd: '0', total_sgd: '0', note: 'Prize', processed_by: seller.row.id }), 201))).booking_id
+    // A free place is dated by the database, which no test clock moves.
+    await harness.db.update(schema.bookings).set({ bookedAt: month.on(3) }).where(eq(schema.bookings.id, given))
+    // An import is not asked whether they hold a place already.
+    const imported = await place(2)
+    const cancelled = await place(4, { listPriceSgd: '0.00', amountPaidSgd: '0.00', state: 'cancelled', cancelledAt: month.on(5) })
+    const noShow = await place(5, { state: 'no_show', checkInState: 'no_show' })
+    const [team] = await harness.db
+      .insert(schema.purchases)
+      .values({
+        tenantId: one.id, clientId: who.clientId, kind: 'corporate_package', totalSgd: '0.00', status: 'paid', createdAt: month.on(6), settledAt: month.on(6),
+        lines: [{ description: `${NAME} team`, quantity: 1, listPriceSgd: '0.00', discountSgd: '0.00', discounts: [], amountSgd: '0.00' }],
+      })
+      .returning({ id: schema.purchases.id })
+    await bought(who, month.on(7), '100.00', 'stripe')
+    await bought(who, month.on(8), '70.00', 'paynow', month.on(9))
+    await plan(who, month.on(10), '60.00')
+    await onDay(month.on(11), () => ok(sell(who, sales()[1], { processed_by: 'customer' }), 201))
+
+    const page = () => ok(call(admin.headers, 'GET', `/portal/admin/clients/${who.clientId}`))
+    /** Each sale on the page, as often as it is listed. */
+    const shown = (p: any): string[] =>
+      [...p.packages, ...p.past_packages, ...p.workshop_purchases, ...p.payments].flatMap((x: any) =>
+        x.processed_by ? [`${x.processed_by.sale.of}:${x.processed_by.sale.id}`] : [],
+      )
+    const inFinance = async () => {
+      const { rows } = await ledger(month.period)
+      return [...new Set<string>(rows.map((r: any) => `${r.processed_by.sale.of}:${r.processed_by.sale.id}`))]
+    }
+
+    // While the two places stand, they are the workshop purchases they always were, with their Refund.
+    const standing = await page()
+    const listed = (p: any) => p.workshop_purchases.map((w: any) => [w.booking_id, w.refundable])
+    assert.deepEqual(new Map(listed(standing)), new Map([[imported, true], [given, true]]))
+    assert.deepEqual((await inFinance()).filter(s => !shown(standing).includes(s)), [])
+
+    for (const id of [imported, given]) {
+      await ok(call(admin.headers, 'POST', `/portal/admin/clients/${who.clientId}/workshop-bookings/${id}/refund`, { reason: 'Mistake' }))
+    }
+    const ended = await page()
+    assert.deepEqual(listed(ended), [], 'nothing is left to refund there')
+    assert.deepEqual((await inFinance()).filter(s => !shown(ended).includes(s)), [])
+
+    const plain = new Map<string, any>(ended.payments.map((p: any) => [p.id, p]))
+    for (const [what, id, standingNow] of [
+      ['a free item they ordered', sticker, ['succeeded', true, false]],
+      ['an imported place since refunded', imported, ['refunded', false, false]],
+      ['a gifted place taken back', given, ['refunded', false, true]],
+      ['a free place cancelled', cancelled, ['succeeded', true, false]],
+      ['an imported place they missed', noShow, ['succeeded', false, false]],
+      ['a corporate package at S$0', team!.id, ['succeeded', true, false]],
+    ] as const) {
+      const row = plain.get(id)
+      assert.ok(row, `${what} is not on the page`)
+      assert.deepEqual([row.status, row.free, row.gift], standingNow, what)
+      assert.equal(row.sale_refund, null, `${what} offers a Refund`)
+      if (row.status === 'refunded') assert.ok(row.refunded_at, what)
+
+      await ok(setProcessor(row.processed_by.sale, leaver.row.id))
+      const now = (await page()).payments.find((p: any) => p.id === id).processed_by
+      assert.equal(now.name, `Leaver ${run}`, what)
+    }
+    const { rows } = await ledger({ ...month.period, processed_by: leaver.row.id })
+    const inLedger = (id: string) => rows.some((r: any) => r.kind !== 'refund' && r.id === id)
+    assert.deepEqual(
+      Object.entries({ sticker, imported, given, cancelled, noShow, team: team!.id }).filter(([, id]) => !inLedger(id)).map(([what]) => what),
+      [],
+    )
+    // The member's own lists read nothing of this.
+    assert.equal((await ok(call(who.headers, 'GET', '/me/merch-orders'))).orders.length, 2)
+  })
+
+  test('FIN-128 saving whoever already processed a sale changes nothing and files nothing, and changes made at once are each filed from what they replaced', async () => {
+    const month = aMonth()
+    const who = await member()
+    const own = { of: 'purchase', id: (await bought(who, month.on(1), '100.00', 'stripe')).purchaseId }
+    const stored = async () => {
+      const [row] = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.id, own.id))
+      return [row!.processedBy, row!.processedByStaffId]
+    }
+    const answer = await ok(setProcessor(own, 'customer'))
+    assert.equal(answer.processed_by.by, 'customer')
+    assert.deepEqual(await stored(), [null, null], 'it was theirs already')
+    await ok(setProcessor(own, seller.row.id))
+    await ok(setProcessor(own, seller.row.id))
+    assert.deepEqual(await changesOf(own), [[admin.row.id, 'customer', seller.row.id]])
+
+    const picks = [leaver.row.id, 'customer', admin.row.id]
+    await Promise.all(picks.map(p => ok(setProcessor(own, p))))
+    // One unbroken chain from where it was to where it is, whatever order they landed in.
+    const left = (await changesOf(own)).slice(1)
+    assert.equal(left.length, picks.length)
+    let at: string = seller.row.id
+    while (left.length > 0) {
+      const next = left.findIndex(([, from, to]) => from === at && from !== to)
+      assert.notEqual(next, -1, `no change recorded from ${at}: ${JSON.stringify(left)}`)
+      at = left.splice(next, 1)[0]![2]
+    }
+    const [by, staffId] = await stored()
+    assert.equal(at, by === 'customer' ? 'customer' : staffId)
   })
 
   test('FIN-124 while a release goes out, a sale recorded before it is answered as added when a portal that does not ask sends it again', async () => {
