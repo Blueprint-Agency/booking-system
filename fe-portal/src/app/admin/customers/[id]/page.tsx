@@ -2088,8 +2088,8 @@ function bookingOutcome(b: ApiBooking, upcoming: boolean): { label: string; tone
   if (b.check_in_state === "attended") return { label: "Attended", tone: "sage" };
   if (b.state === "no_show" || b.check_in_state === "no_show") return { label: "No-show", tone: "error" };
   if (upcoming) return null;
-  // In the past, still confirmed and never checked in — nobody marked it.
-  return { label: "Not checked in", tone: "neutral" };
+  // In the past, still confirmed and never marked attended.
+  return { label: "Not marked", tone: "neutral" };
 }
 
 function BookingRow({

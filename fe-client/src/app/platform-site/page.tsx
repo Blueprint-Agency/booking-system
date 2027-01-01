@@ -59,7 +59,7 @@ const MEMBERS = [
   "Buy credits, memberships and workshop places",
   "Request private sessions",
   "Pay by card or PayNow",
-  "Check in with a QR code",
+  "Mark attendance with a QR code",
   "See balances, bookings and receipts",
 ];
 
@@ -158,7 +158,7 @@ export default async function PlatformSitePage() {
           <div>
             <BookingDemo />
             <p className={styles.demoNote}>
-              Try it: book the class, then check in at the front desk.
+              Try it: book the class, then mark attendance at the front desk.
             </p>
           </div>
         </section>

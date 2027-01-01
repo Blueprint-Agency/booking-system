@@ -47,7 +47,7 @@ export const STUDIO_EMAILS = {
   paynow_confirmation_undone: { name: 'PayNow confirmation undone', audience: 'member', onByDefault: true },
   client_email_changed_notice: { name: 'Account email changed notice', audience: 'member', onByDefault: true },
   // To the instructor; to every admin only when the instructor is archived.
-  checkin_nag: { name: 'Check-in reminder to the instructor', audience: 'staff', onByDefault: false },
+  checkin_nag: { name: 'Attendance reminder to the instructor', audience: 'staff', onByDefault: false },
   // Nothing in the portal's bell says this, so the email is how admins hear.
   instructor_cancel_class: { name: 'Instructor cancelled a class, to admins', audience: 'staff', onByDefault: true },
   leave_request_submitted: { name: 'Leave requested, to admins', audience: 'staff', onByDefault: false },

@@ -6,7 +6,7 @@ const answered = (status: number, body: unknown = null) =>
   Object.assign(new Error(`API error ${status}`), { status, body });
 
 test("PT-220 a refused private session cancel gives the reason, and never blames the connection", () => {
-  assert.match(ptCancelFailure(answered(409, { error: "booking_attended" }), 12), /checked in/);
+  assert.match(ptCancelFailure(answered(409, { error: "booking_attended" }), 12), /marked as attended/);
   for (const error of ["cannot_cancel", "not_cancellable", "pt_request_not_found", "pt_session_not_found"]) {
     assert.match(ptCancelFailure(answered(409, { error }), 12), /can no longer be cancelled/, error);
   }

@@ -153,12 +153,12 @@ test("CXL-84 cancelling a started class with people checked in says how many, th
   assert.strictEqual(checkedInRefusal(refused), 3);
   assert.strictEqual(checkedInRefusal(new ApiError(409, { error: "class_completed" })), null);
   assert.deepStrictEqual(checkedInCancelLines("admin", 3), [
-    "This class has started and 3 members are checked in.",
+    "This class has started and 3 members are marked attended.",
     "They get their credits back, as everyone booked does.",
     "The instructor will not be owed pay for this class.",
   ]);
   assert.deepStrictEqual(checkedInCancelLines("instructor", 1), [
-    "This class has started and 1 member is checked in.",
+    "This class has started and 1 member is marked attended.",
     "They get their credits back, as everyone booked does.",
     "You will not be owed pay for this class.",
   ]);

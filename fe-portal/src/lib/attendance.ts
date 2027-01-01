@@ -49,7 +49,7 @@ export function undoMark(api: Api, audience: CheckInAudience, bookingId: string)
 
 const REFUSALS: Record<string, string> = {
   session_not_started: "This hasn't started yet. A no-show can be marked once it has.",
-  booking_attended: "They're checked in. Undo their check-in first.",
+  booking_attended: "They're marked attended. Undo that first.",
   not_confirmed: "This booking was already cancelled or marked a no-show.",
 };
 

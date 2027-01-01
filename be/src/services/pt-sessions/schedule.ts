@@ -554,7 +554,7 @@ async function assertNobodyMarked(tx: Tx, tenantId: string, ptSessionId: string)
   if (!seats.some(s => s.state === 'no_show' || s.checkInState === 'attended')) return
   throw new ConflictError('session_already_marked', {
     message:
-      'A member on this session has been marked attended or no-show, so it was held and can’t move to a time still to come. Undo a mistaken check-in first, or schedule a new session.',
+      'A member on this session has been marked attended or no-show, so it was held and can’t move to a time still to come. Undo a mistaken mark first, or schedule a new session.',
   })
 }
 

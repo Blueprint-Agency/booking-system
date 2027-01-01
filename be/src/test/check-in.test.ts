@@ -312,7 +312,7 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
 
     assert.equal(again.status, 200, JSON.stringify(again.body))
     assert.equal(again.body.outcome, 'already_checked_in')
-    assert.match(again.body.message, /already checked in/i)
+    assert.match(again.body.message, /already marked attended/i)
     const rows = await checkInsOf(bookingId)
     assert.equal(rows.length, 1)
     assert.equal(rows[0]?.method, 'qr', 'the first scan is the one on record')
@@ -679,7 +679,7 @@ describe('check-in over HTTP', { skip: integrationTestsEnabled ? false : SKIP_RE
       assert.equal(refused.status, 409, JSON.stringify(refused.body))
       assert.equal(refused.body.error, 'class_has_check_ins')
       assert.equal(refused.body.checked_in, 1)
-      assert.match(refused.body.message, /1 member is checked in/)
+      assert.match(refused.body.message, /1 member is marked attended/)
       const [still] = await harness.db.select().from(schema.classes).where(eq(schema.classes.id, classId))
       assert.equal(still?.lifecycle, 'active')
       assert.equal((await bookingRow(here.bookingId)).checkInState, 'attended')

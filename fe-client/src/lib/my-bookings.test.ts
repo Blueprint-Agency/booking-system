@@ -100,6 +100,14 @@ test("ACC-39 a held private session reads Attended only when ticked, No-show onl
   assert.equal(ptStanding({ ...(pt("e", "cancelled_before_scheduled") as object), expired: true } as never), "expired");
 });
 
+test("ACC-39 a private session marked before it ends reads Attended or No-show at once, not Booked", () => {
+  const running = (check_in_state: string) =>
+    ({ ...(pt("r", "scheduled", [-0.5, 0.5]) as object), booking: { check_in_state } }) as never;
+  assert.equal(ptStanding(running("attended")), "attended");
+  assert.equal(ptStanding(running("no_show")), "no_show");
+  assert.equal(ptStanding(running("pending")), "confirmed");
+});
+
 test("PT-210 Cancel is offered on a private session where the server says it is the member's to cancel, and by role where an older server does not say", () => {
   assert.equal(mayCancelPt({ status: "scheduled", role: "partner", can_cancel: true }), true, "their own paid seat");
   assert.equal(mayCancelPt({ status: "scheduled", role: "partner", can_cancel: false }), false);

@@ -1,6 +1,6 @@
 "use client";
 // A private session's members on its detail page. Every session lists
-// who is on it, their check-in and the package paying their seat. A manual one
+// who is on it, their attendance and the package paying their seat. A manual one
 // (staff put it on with no member request) is also managed here while it is to
 // come: remove one member (refunded on their own package, the others stay),
 // fill a free seat through the same package pick and Add anyway band as Add
@@ -148,7 +148,7 @@ export function PtSessionMembers({
                 </div>
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-2">
-                <PtCheckInBadge state={cl.check_in_state} />
+                <PtCheckInBadge state={cl.check_in_state} upcoming={state === "scheduled"} />
                 {/* The last member off is a cancel, not a removal: use Cancel session. */}
                 {editable && canCancelSession(data) && data.clients.length > 1 && cl.check_in_state !== "attended" && (
                   <Button
@@ -241,9 +241,9 @@ function paidFrom(cl: SchedulePtAttendee): string | null {
   }`;
 }
 
-function PtCheckInBadge({ state }: { state: SchedulePtAttendee["check_in_state"] }) {
-  if (state === "attended") return <Badge tone="sage">Checked in</Badge>;
+function PtCheckInBadge({ state, upcoming }: { state: SchedulePtAttendee["check_in_state"]; upcoming: boolean }) {
+  if (state === "attended") return <Badge tone="sage">Attended</Badge>;
   if (state === "no_show") return <Badge tone="error">No-show</Badge>;
-  if (state === "pending") return <Badge tone="neutral">Pending</Badge>;
+  if (state === "pending") return <Badge tone="neutral">{upcoming ? "Booked" : "Not marked"}</Badge>;
   return null;
 }
