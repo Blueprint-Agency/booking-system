@@ -59,7 +59,7 @@ export default function InstructorPayrollPage() {
               <Wallet className="h-4 w-4" />
               <LogCount rows={data.rows} />
             </div>
-            <div className="text-lg font-semibold tabular-nums text-ink">
+            <div className="text-title font-semibold tabular-nums text-ink">
               {formatSgd(data.total_sgd)}
             </div>
           </div>
@@ -157,7 +157,7 @@ function PrivateChip({ row, className }: { row: ApiPayrollRow; className?: strin
   return (
     <span
       className={cn(
-        "rounded-full border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[11px] text-accent",
+        "rounded-full border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-label text-accent",
         className,
       )}
     >
@@ -185,7 +185,7 @@ function ManualChip({ className }: { className?: string }) {
   return (
     <span
       className={cn(
-        "rounded-full border border-border bg-warm px-1.5 py-0.5 text-[11px] text-muted",
+        "rounded-full border border-border bg-warm px-1.5 py-0.5 text-label text-muted",
         className,
       )}
     >

@@ -88,7 +88,7 @@ function Statement({ overview, onOpenSide }: { overview: FinanceOverview; onOpen
     <section className={CARD} aria-label="Net">
       <div className="p-5">
         <h2 className={TITLE}>Net</h2>
-        <p className="mt-1 break-words text-4xl font-bold tracking-tight tabular-nums text-ink">{signedSgd(totals.net_sgd)}</p>
+        <p className="mt-1 break-words text-title font-semibold tabular-nums text-ink">{signedSgd(totals.net_sgd)}</p>
         <p className={cn("mt-1 text-sm", unpriced > 0 ? "text-warning-ink" : "text-muted")}>
           {unpriced > 0
             ? `Not final: ${plural(unpriced, "session")} still ${unpriced === 1 ? "needs" : "need"} a pay amount`

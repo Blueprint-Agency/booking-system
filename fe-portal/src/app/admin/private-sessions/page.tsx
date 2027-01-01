@@ -397,7 +397,7 @@ function PackageGroup({
                 </div>
               </div>
             </div>
-            <div className="mb-3 text-2xl font-semibold tabular-nums text-ink">
+            <div className="mb-3 text-title font-semibold tabular-nums text-ink">
               {formatSgd(pkg.priceSgd)}
             </div>
             <div className="mt-auto flex flex-wrap justify-end gap-1">

@@ -476,7 +476,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
                 if (items.length === 0) return null;
                 return (
                   <div key={group.type} className="space-y-1.5">
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
+                    <h3 className="text-xs font-semibold text-muted">
                       {group.heading}
                     </h3>
                     {items.map((p) => (

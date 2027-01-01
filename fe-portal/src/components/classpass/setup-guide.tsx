@@ -2,11 +2,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, ExternalLink, PartyPopper } from "lucide-react";
 import { toast } from "sonner";
-import { Button, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
+import { Button, buttonStyles, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { cn } from "@/lib/utils";
 import {
   CLASSPASS_SENDER,
   gmailConfirmationHref,
@@ -74,7 +75,7 @@ export function ClassPassSetupGuide({
     // Setup needs one mapping, so other location names may still hold bookings back.
     const waiting = status.setup.unmapped_location_reviews;
     return (
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sage/40 bg-sage/10 p-4 shadow-soft sm:px-6">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sage/40 bg-sage/10 p-4 shadow-soft sm:p-5">
         <div className="flex items-center gap-2 text-sm text-ink">
           <PartyPopper className="h-4 w-4 text-sage" />
           <span>
@@ -153,7 +154,7 @@ export function ClassPassSetupGuide({
                   href={confirmHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-1 flex h-9 w-fit items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-white hover:bg-accent-deep pointer-coarse:min-h-tap sm:h-8"
+                  className={cn(buttonStyles({ size: "sm" }), "mt-1 flex w-fit")}
                 >
                   <ExternalLink className="h-4 w-4" /> Confirm forwarding in Gmail
                 </a>
@@ -213,7 +214,7 @@ export function ClassPassSetupGuide({
   };
 
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
+    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
       <header className="mb-2 flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-semibold text-ink">Set up ClassPass</h2>

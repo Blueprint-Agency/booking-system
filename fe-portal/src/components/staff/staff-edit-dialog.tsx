@@ -432,7 +432,7 @@ function Field({
 }) {
   return (
     <div className={`flex flex-col gap-1 ${full ? "col-span-2" : ""}`}>
-      <dt className="text-xs uppercase tracking-wider text-muted">{label}</dt>
+      <dt className="text-xs text-muted">{label}</dt>
       {/* An empty optional field reads as an em dash, never as blank space. */}
       <dd className="text-ink">{children || <span className="text-muted">—</span>}</dd>
     </div>
@@ -475,13 +475,13 @@ function LeaveView({ staff }: { staff: StaffEditableFields }) {
         <>
           <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-4 gap-y-1.5 text-sm">
             <div />
-            <div className="text-right text-xs uppercase tracking-wider text-muted">
+            <div className="text-right text-xs text-muted">
               Annual
             </div>
-            <div className="text-right text-xs uppercase tracking-wider text-muted">
+            <div className="text-right text-xs text-muted">
               Medical
             </div>
-            <div className="text-right text-xs uppercase tracking-wider text-muted">
+            <div className="text-right text-xs text-muted">
               Study
             </div>
             <LeaveRow

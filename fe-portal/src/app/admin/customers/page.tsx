@@ -10,6 +10,7 @@ import {
   Badge,
   Button,
   DEFAULT_PAGE_SIZE,
+  FilterChips,
   Input,
   isPageSize,
   namedOptions,
@@ -44,15 +45,6 @@ type SortKey = "joined" | "name";
 
 /** Wait this long after the last keystroke before searching the whole studio. */
 const SEARCH_DEBOUNCE_MS = 300;
-
-/**
- * Bring the chosen filter chip into its row: a link to `?filter=bouncing` (the
- * bell's) picks the last one, which a phone starts with off the edge.
- */
-function showChip(chip: HTMLButtonElement | null) {
-  const row = chip?.parentElement;
-  if (chip && row) row.scrollLeft = chip.offsetLeft - row.offsetLeft - (row.clientWidth - chip.offsetWidth) / 2;
-}
 
 /** Nothing outside the Trials filter has a trial date, so nothing else asks. */
 function trialStarted(timezone: string, c: ApiClient): string {
@@ -295,32 +287,14 @@ function CustomersList() {
 
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
         <SearchBox key={searchBox} q={state.q} onSearch={search} />
-        {/* A thumb-sized row on a phone: scrolls sideways rather than wrapping
-            one chip onto a line of its own. */}
-        <div
-          role="group"
-          aria-label="Filter customers"
-          className="-mx-1 flex max-w-full gap-1.5 overflow-x-auto px-1 text-xs [scrollbar-width:none]"
-        >
-          {((isAdmin
+        <FilterChips
+          label="Filter customers"
+          value={status}
+          onChange={(s) => update({ status: s, entity: customerEntityFor(s, state.entity) })}
+          options={((isAdmin
             ? ["all", "active", "trials", "blocked", "no_email", "bouncing"]
-            : ["all", "active", "trials"]) as StatusFilter[]).map((s) => (
-            <button
-              key={s}
-              ref={status === s ? showChip : undefined}
-              type="button"
-              aria-pressed={status === s}
-              onClick={() => update({ status: s, entity: customerEntityFor(s, state.entity) })}
-              className={`h-9 shrink-0 rounded-full border px-3.5 font-medium capitalize transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-8 ${
-                status === s
-                  ? "border-accent bg-accent text-white"
-                  : "border-border bg-card text-muted hover:bg-paper hover:text-ink"
-              }`}
-            >
-              {CUSTOMER_FILTER_LABEL[s]}
-            </button>
-          ))}
-        </div>
+            : ["all", "active", "trials"]) as StatusFilter[]).map((s) => ({ value: s, label: CUSTOMER_FILTER_LABEL[s] }))}
+        />
         {showCustomerEntityFilter(status, entities.length) && (
           <SelectMenu
             value={entities.some((e) => e.id === state.entity) ? state.entity : ""}
@@ -614,7 +588,7 @@ function TrialFunnel({ funnel, entityName }: { funnel: ApiFunnel; entityName: st
         <div key={s.label} className="rounded-xl border border-border bg-card p-3 shadow-soft">
           <div className="text-xs text-muted">{s.label}</div>
           <div className="mt-0.5 flex items-baseline gap-2">
-            <span className="text-lg font-semibold tabular-nums text-ink">
+            <span className="text-title font-semibold tabular-nums text-ink">
               {s.value.toLocaleString()}
             </span>
             {/* Share of trials, not of the previous step — an owner asks "how
@@ -626,7 +600,7 @@ function TrialFunnel({ funnel, entityName }: { funnel: ApiFunnel; entityName: st
               </span>
             )}
           </div>
-          {s.hint && <div className="mt-0.5 text-xs leading-tight text-muted">{s.hint}</div>}
+          {s.hint && <div className="mt-0.5 text-xs text-muted">{s.hint}</div>}
         </div>
       ))}
       </div>

@@ -126,7 +126,8 @@ export default function EntitiesPage() {
               key={entity.id}
               className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 hover:bg-paper"
             >
-              <div className="min-w-0 flex-1">
+              {/* The four actions drop under the name before they break it. */}
+              <div className="min-w-0 flex-1 basis-32">
                 <div className="break-words text-sm font-medium text-ink">{entity.name}</div>
                 <div className="mt-0.5 text-xs text-muted">/{entity.slug}</div>
                 {/* Why Archive is off: its tooltip, where nothing hovers. */}

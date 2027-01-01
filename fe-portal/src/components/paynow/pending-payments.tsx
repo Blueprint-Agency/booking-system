@@ -80,7 +80,7 @@ export function PendingPaynowPayments({
                   says they paid {p.submitted_at ? formatRelative(p.submitted_at) : ""}
                 </p>
               </div>
-              <p className="shrink-0 text-lg font-semibold tabular-nums text-ink">S${p.amount_sgd}</p>
+              <p className="shrink-0 text-base font-semibold tabular-nums text-ink">S${p.amount_sgd}</p>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
               <Button size="sm" variant="ghost" onClick={() => setRejecting(p)}>

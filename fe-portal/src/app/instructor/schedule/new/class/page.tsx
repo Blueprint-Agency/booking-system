@@ -2,8 +2,8 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { ArrowLeft, Loader2, Repeat, Save } from "lucide-react";
-import { Button, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu, FormActions } from "@/components/ui";
+import { Loader2, Repeat, Save } from "lucide-react";
+import { BackLink, Button, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu, FormActions } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
@@ -69,14 +69,7 @@ export default function InstructorNewClassPage() {
 }
 
 function BackToSchedule() {
-  return (
-    <Link
-      href="/instructor/schedule"
-      className="mb-2 inline-flex min-h-10 items-center gap-1 text-sm text-muted hover:text-ink sm:min-h-0 pointer-coarse:min-h-tap"
-    >
-      <ArrowLeft className="h-3.5 w-3.5" /> Back to My schedule
-    </Link>
-  );
+  return <BackLink href="/instructor/schedule">Back to My schedule</BackLink>;
 }
 
 function InstructorNewClassForm() {

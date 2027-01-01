@@ -4,7 +4,6 @@ import { Link } from "@/components/ui/link";
 import { useRouter } from "next/navigation";
 import { Fragment, use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowLeft,
   Mail,
   Pencil,
   Phone,
@@ -23,6 +22,7 @@ import { toast } from "sonner";
 import {
   ActionsMenu,
   Avatar,
+  BackLink,
   Badge,
   Button,
   Dialog,
@@ -31,6 +31,7 @@ import {
   Input,
   LIST_TOP,
   Label,
+  PageTitle,
   Pagination,
   Textarea,
   UnderlineTabs,
@@ -616,12 +617,7 @@ export default function ClientProfilePage({
 
   return (
     <div>
-      <Link
-        href="/admin/customers"
-        className="mb-3 inline-flex items-center gap-1 text-sm text-muted hover:text-ink pointer-coarse:mb-0 pointer-coarse:min-h-tap"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" /> All customers
-      </Link>
+      <BackLink href="/admin/customers">All customers</BackLink>
 
       {loading && !profile ? (
         <div className="flex items-center justify-center gap-2 py-20 text-sm text-muted">
@@ -632,7 +628,7 @@ export default function ClientProfilePage({
           what="the customer"
           detail={error ?? undefined}
           onRetry={load}
-          className="rounded-lg border border-border bg-card"
+          className="rounded-xl border border-border bg-card"
         />
       ) : (
         <div className="space-y-6">
@@ -731,14 +727,12 @@ export default function ClientProfilePage({
           {/* Who they are, what they have left, what is next and how they turn up:
               what the front desk reads first. Everything that changes their
               account sits in the side column, away from the name. */}
-          <header className="overflow-hidden rounded-lg border border-border bg-card shadow-soft">
+          <header className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
             <div className="flex flex-wrap items-center gap-4 p-4 sm:p-5">
               <Avatar name={profile.name} src={profile.photo_url} size={56} className="text-sm" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-xl font-semibold break-words text-ink sm:text-2xl">
-                    {profile.name}
-                  </h1>
+                  <PageTitle>{profile.name}</PageTitle>
                   {profile.deleted_at ? (
                     <Badge tone="error">
                       <ShieldOff className="mr-1 h-3 w-3" /> Blocked
@@ -782,7 +776,7 @@ export default function ClientProfilePage({
                 <Button
                   variant="secondary"
                   size="sm"
-                  className="w-full max-sm:min-h-[44px] sm:w-auto"
+                  className="w-full sm:w-auto"
                   onClick={() => setProfileOpen(true)}
                 >
                   <Pencil className="h-3.5 w-3.5" /> Edit profile
@@ -827,7 +821,6 @@ export default function ClientProfilePage({
                     <Button
                       size="sm"
                       variant="secondary"
-                      className="max-sm:min-h-[44px]"
                       onClick={() => setAddOpen(true)}
                     >
                       <Plus className="h-3.5 w-3.5" /> Add sale
@@ -887,7 +880,7 @@ export default function ClientProfilePage({
                 id="activity"
                 aria-label="Activity"
                 // Not clipped on Credit history: its package picker opens past the card's edge.
-                className={cn("scroll-mt-20 rounded-lg border border-border bg-card shadow-soft", tab !== "credits" && "overflow-hidden")}
+                className={cn("scroll-mt-20 rounded-xl border border-border bg-card shadow-soft", tab !== "credits" && "overflow-hidden")}
               >
                 <UnderlineTabs
                   label="Activity"
@@ -1368,13 +1361,13 @@ function Section({
 }) {
   return (
     // Not overflow-hidden: a row's menu opens past the card's edge.
-    <section className={cn(!bare && "rounded-lg border border-border bg-card shadow-soft")}>
+    <section className={cn(!bare && "rounded-xl border border-border bg-card shadow-soft")}>
       <header
         className={cn("flex items-center gap-2", bare ? "mb-3" : "min-h-14 border-b border-border px-4 py-2 sm:px-5")}
       >
         <h2 className="text-base font-semibold text-ink">{title}</h2>
         {!!count && (
-          <span className="rounded-full bg-warm px-2 py-0.5 text-xs font-medium tabular-nums text-muted">
+          <span className="rounded-full bg-warm px-2 py-0.5 text-label font-medium tabular-nums text-muted">
             {count}
           </span>
         )}
@@ -1665,7 +1658,7 @@ function PackageRow({
       <Button
         size="sm"
         variant="ghost"
-        className="col-span-2 -ml-3 justify-self-start text-accent max-sm:min-h-[44px] @[44rem]:col-span-1 @[44rem]:-mt-1.5 @[44rem]:ml-0 @[44rem]:px-1"
+        className="col-span-2 -ml-3 justify-self-start text-accent @[44rem]:col-span-1 @[44rem]:-mt-1.5 @[44rem]:ml-0 @[44rem]:px-1"
         aria-label={`Credit history of ${p.package_name}`}
         onClick={() => onHistory(p)}
       >
@@ -1726,8 +1719,8 @@ function OpenPurchaseList({
                 </p>
               </div>
               <div className="shrink-0 text-right">
-                <p className="text-lg font-semibold text-ink">S${p.outstanding_sgd}</p>
-                <p className="text-xs uppercase tracking-wider text-muted">Outstanding</p>
+                <p className="text-base font-semibold text-ink">S${p.outstanding_sgd}</p>
+                <p className="text-xs text-muted">Outstanding</p>
               </div>
             </div>
             <p className="mt-3 flex items-start gap-1.5 text-xs text-ink">
@@ -1816,7 +1809,7 @@ function WorkshopPurchaseList({
               <Button
                 size="sm"
                 variant="ghost"
-                className="ml-auto text-error hover:bg-error/10 hover:text-error max-sm:min-h-[44px]"
+                className="ml-auto text-error hover:bg-error/10 hover:text-error"
                 onClick={() => onRefund(w)}
               >
                 {refundActionLabel(w)}
@@ -2138,7 +2131,7 @@ function BookingRow({
           <Button
             size="sm"
             variant="ghost"
-            className="-mr-3 text-error hover:bg-error/10 hover:text-error max-sm:min-h-[44px]"
+            className="-mr-3 text-error hover:bg-error/10 hover:text-error"
             aria-label={`Cancel booking: ${bookingWhat(timezone, b)}`}
             onClick={() => onCancel(b)}
           >
@@ -2343,7 +2336,7 @@ function PaymentsPanel({
                         type="button"
                         onClick={() => onRefund(p)}
                         aria-label={`${p.gift ? "Take back gift" : "Refund"} ${p.item_name}`}
-                        className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-error underline underline-offset-2 hover:text-ink"
+                        className="inline-flex min-h-11 items-center text-xs md:min-h-8 text-error underline underline-offset-2 hover:text-ink"
                       >
                         {p.gift ? "Take back gift…" : "Refund…"}
                       </button>
@@ -2351,7 +2344,7 @@ function PaymentsPanel({
                     {p.receipt_id ? (
                       <Link
                         href={`/admin/receipts/${p.receipt_id}`}
-                        className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-muted underline underline-offset-2 hover:text-ink"
+                        className="inline-flex min-h-11 items-center text-xs md:min-h-8 text-muted underline underline-offset-2 hover:text-ink"
                       >
                         Receipt
                       </Link>
@@ -2363,7 +2356,7 @@ function PaymentsPanel({
                           href={p.receipt_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-8 items-center text-xs max-sm:min-h-[44px] text-muted underline underline-offset-2 hover:text-ink"
+                          className="inline-flex min-h-11 items-center text-xs md:min-h-8 text-muted underline underline-offset-2 hover:text-ink"
                         >
                           Card receipt
                         </a>

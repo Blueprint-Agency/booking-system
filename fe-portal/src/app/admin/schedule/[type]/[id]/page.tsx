@@ -3,7 +3,7 @@ import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { redirect } from "next/navigation";
 import { Ban, Loader2, Save } from "lucide-react";
-import { Badge, Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu, FormActions } from "@/components/ui";
+import { Badge, Button, buttonStyles, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu, FormActions } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { SeriesPanel } from "@/components/schedule/series-panel";
@@ -1042,7 +1042,7 @@ function CorporateDetail({ id }: { id: string }) {
           pkg && (
             <Link
               href={`/admin/packages/corporate/${pkg.id}/edit`}
-              className="inline-flex h-9 items-center rounded-md border border-border bg-card px-3 text-xs text-muted hover:border-accent/40 hover:text-ink pointer-coarse:min-h-tap sm:h-8"
+              className={buttonStyles({ variant: "secondary", size: "sm" })}
             >
               View package
             </Link>

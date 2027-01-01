@@ -86,7 +86,7 @@ export function OtpInput({ value, onChange, length = 6, autoFocus }: OtpInputPro
           aria-label={`Digit ${index + 1}`}
           // min-w-0: an input's intrinsic width is wider than a sixth of a
           // phone-width card, and without it the row overflows the card.
-          className="h-12 w-full min-w-0 rounded-lg border border-border bg-paper text-center text-lg font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="h-12 w-full min-w-0 rounded-lg border border-border bg-paper text-center text-title font-medium text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         />
       ))}
     </div>

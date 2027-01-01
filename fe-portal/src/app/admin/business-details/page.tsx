@@ -212,7 +212,7 @@ export default function BusinessDetailsPage() {
             </div>
             <div className="space-y-1.5">
               <span className="block text-sm font-medium text-ink">Next receipt</span>
-              <p className="font-mono text-lg tabular-nums text-ink" aria-live="polite">
+              <p className="text-base font-semibold tabular-nums text-ink" aria-live="polite">
                 {receiptNumberPreview(draft.prefix, nextSequence)}
               </p>
             </div>

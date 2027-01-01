@@ -28,6 +28,8 @@ import {
   Tabs,
   TabsList,
   TabsTrigger,
+  tabPanelProps,
+  UnderlineTabs,
 } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { answeredElsewhere } from "@/lib/failed-read";
@@ -475,29 +477,25 @@ function StaffView() {
             </Button>
           ) : null
         }
+        overTabs
       />
 
-      <div className="mb-6 flex gap-1 overflow-x-auto border-b border-border no-scrollbar">
-        <TabButton
-          active={tab === "admin"}
-          onClick={() => {
-            setTab("admin");
-            setView("active");
-          }}
-        >
-          Admin {everLoaded && <TabCount n={adminCount} active={tab === "admin"} />}
-        </TabButton>
-        <TabButton
-          active={tab === "instructors"}
-          onClick={() => {
-            setTab("instructors");
-            setView("active");
-          }}
-        >
-          Instructors {everLoaded && <TabCount n={instructorCount} active={tab === "instructors"} />}
-        </TabButton>
-      </div>
+      <UnderlineTabs
+        id="staff"
+        label="Staff"
+        value={tab}
+        onChange={(next) => {
+          setTab(next);
+          setView("active");
+        }}
+        onPage
+        tabs={[
+          { value: "admin", label: "Admin", count: everLoaded ? adminCount : undefined },
+          { value: "instructors", label: "Instructors", count: everLoaded ? instructorCount : undefined },
+        ]}
+      />
 
+      <div {...tabPanelProps("staff", tab)} className="pt-4 md:pt-6">
       {loading ? (
         <div className="rounded-xl border border-border bg-card px-5 py-12 text-center text-sm text-muted">
           Loading staff…
@@ -653,6 +651,7 @@ function StaffView() {
           )}
         </>
       )}
+      </div>
 
       {inviteDialog && (
         <InviteAdminDialog
@@ -899,44 +898,6 @@ function StaffRow({
         </div>
       )}
     </li>
-  );
-}
-
-// ---------------- Tabs ----------------
-
-function TabButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`-mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
-        active
-          ? "border-accent text-ink"
-          : "border-transparent text-muted hover:text-ink"
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function TabCount({ n, active }: { n: number; active: boolean }) {
-  return (
-    <span
-      className={`inline-flex min-w-[20px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${
-        active ? "bg-accent/15 text-accent" : "bg-paper text-muted"
-      }`}
-    >
-      {n}
-    </span>
   );
 }
 

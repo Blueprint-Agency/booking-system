@@ -100,7 +100,7 @@ export default function PaynowSettingsPage() {
       <PageHeader title="PayNow settings" />
 
       <div className="space-y-6">
-        <section className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
+        <section className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-ink">Offer PayNow at checkout</h2>
             <p className="mt-0.5 text-sm text-muted">{checkoutSummary(settings)}</p>
@@ -126,7 +126,7 @@ export default function PaynowSettingsPage() {
           </button>
         </section>
 
-        <section className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
+        <section className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-ink">Card payments</h2>
             <p className="mt-0.5 text-sm text-muted">

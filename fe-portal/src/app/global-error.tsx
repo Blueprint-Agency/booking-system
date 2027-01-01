@@ -25,7 +25,7 @@ export default function GlobalError({
       <body className="font-sans antialiased bg-paper text-ink">
         <div className="flex min-h-screen items-center justify-center px-6">
           <div className="max-w-md text-center">
-            <h1 className="text-2xl font-bold text-ink">Something went wrong</h1>
+            <h1 className="text-title font-semibold text-ink">Something went wrong</h1>
             <p className="mt-2 text-sm text-muted">
               The console hit an unexpected error. Please try again.
             </p>

@@ -135,7 +135,7 @@ function InstructorPtRequestsView() {
                   </div>
                   <div className="flex shrink-0 items-center justify-between gap-2 sm:flex-col sm:items-end">
                     <span className="text-xs text-muted">{formatRelative(r.created_at)}</span>
-                    <Button size="sm" className="h-10 sm:h-8" onClick={() => setSchedId(r.id)}>
+                    <Button size="sm" onClick={() => setSchedId(r.id)}>
                       <CalendarCheck className="h-3.5 w-3.5" /> Schedule
                     </Button>
                   </div>

@@ -282,7 +282,7 @@ function AdminLeaveView() {
               type="button"
               aria-pressed={view === v}
               onClick={() => setView(v)}
-              className={`h-8 rounded px-3 text-xs font-medium capitalize transition-colors sm:h-7 ${
+              className={`h-8 rounded-sm px-3 text-xs font-medium capitalize transition-colors md:h-7 ${
                 view === v ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink"
               }`}
             >

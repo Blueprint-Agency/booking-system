@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { Badge, Button, LoadFailure, PageHeader, SelectMenu } from "@/components/ui";
+import { Badge, Button, LoadFailure, PageHeader, SelectMenu, tabPanelProps, UnderlineTabs } from "@/components/ui";
 import { presetRange, type DateRange } from "@/lib/date-range";
 import { ALL_ENTITIES, showEntityFilter } from "@/lib/entities";
 import { answeredElsewhere } from "@/lib/failed-read";
@@ -30,7 +30,6 @@ import { localDay } from "@/lib/local-day";
 import { getPortalToken } from "@/lib/portal-auth";
 import { useEntities } from "@/lib/use-entities";
 import { useRead } from "@/lib/use-read";
-import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { InstructorPay, type PayTarget } from "./instructor-pay";
 import { ManualEntryDialog } from "./manual-entry-dialog";
@@ -308,65 +307,31 @@ function Waiting() {
 
 /* ----------------------------------- Tabs ---------------------------------- */
 
-const tabId = (t: FinanceTab) => `finance-tab-${t}`;
-const panelId = (t: FinanceTab) => `finance-panel-${t}`;
-
 function TabBar({ tab, onTab, unpriced }: { tab: FinanceTab; onTab: (t: FinanceTab) => void; unpriced: number }) {
-  function onKeyDown(e: React.KeyboardEvent) {
-    const at = FINANCE_TABS.indexOf(tab);
-    const last = FINANCE_TABS.length - 1;
-    const to =
-      e.key === "ArrowRight" ? (at === last ? 0 : at + 1)
-      : e.key === "ArrowLeft" ? (at === 0 ? last : at - 1)
-      : e.key === "Home" ? 0
-      : e.key === "End" ? last
-      : null;
-    if (to === null) return;
-    e.preventDefault();
-    const next = FINANCE_TABS[to]!;
-    onTab(next);
-    document.getElementById(tabId(next))?.focus();
-  }
   return (
-    <div
-      role="tablist"
-      aria-label="Finance"
-      onKeyDown={onKeyDown}
-      // Out by the first tab's own margin, so its focus ring is not cut off.
-      className="no-scrollbar -ml-2 mb-5 flex gap-6 overflow-x-auto pl-2 shadow-[inset_0_-1px_0_var(--color-border)] sm:mb-6"
-    >
-      {FINANCE_TABS.map((t) => (
-        <button
-          key={t}
-          type="button"
-          role="tab"
-          id={tabId(t)}
-          aria-selected={t === tab}
-          aria-controls={panelId(t)}
-          tabIndex={t === tab ? 0 : -1}
-          onClick={() => onTab(t)}
-          className={cn(
-            // The underline is as wide as the words; the focus ring has room around them.
-            "relative -mx-2 inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm font-semibold after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
-            t === tab ? "text-ink after:bg-accent" : "text-muted hover:text-ink",
-          )}
-        >
-          {TAB_LABEL[t]}
-          {t === "pay" && unpriced > 0 && (
-            <Badge tone="warning">
-              <span aria-hidden>{unpriced}</span>
-              <span className="sr-only">, {plural(unpriced, "session")} with no amount</span>
-            </Badge>
-          )}
-        </button>
-      ))}
-    </div>
+    <UnderlineTabs
+      id="finance"
+      label="Finance"
+      value={tab}
+      onChange={onTab}
+      onPage
+      tabs={FINANCE_TABS.map((t) => ({
+        value: t,
+        label: TAB_LABEL[t],
+        badge: t === "pay" && unpriced > 0 && (
+          <Badge tone="warning">
+            <span aria-hidden>{unpriced}</span>
+            <span className="sr-only">, {plural(unpriced, "session")} with no amount</span>
+          </Badge>
+        ),
+      }))}
+    />
   );
 }
 
 function Panel({ of, tab, children }: { of: FinanceTab; tab: FinanceTab; children: React.ReactNode }) {
   return (
-    <div role="tabpanel" id={panelId(of)} aria-labelledby={tabId(of)} hidden={of !== tab}>
+    <div {...tabPanelProps("finance", of)} hidden={of !== tab} className="pt-4 md:pt-6">
       {children}
     </div>
   );

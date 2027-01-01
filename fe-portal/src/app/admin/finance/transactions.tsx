@@ -427,7 +427,7 @@ function TransactionPanel({ row, onClose, onEditPay }: { row: FinanceRow; onClos
       // Down the right side on a wide screen, so the list it came from stays in view.
       className="sm:ml-auto sm:h-full sm:max-w-md"
     >
-      <p className={cn("text-3xl font-bold tracking-tight tabular-nums", isGone(row) ? "text-error" : "text-ink")}>
+      <p className={cn("text-title font-semibold tabular-nums", isGone(row) ? "text-error" : "text-ink")}>
         {amount === null ? "No amount yet" : signedSgd(amount)}
       </p>
       {cameBack(row) && <p className="mt-1 text-sm text-muted">Back with you from this day, so it comes off your refunds</p>}

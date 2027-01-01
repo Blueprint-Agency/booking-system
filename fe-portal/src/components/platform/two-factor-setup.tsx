@@ -103,7 +103,7 @@ export function TwoFactorSetup({ step, email }: { step: Exclude<SetupStep, "sign
   return (
     <section className="mx-auto w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-soft sm:p-6">
       <p className="text-xs font-medium text-muted">Step {at} of 3</p>
-      <h1 ref={heading} tabIndex={-1} className="mb-2 mt-1 text-lg font-semibold text-ink outline-none">
+      <h1 ref={heading} tabIndex={-1} className="mb-2 mt-1 text-title font-semibold text-ink outline-none">
         {at === 1 ? "Set up two-factor sign-in" : at === 2 ? "Add your authenticator app" : "Save your backup codes"}
       </h1>
 

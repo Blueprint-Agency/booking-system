@@ -12,7 +12,7 @@
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
-import { Button } from "@/components/ui";
+import { Button, buttonStyles } from "@/components/ui";
 import { AuthShell, ErrorNote } from "@/components/auth/auth-card";
 import { refusalCode } from "@/lib/access-refusal";
 import { fetchApi } from "@/lib/api-url";
@@ -27,12 +27,12 @@ interface LinkLookup {
 function Notice({ title, body, showSignIn }: { title: string; body: React.ReactNode; showSignIn?: boolean }) {
   return (
     <div className="text-center">
-      <h1 className="text-base font-semibold text-ink">{title}</h1>
+      <h1 className="text-title font-semibold text-ink">{title}</h1>
       <p className="mt-2 break-words text-sm text-muted">{body}</p>
       {showSignIn && (
         <Link
           href="/login"
-          className="mt-4 inline-flex items-center pointer-coarse:min-h-tap rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-deep"
+          className={buttonStyles({ className: "mt-4" })}
         >
           Go to sign in
         </Link>
@@ -108,7 +108,7 @@ function ConfirmForm({ token, email }: { token: string; email: string }) {
 
   return (
     <div className="text-center">
-      <h1 className="text-base font-semibold text-ink">Confirm your new email</h1>
+      <h1 className="text-title font-semibold text-ink">Confirm your new email</h1>
       <p className="mt-2 break-words text-sm text-muted">
         Confirm <span className="font-medium text-ink">{email}</span> as the email you sign in to the staff portal
         with. Your password stays the same.

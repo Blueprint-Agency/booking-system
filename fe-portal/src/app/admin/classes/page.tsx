@@ -357,7 +357,7 @@ function PackageCard({
       {pkg.description && (
         <p className="mb-3 line-clamp-2 text-xs text-muted">{pkg.description}</p>
       )}
-      <div className="mb-3 text-2xl font-semibold tabular-nums text-ink">
+      <div className="mb-3 text-title font-semibold tabular-nums text-ink">
         {formatSgd(pkg.priceSgd)}
       </div>
       <div className="mt-auto flex flex-wrap justify-end gap-1">
