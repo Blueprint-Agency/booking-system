@@ -104,10 +104,10 @@ test("CPS-117 each review row leads with the one action that fixes it, and says 
 
 test("CPS-141 a review row names the class, its time and its location: the mapped Location, else ClassPass's name", () => {
   const when = (iso: string) => `at ${iso}`;
-  assert.equal(reviewWhatLine(item, when), "Yoga Stretch · at 2026-09-18T05:30:00Z · Northwind - Harbour");
+  assert.equal(reviewWhatLine(item, when), "Yoga Stretch, at 2026-09-18T05:30:00Z, Northwind - Harbour");
   assert.equal(
     reviewWhatLine({ ...item, mapped_location: { id: "loc-1", name: "Harbour" } }, when),
-    "Yoga Stretch · at 2026-09-18T05:30:00Z · Harbour",
+    "Yoga Stretch, at 2026-09-18T05:30:00Z, Harbour",
   );
   assert.equal(reviewWhatLine({ ...item, location_name: null, starts_at: null }, when), "Yoga Stretch");
 });

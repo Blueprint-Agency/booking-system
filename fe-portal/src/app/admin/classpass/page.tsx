@@ -1,18 +1,33 @@
 "use client";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Copy, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import {
   Button,
+  Cell,
+  ColumnHead,
+  confirmAction,
+  ContentLoading,
+  DataTable,
+  EmptyState,
+  Facts,
+  FormSection,
   LoadFailure,
+  NARROW,
+  Notice,
   PageHeader,
   Pagination,
-  Tabs,
-  TabsList,
-  TabsTrigger,
+  PRESSED,
+  RowLink,
+  Section,
+  Switch,
+  TableCard,
+  TableHead,
+  TableRow,
+  tabPanelProps,
+  UnderlineTabs,
   usePaged,
+  WIDE,
 } from "@/components/ui";
 import { useAttention } from "@/components/attention/attention-provider";
 import { ClassPassBookings } from "@/components/classpass/bookings-list";
@@ -39,6 +54,7 @@ import {
   type ClassPassSettings,
   type ClassPassStatus,
 } from "@/lib/classpass";
+import { useBusy } from "@/lib/use-busy";
 
 type Tab = "bookings" | "setup";
 
@@ -48,10 +64,6 @@ function tabFromSearch(search: string): Tab | null {
   const tab = new URLSearchParams(search).get("tab");
   return tab === "bookings" || tab === "setup" ? tab : null;
 }
-
-/** The tab in front: the one chosen, else Setup until the guide is complete and Bookings after. */
-const tabShown = (chosen: Tab | null, status: ClassPassStatus): Tab =>
-  chosen ?? (setupGuide(status.setup).complete ? "bookings" : "setup");
 
 // `useSearchParams` (the bell's `?review=` link) needs a Suspense boundary.
 export default function ClassPassPage() {
@@ -76,12 +88,14 @@ function ClassPassView() {
   const locationId = activeLocation?.id;
   const search = `?${useSearchParams().toString()}`;
   const [status, setStatus] = useState<ClassPassStatus | null>(null);
-  const [error, setError] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [answered, setAnswered] = useState<number | null>(null);
-  const loading = answered !== attempt;
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useBusy();
+  // Null until the address, a press or the setup guide says which.
   const [tab, setTab] = useState<Tab | null>(() => tabFromSearch(search));
+  // A tab is read when it is first looked at, then kept: what was typed or picked on it is still there.
+  const [visited, setVisited] = useState({ bookings: false, setup: false });
+  if (tab && status && !visited[tab]) setVisited({ ...visited, [tab]: true });
 
   // Each answer is held with the location it was read for: after a switch, the
   // one just left must not be drawn or counted as the one now in front.
@@ -93,7 +107,7 @@ function ClassPassView() {
   const [bookingsRevision, setBookingsRevision] = useState(0);
   // New ClassPass bookings, as the bookings list last read them; null before it has.
   const [counted, setCounted] = useState<{ at: string | undefined; n: number } | null>(null);
-  const newCount = counted?.at === locationId ? (counted?.n ?? 0) : 0;
+  const newCount = counted?.at === locationId ? (counted?.n ?? null) : null;
   const onNewCount = useCallback((n: number) => setCounted({ at: locationId, n }), [locationId]);
   const attention = useAttention();
   // The item the last bell link (`?review=<id>`) named. Kept once the param is
@@ -109,6 +123,8 @@ function ClassPassView() {
       setWanted(linked);
       setLinkNo(linkNo + 1);
       setTab("bookings");
+      // The item may have arrived since the list was read.
+      setReviewVersion(reviewVersion + 1);
     }
   }
   const focusId = wanted && items?.some((i) => i.id === wanted) ? wanted : null;
@@ -121,14 +137,11 @@ function ClassPassView() {
         if (cancelled) return;
         setStatus(view);
         // Chosen once, on opening: the last step ticking must not pull the page off Setup.
-        setTab((was) => was ?? tabShown(null, view));
-        setError(false);
-        setAnswered(attempt);
+        setTab((was) => was ?? (setupGuide(view.setup).complete ? "bookings" : "setup"));
+        setFailed(false);
       },
       () => {
-        if (cancelled) return;
-        setError(true);
-        setAnswered(attempt);
+        if (!cancelled) setFailed(true);
       },
     );
     return () => {
@@ -167,10 +180,10 @@ function ClassPassView() {
     );
   }, [linked, settled]);
 
-  // On Setup the bookings list isn't drawn, so its New ones are counted here for the Bookings tab.
-  const onSetup = status !== null && tabShown(tab, status) === "setup";
+  // Until Bookings has been looked at, its New ones are counted here for its tab.
+  const countHere = status !== null && !visited.bookings;
   useEffect(() => {
-    if (!api || workspaceLoading || !onSetup) return;
+    if (!api || workspaceLoading || !countHere) return;
     let cancelled = false;
     listClassPassBookings(api, "upcoming", locationId).then(
       (rows) => {
@@ -181,7 +194,7 @@ function ClassPassView() {
     return () => {
       cancelled = true;
     };
-  }, [api, workspaceLoading, onSetup, locationId, bookingsRevision, onNewCount]);
+  }, [api, workspaceLoading, countHere, locationId, bookingsRevision, onNewCount]);
 
   const refreshStatus = useCallback(() => {
     if (api) void getClassPass(api).then(setStatus, () => undefined);
@@ -211,10 +224,8 @@ function ClassPassView() {
     return () => clearInterval(timer);
   }, [api, polling, reloadReview]);
 
-  const act = useCallback(
-    async (work: () => Promise<ClassPassSettings>, done: string) => {
-      if (!api || busy) return;
-      setBusy(true);
+  const act = (work: () => Promise<ClassPassSettings>, done: string) =>
+    run(async () => {
       try {
         const settings = await work();
         // A change answers without the roster check, which it doesn't change: keep the one read.
@@ -222,12 +233,8 @@ function ClassPassView() {
         toast.success(done);
       } catch (err) {
         toast.error(err instanceof ApiError ? `That didn’t work (HTTP ${err.status}).` : "That didn’t work.");
-      } finally {
-        setBusy(false);
       }
-    },
-    [api, busy],
-  );
+    });
 
   const copy = useCallback(async (text: string, done: string) => {
     try {
@@ -238,39 +245,13 @@ function ClassPassView() {
     }
   }, []);
 
-  if (loading) {
-    return (
-      <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading ClassPass…
-      </div>
-    );
-  }
-
-  if (error || !status || !api) {
-    return (
-      <LoadFailure
-        what="ClassPass"
-        onRetry={() => setAttempt((n) => n + 1)}
-        className="rounded-xl border border-border bg-card"
-      />
-    );
-  }
-
-  const guide = setupGuide(status.setup);
-  const shown = tabShown(tab, status);
-  const differences = differencesAt(
-    status.roster_check.differences,
-    locationId,
-    accessibleLocations.map((l) => l.id),
-  );
-  const toDo = (items?.length ?? 0) + differences.length + newCount;
-  const doneSteps = guide.steps.filter((s) => s.done).length;
-
-  function choose(next: string) {
-    const t = next as Tab;
-    setTab(t);
+  function choose(next: Tab) {
+    setTab(next);
+    // Each tab is as fresh as if it had just been opened.
+    if (next === "bookings") setBookingsRevision((n) => n + 1);
+    else setMappingsRevision((n) => n + 1);
     const params = new URLSearchParams(withoutParams(window.location.search, ["tab"]));
-    params.set("tab", t);
+    params.set("tab", next);
     window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
   }
 
@@ -284,97 +265,125 @@ function ClassPassView() {
     attention.refresh();
   };
 
+  const differences = status
+    ? differencesAt(
+        status.roster_check.differences,
+        locationId,
+        accessibleLocations.map((l) => l.id),
+      )
+    : null;
+  // Left out until all of it is known: a part would read as the whole.
+  const toDo = items && differences && newCount !== null ? items.length + differences.length + newCount : 0;
+  const guide = status && setupGuide(status.setup);
+  const front: Tab | "" = tab ?? (failed ? "bookings" : "");
+
   return (
     <div>
-      <PageHeader title="ClassPass" actions={<ImportState enabled={status.enabled} />} />
+      <PageHeader
+        title="ClassPass"
+        // The line is held while it loads, so the tabs under it don't move.
+        facts={
+          status && guide
+            ? [
+                status.enabled ? "Import on" : "Import off",
+                !guide.complete && `setup ${guide.steps.filter((s) => s.done).length} of ${guide.steps.length} done`,
+              ]
+                .filter(Boolean)
+                .join(", ")
+            : "\u00a0"
+        }
+        overTabs
+      />
+      <UnderlineTabs<Tab | "">
+        id="classpass"
+        label="ClassPass"
+        value={front}
+        onChange={(next) => next && choose(next)}
+        onPage
+        tabs={[
+          { value: "bookings", label: "Bookings", count: toDo || undefined },
+          { value: "setup", label: "Setup" },
+        ]}
+      />
 
-      <Tabs value={shown} onValueChange={choose} className="mb-6">
-        <TabsList>
-          <TabsTrigger value="bookings">
-            Bookings{toDo > 0 && <span className="ml-1.5 tabular-nums">{toDo}</span>}
-          </TabsTrigger>
-          <TabsTrigger value="setup">
-            Setup
-            {!guide.complete && (
-              <span className="ml-1.5 tabular-nums">
-                {doneSteps}/{guide.steps.length}
-              </span>
-            )}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
-
-      {shown === "bookings" ? (
-        // Keyed on the location, so a switch starts each list at its first page.
-        <div key={locationId ?? "all"} className="space-y-8">
-          <ClassPassReview
-            api={api}
-            items={items}
-            loadError={reviewFailed}
-            locationId={locationId}
-            locations={locations}
-            focusId={focusId}
-            linkNo={linkNo}
-            onReload={reloadReview}
-            onChanged={afterReviewChange}
-          />
-          <ClassPassBookings
-            api={api}
-            locationId={locationId}
-            revision={bookingsRevision}
-            onNewCount={onNewCount}
-            onConfirmed={attention.refresh}
-            onRemoved={() => {
-              refreshStatus();
-              attention.refresh();
-            }}
-          />
-          <RosterCheck differences={differences} unchecked={status.roster_check.unchecked} />
+      {!status || !api ? (
+        <div {...(front && tabPanelProps("classpass", front))} className="pt-4 md:pt-5">
+          {failed ? (
+            <TableCard>
+              <LoadFailure what="ClassPass" onRetry={() => setAttempt((n) => n + 1)} />
+            </TableCard>
+          ) : (
+            <ContentLoading label="Loading ClassPass" />
+          )}
         </div>
       ) : (
-        <div className="space-y-6">
-          <ClassPassSetupGuide
-            api={api}
-            status={status}
-            locations={locations}
-            busy={busy}
-            onEnable={() => act(() => setClassPassEnabled(api, true), "ClassPass import turned on.")}
-            onCopy={copy}
-            onMapped={afterReviewChange}
-            reviewRevision={reviewVersion}
-          />
-          <ImportSettings api={api} status={status} busy={busy} act={act} copy={copy} />
-          <div id="classpass-locations" className="scroll-mt-20">
-            <ClassPassLocationMappings
-              api={api}
-              locations={locations}
-              revision={mappingsRevision}
-              onChanged={() => {
-                reloadReview();
-                refreshStatus();
-              }}
-            />
+        <>
+          <div {...tabPanelProps("classpass", "bookings")} hidden={tab !== "bookings"} className="pt-4 md:pt-5">
+            {visited.bookings && (
+              // Keyed on the location, so a switch starts each list at its first page.
+              <div key={locationId ?? "all"} className="space-y-8">
+                <ClassPassReview
+                  api={api}
+                  items={items}
+                  loadError={reviewFailed}
+                  locationId={locationId}
+                  locations={locations}
+                  focusId={focusId}
+                  linkNo={linkNo}
+                  onReload={reloadReview}
+                  onChanged={afterReviewChange}
+                />
+                <ClassPassBookings
+                  api={api}
+                  locationId={locationId}
+                  revision={bookingsRevision}
+                  onNewCount={onNewCount}
+                  onConfirmed={attention.refresh}
+                  onRemoved={() => {
+                    refreshStatus();
+                    attention.refresh();
+                  }}
+                />
+                <RosterCheck differences={differences ?? []} unchecked={status.roster_check.unchecked} />
+              </div>
+            )}
           </div>
-          <EmailActivity status={status} />
-        </div>
+          <div {...tabPanelProps("classpass", "setup")} hidden={tab !== "setup"} className="pt-4 md:pt-5">
+            {visited.setup && (
+              <div className="space-y-5">
+                <ClassPassSetupGuide
+                  api={api}
+                  status={status}
+                  locations={locations}
+                  busy={busy}
+                  onEnable={() => void act(() => setClassPassEnabled(api, true), "ClassPass import turned on.")}
+                  onCopy={copy}
+                  onMapped={afterReviewChange}
+                  reviewRevision={reviewVersion}
+                />
+                <ImportSettings api={api} status={status} busy={busy} act={act} copy={copy} />
+                <EmailActivity status={status} />
+                <div id="classpass-locations" className="scroll-mt-20 pt-3">
+                  <ClassPassLocationMappings
+                    api={api}
+                    locations={locations}
+                    revision={mappingsRevision}
+                    onChanged={() => {
+                      reloadReview();
+                      refreshStatus();
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-/** The import's state beside the title: on, or off (bookings are held for review). */
-function ImportState({ enabled }: { enabled: boolean }) {
-  return (
-    <span
-      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-sm ${
-        enabled ? "border-sage/40 bg-sage/10 text-ink" : "border-border bg-card text-muted"
-      }`}
-    >
-      <span aria-hidden className={`h-2 w-2 rounded-full ${enabled ? "bg-sage" : "bg-border"}`} />
-      {enabled ? "Import on" : "Import off"}
-    </span>
-  );
-}
+const ROSTER_COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1.2fr)]";
 
 /** ClassPass's Daily Roster from the last week against the ClassPass bookings on the rosters. Changes nothing. */
 function RosterCheck({
@@ -389,59 +398,71 @@ function RosterCheck({
   const timezone = useStudioZone();
   const { visible, pagination } = usePaged(differences);
   return (
-    <section aria-labelledby="classpass-roster-heading">
-      <h2 id="classpass-roster-heading" className="text-base font-semibold text-ink">
-        Roster check
-        {differences.length > 0 && <span className="ml-1.5 font-normal text-muted">{differences.length}</span>}
-      </h2>
-      <p className="mb-3 mt-0.5 text-sm text-muted">
-        {differences.length === 0
-          ? "Your rosters match ClassPass’s Daily Rosters from the last week."
-          : "Where ClassPass’s Daily Roster and your roster disagree. Book or cancel by hand where needed."}
-      </p>
-      {differences.length > 0 && (
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          <ul className="divide-y divide-border">
-            {visible.map((d) => {
-              const body = (
-                <>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-ink">{d.member_name}</span>
-                    <span className="block text-sm text-muted">
-                      {d.class_name} · {formatDateTime(timezone, d.starts_at)}
-                      {!d.class_id && " · no matching class"}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-sm text-ink">{ROSTER_DIFFERENCE_LABELS[d.difference]}</span>
-                </>
-              );
-              const key = `${d.difference}-${d.class_id ?? d.class_name}-${d.starts_at}-${d.member_name}-${d.booking_id ?? ""}`;
-              return (
-                <li key={key}>
-                  {d.class_id ? (
-                    <Link
-                      href={`/admin/schedule/class/${d.class_id}`}
-                      className="flex items-center gap-3 px-4 py-3 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:px-5"
-                    >
-                      {body}
-                    </Link>
-                  ) : (
-                    <div className="flex items-center gap-3 px-4 py-3 sm:px-5">{body}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <Pagination {...pagination} noun="roster differences" />
-        </div>
-      )}
+    <Section
+      title="Roster check"
+      aside={
+        differences.length > 0 && (
+          <span className="text-sm tabular-nums text-muted">
+            {differences.length === 1 ? "1 difference" : `${differences.length} differences`}
+          </span>
+        )
+      }
+    >
       {unchecked.length > 0 && (
-        <p role="status" className="mt-3 text-sm text-warning-ink">
+        <Notice tone="amber" role="status" className="mb-4">
           {unchecked.length === 1 ? "1 roster" : `${unchecked.length} rosters`} couldn’t be checked because the
           location isn’t mapped: {[...new Set(unchecked.map((u) => u.location_name ?? "no location named"))].join(", ")}.
-        </p>
+        </Notice>
       )}
-    </section>
+      {differences.length === 0 ? (
+        <EmptyState title="Your rosters match ClassPass’s Daily Rosters from the last week." />
+      ) : (
+        <>
+          <p className="-mt-2 mb-3 text-sm text-muted">
+            Where ClassPass’s Daily Roster and your roster disagree. Book or cancel by hand where needed.
+          </p>
+          <TableCard>
+            <DataTable label="Roster check">
+              <TableHead columns={ROSTER_COLUMNS}>
+                <ColumnHead>Customer</ColumnHead>
+                <ColumnHead>Class</ColumnHead>
+                <ColumnHead>Difference</ColumnHead>
+              </TableHead>
+              {visible.map((d) => {
+                const when = `${formatDateTime(timezone, d.starts_at)}${d.class_id ? "" : ", no matching class"}`;
+                return (
+                  <TableRow
+                    key={`${d.difference}-${d.class_id ?? d.class_name}-${d.starts_at}-${d.member_name}-${d.booking_id ?? ""}`}
+                    columns={ROSTER_COLUMNS}
+                    className={d.class_id ? PRESSED : undefined}
+                  >
+                    <Cell className="col-span-full font-semibold @[640px]:col-span-1">
+                      {d.class_id ? (
+                        <RowLink href={`/admin/schedule/class/${d.class_id}`}>{d.member_name}</RowLink>
+                      ) : (
+                        d.member_name
+                      )}
+                      <div className={`${NARROW} text-xs font-normal text-muted`}>
+                        <p>
+                          {d.class_name}, {when}
+                        </p>
+                        <p className="mt-0.5 text-sm text-ink">{ROSTER_DIFFERENCE_LABELS[d.difference]}</p>
+                      </div>
+                    </Cell>
+                    <Cell className={WIDE}>
+                      {d.class_name}
+                      <p className="text-xs text-muted">{when}</p>
+                    </Cell>
+                    <Cell className={WIDE}>{ROSTER_DIFFERENCE_LABELS[d.difference]}</Cell>
+                  </TableRow>
+                );
+              })}
+            </DataTable>
+            <Pagination {...pagination} noun="roster differences" />
+          </TableCard>
+        </>
+      )}
+    </Section>
   );
 }
 
@@ -459,85 +480,60 @@ function ImportSettings({
   act: (work: () => Promise<ClassPassSettings>, done: string) => Promise<void>;
   copy: (text: string, done: string) => Promise<void>;
 }) {
-  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
+  async function replaceAddress() {
+    const agreed = await confirmAction({
+      title: "Replace your ClassPass address?",
+      body: "The current one stops working at once, and Gmail must forward to the new one.",
+      action: "Replace address",
+    });
+    if (agreed) await act(() => regenerateClassPassAddress(api), "New ClassPass address made.");
+  }
   return (
-    <section className="divide-y divide-border rounded-xl border border-border bg-card shadow-soft">
-      <div className="flex items-start justify-between gap-4 p-4 sm:px-6 sm:py-5">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold text-ink">Import ClassPass bookings</h2>
-          <p className="mt-0.5 text-sm text-muted">
-            {status.enabled
-              ? "On. New ClassPass bookings go straight onto your rosters."
-              : "Off. Bookings that arrive are held for review."}
-          </p>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={status.enabled}
-          aria-label="Import ClassPass bookings"
-          disabled={busy}
-          onClick={() =>
-            act(
-              () => setClassPassEnabled(api, !status.enabled),
-              status.enabled ? "ClassPass import turned off." : "ClassPass import turned on.",
-            )
-          }
-          className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors before:absolute before:-inset-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-50 ${
-            status.enabled ? "bg-accent" : "bg-border"
-          }`}
-        >
-          <span
-            className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-              status.enabled ? "translate-x-5" : "translate-x-0.5"
-            }`}
+    <>
+      <FormSection
+        title="Import ClassPass bookings"
+        aside={
+          <Switch
+            checked={status.enabled}
+            aria-label="Import ClassPass bookings"
+            disabled={busy}
+            onChange={(on) =>
+              void act(
+                () => setClassPassEnabled(api, on),
+                on ? "ClassPass import turned on." : "ClassPass import turned off.",
+              )
+            }
           />
-        </button>
-      </div>
+        }
+      >
+        <p className="text-sm text-muted">
+          {status.enabled
+            ? "On. New ClassPass bookings go straight onto your rosters."
+            : "Off. Bookings that arrive are held for review."}
+        </p>
+      </FormSection>
 
-      <div className="p-4 sm:px-6 sm:py-5">
-        <h2 className="text-base font-semibold text-ink">Your ClassPass address</h2>
-        <p className="mt-0.5 text-sm text-muted">Private to your studio. Use it only in your Gmail forwarding.</p>
+      <FormSection title="Your ClassPass address">
+        <p className="text-sm text-muted">Private to your studio. Use it only in your Gmail forwarding.</p>
         {status.address ? (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <code className="min-w-0 break-all rounded-md border border-border bg-paper px-3 py-2 text-sm text-ink">
-              {status.address}
-            </code>
-            <Button size="sm" variant="secondary" onClick={() => void copy(status.address!, "Address copied.")}>
-              <Copy className="h-4 w-4" /> Copy
+          <code className="block w-fit max-w-full break-all rounded-md border border-border bg-paper px-3 py-2 text-sm text-ink">
+            {status.address}
+          </code>
+        ) : (
+          <p className="text-sm text-muted">Your address isn’t ready yet. Check back shortly.</p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {status.address && (
+            <Button variant="secondary" onClick={() => void copy(status.address!, "Address copied.")}>
+              Copy address
             </Button>
-          </div>
-        ) : (
-          <p className="mt-3 text-sm text-muted">Your address isn’t ready yet. Check back shortly.</p>
-        )}
-        {confirmRegenerate ? (
-          <div className="mt-3 rounded-lg border border-warning/40 bg-warning/5 p-3">
-            <p className="text-sm text-ink">
-              Replace this address? The current one stops working at once, and Gmail must forward to the new one.
-            </p>
-            <div className="mt-2 flex gap-2">
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={async () => {
-                  await act(() => regenerateClassPassAddress(api), "New ClassPass address made.");
-                  setConfirmRegenerate(false);
-                }}
-              >
-                Replace address
-              </Button>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmRegenerate(false)}>
-                Cancel
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <Button size="sm" variant="ghost" className="mt-2 -ml-3 text-muted" onClick={() => setConfirmRegenerate(true)}>
-            <RefreshCw className="h-4 w-4" /> Replace address
+          )}
+          <Button variant="secondary" disabled={busy} onClick={() => void replaceAddress()}>
+            Replace address
           </Button>
-        )}
-      </div>
-    </section>
+        </div>
+      </FormSection>
+    </>
   );
 }
 
@@ -547,23 +543,13 @@ function EmailActivity({ status }: { status: ClassPassStatus }) {
   const { rows, total } = outcomeRows(status.counts);
   const some = rows.filter((r) => r.count > 0);
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <h2 className="text-base font-semibold text-ink">Emails received</h2>
-      <p className="mt-0.5 text-sm text-muted">
+    <FormSection title="Emails received">
+      <p className="text-sm text-muted">
         {status.last_received_at
           ? `${total} in all. Last one ${formatDateTime(timezone, status.last_received_at)}.`
           : "None yet."}
       </p>
-      {some.length > 0 && (
-        <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-          {some.map((row) => (
-            <div key={row.outcome} className="flex items-baseline gap-1.5">
-              <dt className="text-muted">{row.label}</dt>
-              <dd className="font-semibold tabular-nums text-ink">{row.count}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </section>
+      {some.length > 0 && <Facts items={some.map((row) => [row.label, row.count] as const)} />}
+    </FormSection>
   );
 }

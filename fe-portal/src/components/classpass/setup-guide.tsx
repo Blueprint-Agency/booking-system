@@ -1,12 +1,13 @@
 "use client";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, ExternalLink, PartyPopper } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
-import { Button, buttonStyles, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
+import { Button, buttonStyles, FormSection, LoadFailure, namedOptions, Notice, SelectMenu } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { useBusy } from "@/lib/use-busy";
 import { cn } from "@/lib/utils";
 import {
   CLASSPASS_SENDER,
@@ -35,7 +36,7 @@ const TITLES: Record<SetupStepKey, string> = {
  * The ClassPass setup guide: four steps as an accordion, each ticked by a fact
  * the backend works out (`status.setup`), so a step ticks itself once it has
  * happened. Only the first step not done is open; any other opens on click.
- * With every step done it folds into an "All set" banner.
+ * With every step done it folds into one "All set" line.
  */
 export function ClassPassSetupGuide({
   api,
@@ -75,26 +76,23 @@ export function ClassPassSetupGuide({
     // Setup needs one mapping, so other location names may still hold bookings back.
     const waiting = status.setup.unmapped_location_reviews;
     return (
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sage/40 bg-sage/10 p-4 shadow-soft sm:p-5">
-        <div className="flex items-center gap-2 text-sm text-ink">
-          <PartyPopper className="h-4 w-4 text-sage" />
-          <span>
-            {waiting > 0 ? (
-              <>
-                <strong>Setup is done.</strong> {waiting === 1 ? "1 booking is" : `${waiting} bookings are`} still waiting
-                for a location name to be matched, on the Bookings tab.
-              </>
-            ) : (
-              <>
-                <strong>All set.</strong> New ClassPass bookings go straight onto your rosters.
-              </>
-            )}
-          </span>
-        </div>
-        <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-          <ChevronDown className="h-4 w-4" /> Show setup guide
+      <FormSection title="Set up ClassPass">
+        <p className="text-sm text-ink [&_strong]:font-semibold">
+          {waiting > 0 ? (
+            <>
+              <strong>Setup is done.</strong> {waiting === 1 ? "1 booking is" : `${waiting} bookings are`} still waiting
+              for a location name to be matched, on the Bookings tab.
+            </>
+          ) : (
+            <>
+              <strong>All set.</strong> New ClassPass bookings go straight onto your rosters.
+            </>
+          )}
+        </p>
+        <Button variant="secondary" onClick={() => setOpen(true)}>
+          Show setup guide
         </Button>
-      </section>
+      </FormSection>
     );
   }
 
@@ -115,8 +113,8 @@ export function ClassPassSetupGuide({
           {address ? (
             <>
               <code className="min-w-0 break-all rounded-md border border-border bg-paper px-2 py-1 text-xs text-ink">{address}</code>
-              <Button size="sm" variant="ghost" onClick={() => onCopy(address, "Address copied.")}>
-                <Copy className="h-4 w-4" /> Copy address
+              <Button size="sm" variant="ghost" className="text-accent" onClick={() => onCopy(address, "Address copied.")}>
+                Copy address
               </Button>
             </>
           ) : (
@@ -156,7 +154,7 @@ export function ClassPassSetupGuide({
                   rel="noopener noreferrer"
                   className={cn(buttonStyles({ size: "sm" }), "mt-1 flex w-fit")}
                 >
-                  <ExternalLink className="h-4 w-4" /> Confirm forwarding in Gmail
+                  Confirm forwarding in Gmail
                 </a>
               </>
             ) : (
@@ -166,34 +164,40 @@ export function ClassPassSetupGuide({
             )}
             {status.gmail_confirmation_code && (
               <span className="mt-1 flex flex-wrap items-center gap-2">
-                <code className="rounded-md border border-border bg-paper px-2 py-1 font-mono text-base font-semibold tracking-wider">
+                <code className="rounded-md border border-border bg-paper px-2 py-1 font-mono text-base font-semibold">
                   {status.gmail_confirmation_code}
                 </code>
-                <Button size="sm" variant="ghost" onClick={() => onCopy(status.gmail_confirmation_code!, "Code copied.")}>
-                  <Copy className="h-4 w-4" /> Copy code
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-accent"
+                  onClick={() => onCopy(status.gmail_confirmation_code!, "Code copied.")}
+                >
+                  Copy code
                 </Button>
               </span>
             )}
           </li>
           <li>
             In Gmail’s search bar, open <strong>Show search options</strong>. In <strong>From</strong>, enter{" "}
-            <code className="rounded bg-paper px-1">{CLASSPASS_SENDER}</code>
-            <Button size="sm" variant="ghost" className="ml-1 h-7 px-2" onClick={() => onCopy(CLASSPASS_SENDER, "Sender copied.")}>
-              <Copy className="h-3.5 w-3.5" />
-              <span className="sr-only">Copy the ClassPass sender</span>
+            <code className="break-all rounded bg-paper px-1">{CLASSPASS_SENDER}</code>, then click{" "}
+            <strong>Create filter</strong>.
+            <Button
+              size="sm"
+              variant="ghost"
+              className="-ml-3 flex text-accent"
+              onClick={() => onCopy(CLASSPASS_SENDER, "Sender copied.")}
+            >
+              Copy sender
             </Button>
-            then click <strong>Create filter</strong>.
           </li>
           <li>
             Tick <strong>Forward it to</strong>, pick your address, and click <strong>Create filter</strong>.
           </li>
         </ol>
-        <div role="note" className="flex gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" />
-          <p>
-            Leave <strong>Disable forwarding</strong> selected, or Gmail sends <strong>all</strong> your email here.
-          </p>
-        </div>
+        <Notice tone="amber" role="note">
+          Leave <strong>Disable forwarding</strong> selected, or Gmail sends <strong>all</strong> your email here.
+        </Notice>
         <p className="text-xs text-muted">Ticks when ClassPass’s first email arrives, within a day.</p>
       </>
     ),
@@ -205,7 +209,7 @@ export function ClassPassSetupGuide({
           {status.setup.location_mappings === 0 ? "None matched yet. " : `${status.setup.location_mappings} matched. `}
           Add or change them under{" "}
           <a href="#classpass-locations" className="text-accent underline">
-            Locations
+            Location names
           </a>{" "}
           below.
         </p>
@@ -214,36 +218,36 @@ export function ClassPassSetupGuide({
   };
 
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-      <header className="mb-2 flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-base font-semibold text-ink">Set up ClassPass</h2>
-          <div className="mt-2 flex items-center gap-3">
+    <FormSection
+      title="Set up ClassPass"
+      aside={
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          <div
+            role="progressbar"
+            aria-label="Setup progress"
+            aria-valuemin={0}
+            aria-valuemax={guide.steps.length}
+            aria-valuenow={done}
+            className="h-1.5 w-20 overflow-hidden rounded-full bg-border"
+          >
             <div
-              role="progressbar"
-              aria-label="Setup progress"
-              aria-valuemin={0}
-              aria-valuemax={guide.steps.length}
-              aria-valuenow={done}
-              className="h-1.5 w-full max-w-48 overflow-hidden rounded-full bg-border"
-            >
-              <div
-                className="h-full rounded-full bg-sage transition-[width] motion-reduce:transition-none"
-                style={{ width: `${(done / guide.steps.length) * 100}%` }}
-              />
-            </div>
-            <span className="shrink-0 text-xs text-muted">
-              {done} of {guide.steps.length} done
-            </span>
+              className="h-full rounded-full bg-sage transition-[width] motion-reduce:transition-none"
+              style={{ width: `${(done / guide.steps.length) * 100}%` }}
+            />
           </div>
+          <span className="shrink-0 text-xs text-muted">
+            {done} of {guide.steps.length} done
+          </span>
+          {guide.complete && (
+            <Button size="sm" variant="secondary" onClick={() => setOpen(false)}>
+              Hide setup guide
+            </Button>
+          )}
         </div>
-        {guide.complete && (
-          <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
-            <ChevronUp className="h-4 w-4" /> Hide
-          </Button>
-        )}
-      </header>
-      <ol className="divide-y divide-border">
+      }
+    >
+      {/* The first step's press is as tall as its padding: in line with the title beside it. */}
+      <ol className="-my-3 divide-y divide-border [&_strong]:font-semibold">
         {guide.steps.map((step, i) => {
           const isOpen = expanded === step.key;
           const panelId = `classpass-step-${step.key}`;
@@ -290,7 +294,7 @@ export function ClassPassSetupGuide({
           );
         })}
       </ol>
-    </section>
+    </FormSection>
   );
 }
 
@@ -310,7 +314,7 @@ function UnmappedLocations({
 }) {
   const [items, setItems] = useState<ClassPassReviewItem[] | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
-  const [mapping, setMapping] = useState(false);
+  const [mapping, run] = useBusy();
   // The review list could not be read: the step says so instead of vanishing as if nothing waited.
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -345,51 +349,47 @@ function UnmappedLocations({
   ) : null;
   if (names.length === 0) return failure;
 
-  async function map(itemId: string, locationId: string) {
-    setMapping(true);
-    try {
-      const result = await mapClassPassReviewLocation(api, itemId, locationId);
-      toast.success(mappedSummary(result.items));
-      onMapped();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? `That didn’t work (HTTP ${err.status}).` : "That didn’t work.");
-    } finally {
-      setMapping(false);
-    }
-  }
+  const map = (itemId: string, locationId: string) =>
+    void run(async () => {
+      try {
+        const result = await mapClassPassReviewLocation(api, itemId, locationId);
+        toast.success(mappedSummary(result.items));
+        onMapped();
+      } catch (err) {
+        toast.error(err instanceof ApiError ? `That didn’t work (HTTP ${err.status}).` : "That didn’t work.");
+      }
+    });
 
   return (
     <div className="space-y-2">
       {failure}
-    <ul className="space-y-2">
-      {names.map((n) => (
-        <li key={n.itemId} className="flex flex-col gap-2 rounded-md border border-border bg-paper p-2 sm:flex-row sm:items-center">
-          <span className="min-w-0 flex-1 break-words">
-            <strong>{n.name}</strong>
-            <span className="ml-1 text-xs text-muted">
-              {n.count === 1 ? "1 booking waiting" : `${n.count} bookings waiting`}
-            </span>
-          </span>
-          <SelectMenu
-            ariaLabel={`Location for ${n.name}`}
-            value={choice[n.itemId] ?? ""}
-            disabled={busy || mapping}
-            onChange={(id) => setChoice((c) => ({ ...c, [n.itemId]: id }))}
-            className="sm:w-56"
-            placeholder="Map this location to…"
-            options={namedOptions(options)}
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={busy || mapping || !choice[n.itemId]}
-            onClick={() => void map(n.itemId, choice[n.itemId]!)}
-          >
-            Map location
-          </Button>
-        </li>
-      ))}
-    </ul>
+      <ul className="divide-y divide-border border-y border-border">
+        {names.map((n) => (
+          <li key={n.itemId} className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center">
+            <div className="min-w-0 flex-1 break-words">
+              <strong>{n.name}</strong>
+              <p className="text-xs text-muted">{n.count === 1 ? "1 booking waiting" : `${n.count} bookings waiting`}</p>
+            </div>
+            <SelectMenu
+              ariaLabel={`Location for ${n.name}`}
+              value={choice[n.itemId] ?? ""}
+              disabled={busy || mapping}
+              onChange={(id) => setChoice((c) => ({ ...c, [n.itemId]: id }))}
+              className="sm:w-56"
+              placeholder="Choose a location…"
+              options={namedOptions(options)}
+            />
+            <Button
+              variant="secondary"
+              disabled={busy || mapping || !choice[n.itemId]}
+              onClick={() => map(n.itemId, choice[n.itemId]!)}
+              aria-label={`Map ${n.name}`}
+            >
+              Map location
+            </Button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

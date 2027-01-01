@@ -151,7 +151,7 @@ export function createClassHref(item: ClassPassReviewItem, timezone: string): st
   return `/admin/schedule/new/class?${params.toString()}`;
 }
 
-/** Where the booking was for, in one line: class · day and time · location. */
+/** What the booking was for, in one line: class, day and time, location. */
 export function reviewWhatLine(item: ClassPassReviewItem, formatWhen: (iso: string) => string): string {
   return [
     item.class_name,
@@ -159,7 +159,7 @@ export function reviewWhatLine(item: ClassPassReviewItem, formatWhen: (iso: stri
     item.mapped_location?.name ?? item.location_name,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 }
 
 /** The day around the email's time (or its arrival) to look for classes in. */

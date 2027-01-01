@@ -1,19 +1,31 @@
 "use client";
 import { Link } from "@/components/ui/link";
 import { useCallback, useEffect, useState } from "react";
-import { Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  Badge,
+  ActionsHead,
   Button,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
   Dialog,
   DialogFooter,
+  EmptyState,
+  FilterSelect,
   LoadFailure,
+  NARROW,
+  Notice,
   Pagination,
-  Tabs,
-  TabsList,
-  TabsTrigger,
+  RowAction,
+  RowActions,
+  Section,
+  StatusTag,
+  TableCard,
+  TableHead,
+  TableRow,
   usePaged,
+  WIDE,
 } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -34,16 +46,21 @@ import {
   type ClassPassBooking,
   type ClassPassBookingRange,
 } from "@/lib/classpass-bookings";
+import { useBusy } from "@/lib/use-busy";
 
 const NO_ROWS: ClassPassBooking[] = [];
 
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_8rem_10rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_12rem_10rem]";
+
 /**
  * The location's ClassPass bookings, by day: upcoming (soonest first) or the
- * last week's. The page gives it a `key` per location, so a switch starts afresh. The import puts each straight on its roster; until an Admin
- * confirms it a booking is New, with Confirm beside it and Confirm all above.
- * A live booking can be removed here (ClassPass still has to be told). A
- * ClassPass member put on a full class's waitlist is listed too, for reading
- * only: staff work the line on the class page.
+ * last week's. The page gives it a `key` per location, so a switch starts
+ * afresh. The import puts each straight on its roster; until an Admin confirms
+ * it a booking is New, with Confirm beside it and Confirm all above. A live
+ * booking can be removed here (ClassPass still has to be told). A ClassPass
+ * member put on a full class's waitlist is listed too, for reading only: staff
+ * work the line on the class page.
  */
 export function ClassPassBookings({
   api,
@@ -70,7 +87,7 @@ export function ClassPassBookings({
   const [rows, setRows] = useState<ClassPassBooking[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState(0);
-  const [busy, setBusy] = useState<string | "all" | null>(null);
+  const [busy, run] = useBusy();
   const reload = useCallback(() => setVersion((n) => n + 1), []);
 
   useEffect(() => {
@@ -96,89 +113,102 @@ export function ClassPassBookings({
   const { visible, pagination } = usePaged(rows ?? NO_ROWS, range, { keepPage: true });
   const [removing, setRemoving] = useState<ClassPassBooking | null>(null);
 
-  async function confirm(ids: string[], key: string | "all") {
-    if (busy || ids.length === 0) return;
-    setBusy(key);
-    try {
-      const n = await confirmClassPassBookings(api, ids);
-      toast.success(n === 1 ? "Booking confirmed." : `${n} bookings confirmed.`);
-      onConfirmed();
-    } catch (err) {
-      toast.error(err instanceof ApiError ? `That didn’t work (HTTP ${err.status}).` : "That didn’t work.");
-    } finally {
-      reload();
-      setBusy(null);
-    }
-  }
+  const confirm = (ids: string[]) =>
+    void run(async () => {
+      if (ids.length === 0) return;
+      try {
+        const n = await confirmClassPassBookings(api, ids);
+        toast.success(n === 1 ? "Booking confirmed." : `${n} bookings confirmed.`);
+        onConfirmed();
+      } catch (err) {
+        toast.error(err instanceof ApiError ? `That didn’t work (HTTP ${err.status}).` : "That didn’t work.");
+      } finally {
+        reload();
+      }
+    });
 
   return (
-    <section aria-labelledby="classpass-bookings-heading">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h2 id="classpass-bookings-heading" className="text-base font-semibold text-ink">
-          ClassPass bookings
+    <Section
+      title="ClassPass bookings"
+      aside={
+        <>
           {range === "upcoming" && fresh.length > 0 && (
-            <span className="ml-1.5 font-normal text-muted">{fresh.length} new</span>
+            <span className="text-sm tabular-nums text-muted">{fresh.length} new</span>
           )}
-        </h2>
-        <div className="flex flex-wrap items-center gap-2">
           {range === "upcoming" && fresh.length > 1 && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={busy !== null}
-              onClick={() => void confirm(fresh, "all")}
-            >
-              {busy === "all" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+            <Button variant="secondary" disabled={busy} onClick={() => confirm(fresh)}>
               Confirm all {fresh.length}
             </Button>
           )}
-          <Tabs
-            value={range}
-            onValueChange={(v) => {
-              setRows(null);
-              setRange(v as ClassPassBookingRange);
-            }}
-          >
-            <TabsList>
-              <TabsTrigger value="upcoming">Upcoming</TabsTrigger>
-              <TabsTrigger value="past">Past week</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
-      </div>
-
-      {failed && !rows ? (
-        <LoadFailure what="the ClassPass bookings" variant="inline" onRetry={reload} />
-      ) : rows === null ? (
-        <div className="flex items-center gap-2 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
+          <div className="max-md:w-36">
+            <FilterSelect
+              label="Which days"
+              rest="upcoming"
+              value={range}
+              onChange={(v) => {
+                if (v === range) return;
+                setRows(null);
+                setFailed(false);
+                setRange(v as ClassPassBookingRange);
+              }}
+              options={[
+                { value: "upcoming", label: "Upcoming" },
+                { value: "past", label: "Past week" },
+              ]}
+            />
+          </div>
+        </>
+      }
+    >
+      {failed && rows && (
+        <LoadFailure
+          what="the ClassPass bookings"
+          variant="inline"
+          detail="Showing what loaded earlier."
+          onRetry={reload}
+          className="mb-4"
+        />
+      )}
+      {rows === null ? (
+        failed ? (
+          <TableCard>
+            <LoadFailure what="the ClassPass bookings" onRetry={reload} />
+          </TableCard>
+        ) : (
+          <ContentLoading label="Loading the ClassPass bookings" className="min-h-28" />
+        )
       ) : rows.length === 0 ? (
-        <p className="rounded-xl border border-border bg-card px-4 py-5 text-sm text-muted shadow-soft">
-          {range === "upcoming" ? "No upcoming ClassPass bookings." : "No ClassPass bookings in the last week."}
-        </p>
+        <EmptyState
+          title={range === "upcoming" ? "No upcoming ClassPass bookings." : "No ClassPass bookings in the last week."}
+        />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          {groupByDay(visible, timezone, (iso) => formatDate(timezone, iso, "EEE d MMM")).map((group) => (
-            <div key={group.day}>
-              <h3 className="border-b border-border bg-paper px-4 py-1.5 text-xs font-medium text-muted sm:px-5">
-                {group.label}
-              </h3>
-              <ul className="divide-y divide-border border-b border-border last:border-b-0">
+        <TableCard>
+          <DataTable label="ClassPass bookings">
+            <TableHead columns={COLUMNS}>
+              <ColumnHead>Customer</ColumnHead>
+              <ColumnHead>Class</ColumnHead>
+              <ColumnHead>Status</ColumnHead>
+              <ActionsHead />
+            </TableHead>
+            {groupByDay(visible, timezone, (iso) => formatDate(timezone, iso, "EEE d MMM")).map((group) => (
+              <div key={group.day} role="rowgroup" aria-label={group.label}>
+                <div role="row" className="border-t border-border/70 bg-paper px-4 py-1.5 text-xs font-medium text-muted @[640px]:px-6">
+                  <span role="cell">{group.label}</span>
+                </div>
                 {group.rows.map((b) => (
                   <BookingRow
                     key={rowKey(b)}
                     booking={b}
                     busy={busy}
-                    onConfirm={() => b.booking_id && void confirm([b.booking_id], b.booking_id)}
+                    onConfirm={() => b.booking_id && confirm([b.booking_id])}
                     onRemove={() => setRemoving(b)}
                   />
                 ))}
-              </ul>
-            </div>
-          ))}
+              </div>
+            ))}
+          </DataTable>
           <Pagination {...pagination} noun="bookings" />
-        </div>
+        </TableCard>
       )}
       <RemoveBookingDialog
         api={api}
@@ -190,7 +220,7 @@ export function ClassPassBookings({
           onRemoved();
         }}
       />
-    </section>
+    </Section>
   );
 }
 
@@ -207,25 +237,23 @@ function RemoveBookingDialog({
   onClose: () => void;
   onRemoved: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useBusy();
   const [err, setErr] = useState<string | null>(null);
   if (!booking) return null;
   const copy = removeCopy(displayName(booking.client.name), booking.class.name);
 
-  async function remove() {
-    if (!booking?.booking_id || busy) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      await removeClassPassBooking(api, booking.booking_id);
-      toast.success(`${displayName(booking.client.name)} removed.`);
-      onRemoved();
-    } catch (e) {
-      setErr(staffCancelRefusal(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const remove = () =>
+    void run(async () => {
+      if (!booking.booking_id) return;
+      setErr(null);
+      try {
+        await removeClassPassBooking(api, booking.booking_id);
+        toast.success(`${displayName(booking.client.name)} removed.`);
+        onRemoved();
+      } catch (e) {
+        setErr(staffCancelRefusal(e));
+      }
+    });
 
   const close = () => {
     setErr(null);
@@ -236,16 +264,15 @@ function RemoveBookingDialog({
     <Dialog open onOpenChange={(o) => !o && close()} title={copy.title} busy={busy}>
       <p className="text-sm text-muted">{copy.body}</p>
       {err && (
-        <p role="alert" className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
+        <Notice tone="red" className="mt-3">
           {err}
-        </p>
+        </Notice>
       )}
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={close} disabled={busy}>
           Keep
         </Button>
-        <Button type="button" variant="danger" onClick={() => void remove()} disabled={busy}>
-          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+        <Button type="button" variant="danger" onClick={remove} disabled={busy}>
           {copy.confirm}
         </Button>
       </DialogFooter>
@@ -260,65 +287,68 @@ function BookingRow({
   onRemove,
 }: {
   booking: ClassPassBooking;
-  busy: string | null;
+  busy: boolean;
   onConfirm: () => void;
   onRemove: () => void;
 }) {
   const timezone = useStudioZone();
-  const status = bookingStatus(b);
+  const { status, detail } = bookingStatus(b);
   const fresh = isNew(b);
-  const waitlisted = b.kind === "waitlist";
-  const cancelled = b.state === "cancelled" || (waitlisted && b.waitlist !== null && b.waitlist.status !== "waiting");
+  const ended = b.state === "cancelled" || (b.kind === "waitlist" && b.waitlist !== null && b.waitlist.status !== "waiting");
   const name = displayName(b.client.name);
+  const whenAndWhere = [formatTime(timezone, b.class.starts_at), b.class.location_name].filter(Boolean).join(", ");
+  const under = [b.seat === "overbook" && !ended && "Overbook seat", detail].filter(Boolean).join(", ");
+  const removable = canRemove(b);
+  // One over the other on a phone, so each is as tall as a thumb there, and neither takes the other's press.
+  const stacked =
+    "pointer-coarse:@max-[640px]:flex pointer-coarse:@max-[640px]:min-h-tap pointer-coarse:@max-[640px]:items-center @[640px]:tap-area";
+  const classLink = (
+    <Link
+      href={`/admin/schedule/class/${b.class.id}`}
+      className={`${stacked} rounded-sm hover:text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent pointer-coarse:@max-[640px]:-my-2`}
+    >
+      {b.class.name}
+    </Link>
+  );
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
-      {/* A line of its own on a phone: beside the buttons it kept a third of the width. */}
-      <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+    <TableRow columns={COLUMNS}>
+      <Cell>
         <Link
           href={`/admin/customers/${b.client.id}`}
-          className={`flex items-center wrap-anywhere font-medium hover:text-accent pointer-coarse:min-h-tap sm:block sm:truncate ${cancelled ? "text-muted line-through" : "text-ink"}`}
+          className={`${stacked} rounded-sm font-semibold text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent pointer-coarse:@max-[640px]:-mt-2.5`}
         >
           {name}
         </Link>
-        <Link
-          href={`/admin/schedule/class/${b.class.id}`}
-          className="block break-words text-sm text-muted hover:text-ink pointer-coarse:min-h-tap sm:truncate"
-        >
-          {formatTime(timezone, b.class.starts_at)} · {b.class.name}
-          {b.class.location_name && ` · ${b.class.location_name}`}
-        </Link>
-      </div>
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 sm:shrink-0 sm:flex-nowrap">
-        {b.seat === "overbook" && !cancelled && <Badge tone="warning">Overbook seat</Badge>}
-        {status.detail && <span className="text-xs tabular-nums text-muted">{status.detail}</span>}
-        {(waitlisted || status.label !== "Confirmed") && <Badge tone={status.tone}>{status.label}</Badge>}
-        {!waitlisted && status.label === "Confirmed" && (
-          <span
-            className="inline-flex items-center gap-1 text-xs text-muted"
-            title={b.confirmed_by ? `Confirmed by ${b.confirmed_by}` : undefined}
-          >
-            <Check aria-hidden className="h-3.5 w-3.5 shrink-0" /> Confirmed
-            {/* No hover on a touch screen to read the tooltip with. */}
-            {b.confirmed_by && <span className="hidden pointer-coarse:inline">by {b.confirmed_by}</span>}
-          </span>
-        )}
-        {fresh && (
-          <Button size="sm" disabled={busy !== null} onClick={onConfirm} aria-label={`Confirm ${name}’s booking`}>
-            {busy === b.booking_id ? <Loader2 className="h-4 w-4 animate-spin" /> : "Confirm"}
-          </Button>
-        )}
-        {canRemove(b) && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy !== null}
-            onClick={onRemove}
-            aria-label={`Remove ${name} from ${b.class.name}`}
-          >
-            Remove
-          </Button>
-        )}
-      </div>
-    </li>
+        <div className={`${NARROW} text-xs text-muted`}>
+          {classLink}
+          <p>{whenAndWhere}</p>
+          {under && <p>{under}</p>}
+        </div>
+      </Cell>
+      <Cell className={WIDE}>
+        {classLink}
+        <p className="text-xs text-muted">{whenAndWhere}</p>
+      </Cell>
+      <Cell>
+        <StatusTag status={status} />
+        {under && <p className={`${WIDE} mt-0.5 text-xs text-muted`}>{under}</p>}
+      </Cell>
+      {fresh || removable ? (
+        <RowActions>
+          {fresh && (
+            <RowAction disabled={busy} onClick={onConfirm} aria-label={`Confirm ${name}’s booking`}>
+              Confirm
+            </RowAction>
+          )}
+          {removable && (
+            <RowAction danger disabled={busy} onClick={onRemove} aria-label={`Remove ${name} from ${b.class.name}`}>
+              Remove
+            </RowAction>
+          )}
+        </RowActions>
+      ) : (
+        <Cell className={WIDE} />
+      )}
+    </TableRow>
   );
 }
