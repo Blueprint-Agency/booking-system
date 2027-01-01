@@ -171,6 +171,7 @@ export function memberFixtures(harness: TestApp, schema: typeof Schema, domain: 
       case 'pt_sessions':
         return undefined // made as the parent of the member's pt_session_clients row
       case 'check_ins':
+      case 'scan_refusals':
         return { booking_id: fixtures.get('bookings')!.id }
       case 'pt_request_slots':
         return { pt_request_id: fixtures.get('pt_requests')!.id }

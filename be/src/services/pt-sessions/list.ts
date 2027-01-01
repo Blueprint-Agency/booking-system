@@ -51,7 +51,7 @@ export interface ClientPtRequestView {
     roomName: string | null
   } | null
   /** This member's own booking on the scheduled session (for QR check-in). */
-  booking: { qrToken: string; code: string; checkInState: string; refundOutcome: RefundOutcome } | null
+  booking: { id: string; qrToken: string; code: string; checkInState: string; refundOutcome: RefundOutcome } | null
   /** Cancellation outcome when the request is terminal; null while active/pending. */
   refundOutcome: RefundOutcome | null
   /** How it ended, on a cancelled or expired request or a seat the member left; null while live. */

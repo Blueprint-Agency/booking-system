@@ -46,6 +46,8 @@ export interface Ticket {
   instructor: string | null;
   /** Null on a workshop: the check-in desk refuses its code. */
   qr_token: string | null;
+  /** The booking the open QR watches for the desk's scan; null where there is none to watch. */
+  bookingId: string | null;
   code: string;
   attended: boolean;
 }
@@ -64,6 +66,7 @@ export function classTicket(b: ApiBooking): Ticket {
     location: b.location?.name ?? null,
     instructor: b.instructor?.name ?? null,
     qr_token: b.qr_token,
+    bookingId: b.booking_id,
     code: b.code,
     attended: b.check_in_state === "attended",
   };
@@ -84,13 +87,13 @@ export function NextTicketCard({
   className?: string;
 }) {
   const tz = useStudioZone();
-  const [qrOpen, setQrOpen] = useState(false);
-  const closeQr = useCallback(() => setQrOpen(false), []);
+  // The QR stays the booking it was opened for, whatever the ticket reads as next.
+  const [shown, setShown] = useState<Ticket | null>(null);
+  const closeQr = useCallback(() => setShown(null), []);
 
   const tone = TICKET_TONE[ticket.kind];
   const attended = ticket.attended;
   const running = new Date(ticket.starts_at).getTime() <= Date.now();
-  const when = `${formatDate(tz, ticket.starts_at)} · ${formatClassTime(tz, ticket.starts_at)}`;
 
   return (
     <section
@@ -155,7 +158,7 @@ export function NextTicketCard({
             <button
               type="button"
               data-testid="next-class-show-qr"
-              onClick={() => setQrOpen(true)}
+              onClick={() => setShown(ticket)}
               aria-haspopup="dialog"
               className={cn(
                 "inline-flex flex-1 min-h-[48px] items-center justify-center gap-2 rounded-full bg-inverse px-5 text-base font-bold hover:bg-inverse/90 transition-colors sm:flex-none focus-visible:outline-inverse",
@@ -179,12 +182,19 @@ export function NextTicketCard({
         </div>
       )}
 
-      {qrOpen && ticket.qr_token && (
+      {shown?.qr_token && (
         <QrFullScreen
-          value={ticket.qr_token}
-          code={ticket.code}
-          title={ticket.name}
-          subtitle={ticket.location ? `${when} · ${ticket.location}` : when}
+          value={shown.qr_token}
+          code={shown.code}
+          title={shown.name}
+          subtitle={[formatDate(tz, shown.starts_at), formatClassTime(tz, shown.starts_at), shown.location]
+            .filter(Boolean)
+            .join(" · ")}
+          booking={
+            shown.bookingId && shown.kind !== "workshop"
+              ? { bookingId: shown.bookingId, name: shown.name, startsAt: shown.starts_at, kind: shown.kind }
+              : undefined
+          }
           onClose={closeQr}
         />
       )}
