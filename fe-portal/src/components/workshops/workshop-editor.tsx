@@ -563,7 +563,7 @@ export function WorkshopEditor({
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ws-main-pay">Main instructor pay (S$), optional</Label>
+            <Label htmlFor="ws-main-pay">Main instructor pay (S$) · optional</Label>
             <PayInput
               id="ws-main-pay"
               placeholder="Set later in Finance"
@@ -587,7 +587,7 @@ export function WorkshopEditor({
                   </span>
                   <PayInput
                     placeholder="Pay (S$)"
-                    aria-label={`${ins?.name ?? "Instructor"} pay (S$), optional`}
+                    aria-label={`${ins?.name ?? "Instructor"} pay (S$) · optional`}
                     value={supportingPay[sid] ?? ""}
                     onChange={(pay) => setSupportingPay((prev) => ({ ...prev, [sid]: pay }))}
                     wrapperClassName="w-32"

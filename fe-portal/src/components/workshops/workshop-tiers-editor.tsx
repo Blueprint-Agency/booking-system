@@ -158,7 +158,7 @@ export function WorkshopTiersEditor({
               </div>
               <div className="space-y-1">
                 <Label htmlFor={`${t.id}-early-price`}>
-                  Early-bird price (S$), optional
+                  Early-bird price (S$) · optional
                 </Label>
                 <Input
                   id={`${t.id}-early-price`}

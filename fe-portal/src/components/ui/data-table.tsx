@@ -221,7 +221,7 @@ export function Facts({ items }: { items: readonly (readonly [label: string, val
  */
 export function RowActions({ children }: { children: ReactNode }) {
   return (
-    <Cell className="relative z-10 col-span-full -ml-3 mt-1 w-fit @[640px]:col-span-1 @[640px]:-my-1.5 @[640px]:-mr-3 @[640px]:ml-0 @[640px]:w-auto">
+    <Cell className="relative z-10 col-span-full -ml-3 mt-1 w-fit @[640px]:col-span-1 @[640px]:-my-1.5 @[640px]:-mr-3 @[640px]:ml-0 @[640px]:w-auto pointer-coarse:@[640px]:-my-3">
       <div className="flex flex-wrap items-center @[640px]:justify-end">{children}</div>
     </Cell>
   );
