@@ -239,7 +239,7 @@ export function ClientList({
               aria-label="Show"
               data-testid="client-filters"
               className={cn(
-                "no-scrollbar -mx-4 flex min-w-0 basis-[calc(100%+var(--spacing)*8)] gap-2 overflow-x-auto px-4 py-1 @max-[930px]:order-2 md:-mx-6 md:basis-[calc(100%+var(--spacing)*12)] md:px-6 @[930px]:mx-0 @[930px]:flex-1 @[930px]:basis-0 @[930px]:px-0",
+                "no-scrollbar -mx-4 flex min-w-0 basis-[calc(100%+var(--spacing)*8)] gap-2 overflow-x-auto px-4 py-1 @max-[930px]:order-2 md:-mx-6 md:basis-[calc(100%+var(--spacing)*12)] md:px-6 @[930px]:mx-0 @[930px]:flex-1 @[930px]:basis-0 @[930px]:px-0 md:pointer-coarse:py-2",
                 plain && "max-md:hidden",
               )}
             >
@@ -251,7 +251,8 @@ export function ClientList({
             </div>
           )}
           {isClass && (
-            <div className={cn("relative min-w-0 flex-1 @[930px]:w-[190px] @[930px]:flex-none", plain && "max-md:hidden")}>
+            // Never while it is typed in: emptying it must not take it, and the keyboard, away.
+            <div className={cn("relative min-w-0 flex-1 @[930px]:w-[190px] @[930px]:flex-none", plain && "max-md:not-focus-within:hidden")}>
               <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted md:h-4 md:w-4" />
               <input
                 type="search"

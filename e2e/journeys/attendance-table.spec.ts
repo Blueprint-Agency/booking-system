@@ -402,7 +402,17 @@ test('CHK-106 on a phone a class whose clients fit one page shows how many there
   await page.setViewportSize({ width: 1280, height: 900 })
   await expect(search).toBeVisible()
   await expect(filters).toBeVisible()
+  // One in use stays, and emptying it does not take it from under the keyboard.
+  await search.fill('nobody by this name')
   await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByText('No one matches “nobody by this name”.')).toBeVisible()
+  await expect(filters).toBeVisible()
+  await search.fill('')
+  await expect(filters).toBeHidden()
+  await expect(search).toBeFocused()
+  await expect(search).toBeVisible()
+  await search.blur()
+  await expect(search).toBeHidden()
 
   for (const id of [classes.attendance.id, classes.staffWaitlist.id]) {
     await open(id)
