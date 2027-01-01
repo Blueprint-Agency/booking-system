@@ -420,7 +420,7 @@ describe('a member watching their QR', { skip: integrationTestsEnabled ? false :
   })
 
   test('CHK-64 only a refusal newer than the moment the member gives is told', async () => {
-    const { who, bookingId, code } = await booked('Ida Again', new Date(Date.now() + 2 * DAY))
+    const { who, classId, bookingId, code } = await booked('Ida Again', new Date(Date.now() + 2 * DAY))
     assert.equal((await scan(adminAtOne, { code })).body.error, 'check_in_not_open')
 
     // Opening the QR after an old failure shows nothing of it.
@@ -441,9 +441,11 @@ describe('a member watching their QR', { skip: integrationTestsEnabled ? false :
     assert.equal((await watch(who, bookingId, told.body.refused.at)).body.refused.reason, 'not_open')
 
     // Marked attended since: the refusal is over.
-    assert.equal((await harness.db.update(schema.classes).set({ startsAt: soon() }).where(
-      eq(schema.classes.id, sql`(SELECT class_id FROM bookings WHERE id = ${bookingId})`),
-    ).returning()).length, 1)
+    const startsAt = soon()
+    await harness.db
+      .update(schema.classes)
+      .set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR) })
+      .where(eq(schema.classes.id, classId))
     assert.equal((await scan(adminAtOne, { code })).status, 200)
     const done = await watch(who, bookingId, first.body.now)
     assert.equal(done.body.state, 'attended')

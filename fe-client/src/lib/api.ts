@@ -111,8 +111,9 @@ async function apiFetch<T = unknown>(
 
 export function makeApi(getToken: TokenGetter) {
   return {
-    get: <T>(path: string, query?: RequestOptions["query"]) =>
-      apiFetch<T>(path, getToken, { method: "GET", query }),
+    /** `signal` sets a deadline of the caller's own, in place of the default. */
+    get: <T>(path: string, query?: RequestOptions["query"], signal?: AbortSignal) =>
+      apiFetch<T>(path, getToken, { method: "GET", query, signal }),
     post: <T>(path: string, body?: unknown) =>
       apiFetch<T>(path, getToken, { method: "POST", body }),
     patch: <T>(path: string, body?: unknown) =>

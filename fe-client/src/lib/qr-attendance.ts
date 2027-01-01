@@ -56,6 +56,11 @@ export const POLL = {
   longestBackOffMs: 30_000,
   /** The least to wait once told there have been too many requests. */
   rateLimitedMs: 15_000,
+  /**
+   * A read unanswered this long is given up, so that one lost on a poor
+   * connection does not hold up the next. Past the server's own 5 s queue.
+   */
+  readDeadlineMs: 8_000,
 } as const;
 
 /**

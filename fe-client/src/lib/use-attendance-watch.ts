@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, useApi } from "@/lib/api";
 import {
   outcomeOf,
+  POLL,
   pollDelay,
   sinceOpened,
   worthAskingAgain,
@@ -72,6 +73,7 @@ export function useAttendanceWatch(bookingId: string | null): {
         const res = await api.get<AttendanceRead>(
           `/me/bookings/${bookingId}/attendance`,
           since.current ? { since: since.current } : undefined,
+          AbortSignal.timeout(POLL.readDeadlineMs),
         );
         if (over) return;
         failures = 0;
