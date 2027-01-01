@@ -34,8 +34,8 @@ export function MatchRow({
         <span aria-hidden className="flex shrink-0">
           <Avatar name={m.name} src={m.photo_url} size={38} />
         </span>
-        <div className="min-w-0 flex-1 text-sm">
-          <div className="break-words text-[15px] font-semibold leading-snug text-ink">
+        <div className="min-w-0 flex-1 text-xs">
+          <div className="break-words text-sm font-semibold text-ink">
             <Highlight text={m.name} range={matchRange(m.name, term)} />
           </div>
           {(m.phone || matchedBy) && (
@@ -70,7 +70,7 @@ export function MatchRow({
             type="button"
             variant="outline"
             // On a phone the button's tap area is the whole row.
-            className="h-[44px] min-w-[64px] font-semibold max-sm:after:absolute max-sm:after:inset-0 lg:h-9"
+            className="min-w-[64px] max-sm:after:absolute max-sm:after:inset-0"
             disabled={locked}
             onClick={onAdd}
             aria-label={`Add ${m.name}`}

@@ -62,7 +62,7 @@ export function StatusMenu({
       }
       // The word and its arrow, with no box until it is pointed at or open.
       className="w-fit"
-      triggerClassName="min-h-[44px] gap-1 rounded-md border-0 bg-transparent px-2 py-1 text-[14px] hover:bg-paper aria-expanded:bg-paper max-md:text-[15px]"
+      triggerClassName="gap-1 border-0 bg-transparent px-2 py-1 hover:bg-paper aria-expanded:bg-paper"
     />
   );
 }

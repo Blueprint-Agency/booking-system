@@ -201,7 +201,7 @@ function MerchCard({
         )}
         {/* Wraps: three labelled buttons beside the photo are wider than a
             phone-width card. */}
-        <div className="mt-2 flex flex-wrap gap-1">
+        <div className="-ml-3 mt-2 flex flex-wrap">
           <Button size="sm" variant="ghost" onClick={onEdit}>
             Edit
           </Button>

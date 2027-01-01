@@ -2,9 +2,9 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Loader2, Repeat, Save } from "lucide-react";
+import { Loader2, Repeat, Save } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu, FormActions } from "@/components/ui";
+import { BackLink, Button, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu, FormActions } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { capacityProblem } from "@/lib/capacity";
 import { PackageRuleField } from "@/components/schedule/package-rule-field";
@@ -275,12 +275,7 @@ function NewClassForm() {
 
   return (
     <div>
-      <Link
-        href={after.href}
-        className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink pointer-coarse:mb-0 pointer-coarse:min-h-tap"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" /> {fromClassPass ? "Back to ClassPass" : "Back to Schedule"}
-      </Link>
+      <BackLink href={after.href}>{fromClassPass ? "Back to ClassPass" : "Back to Schedule"}</BackLink>
       <PageHeader title="New class" />
 
       {catalogError && (

@@ -18,7 +18,7 @@ import { useRouter } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Loader2 } from "lucide-react";
-import { Button, Input, Label } from "@/components/ui";
+import { Button, buttonStyles, Input, Label } from "@/components/ui";
 import { AuthShell, ErrorNote } from "@/components/auth/auth-card";
 import { PasswordInput } from "@/components/auth/password-input";
 import { refusalCode } from "@/lib/access-refusal";
@@ -46,12 +46,12 @@ function InviteNotice({
 }) {
   return (
     <div className="text-center">
-      <h1 className="text-base font-semibold text-ink">{title}</h1>
+      <h1 className="text-title font-semibold text-ink">{title}</h1>
       <p className="mt-2 text-sm text-muted">{body}</p>
       {showSignIn && (
         <Link
           href="/login"
-          className="mt-4 inline-flex items-center pointer-coarse:min-h-tap rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-deep"
+          className={buttonStyles({ className: "mt-4" })}
         >
           Go to sign in
         </Link>
@@ -154,7 +154,7 @@ function SetPasswordForm({ token, email }: { token: string; email: string }) {
       <p className="mb-4 break-words rounded-lg border border-border bg-paper px-3 py-2 text-center text-xs text-muted">
         Setting up the staff account for <span className="font-medium text-ink">{email}</span>
       </p>
-      <h1 className="text-lg font-semibold text-ink">Create your staff account</h1>
+      <h1 className="text-title font-semibold text-ink">Create your staff account</h1>
       <p className="mt-1 text-sm text-muted">Choose the password you&apos;ll sign in with.</p>
       <form onSubmit={handleSubmit} className="mt-5 space-y-4">
         <div className="grid grid-cols-2 gap-3">
@@ -241,7 +241,7 @@ function ExistingAccountForm({ token, email }: { token: string; email: string })
 
   return (
     <div className="text-center">
-      <h1 className="text-base font-semibold text-ink">You already have a password here</h1>
+      <h1 className="text-title font-semibold text-ink">You already have a password here</h1>
       <p className="mt-2 break-words text-sm text-muted">
         <span className="font-medium text-ink">{email}</span> already has a password at this studio.
         Accept the invitation, then sign in with it.

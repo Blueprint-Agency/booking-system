@@ -73,7 +73,7 @@ export function ProfilePictureField() {
 
   return (
     <div className="flex flex-wrap items-center gap-4">
-      <Avatar name={currentStaff.name} src={photoUrl} size={80} className="text-lg" />
+      <Avatar name={currentStaff.name} src={photoUrl} size={80} className="text-title" />
       <div className="min-w-0 flex-1 space-y-2">
         <p className="text-xs text-muted">
           JPG, PNG or WebP.

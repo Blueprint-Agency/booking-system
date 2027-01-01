@@ -44,19 +44,15 @@ export function DevRoleSwitcher() {
         type="button"
         onClick={() => setOpen(o => !o)}
         aria-expanded={open}
-        className="flex h-10 items-center gap-2 rounded-full border border-border bg-paper px-2 text-xs sm:h-auto sm:px-3 sm:py-1.5"
+        // A phone shows the picture alone, so the name is said and not shown.
+        className="flex items-center gap-2 rounded-full text-xs max-md:h-11 max-md:w-11 max-md:justify-center md:border md:border-border md:bg-paper md:px-3 md:py-1"
       >
-        <Avatar
-          name={currentStaff.name || currentStaff.email}
-          src={currentStaff.photoUrl}
-          size={24}
-          className="text-[11px]"
-        />
-        <div className="hidden leading-tight sm:block">
+        <Avatar name={currentStaff.name || currentStaff.email} src={currentStaff.photoUrl} size={32} />
+        <div className="text-left max-md:sr-only">
           <div className="font-medium text-ink">{currentStaff.name}</div>
           <div className="text-muted capitalize">{currentStaff.role}</div>
         </div>
-        <ChevronDown className="h-3.5 w-3.5 text-muted" />
+        <ChevronDown className="h-3.5 w-3.5 text-muted max-md:hidden" />
       </button>
 
       {open && (
@@ -64,7 +60,7 @@ export function DevRoleSwitcher() {
           <div className="border-b border-border px-3 py-2">
             <div className="truncate text-sm font-medium text-ink">{currentStaff.name}</div>
             <div className="truncate text-xs text-muted">{currentStaff.email}</div>
-            <div className="mt-0.5 text-xs uppercase tracking-wider text-muted">
+            <div className="mt-0.5 text-xs capitalize text-muted">
               {currentStaff.role}
             </div>
           </div>

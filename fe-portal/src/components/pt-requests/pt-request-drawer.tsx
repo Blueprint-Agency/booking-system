@@ -39,7 +39,7 @@ export function PtRequestDrawer({
   useModalFocus(panel, { onEscape: onClose });
   return (
     <div className="fixed inset-0 z-40 flex justify-end pr-[env(safe-area-inset-right)]">
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} aria-hidden="true" />
+      <div className="absolute inset-0 bg-overlay" onClick={onClose} aria-hidden="true" />
       <div
         ref={panel}
         role="dialog"
@@ -191,7 +191,7 @@ export function PtRequestDrawer({
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <dt className="text-xs uppercase tracking-wider text-muted">{label}</dt>
+      <dt className="text-xs text-muted">{label}</dt>
       <dd className="text-ink">{children}</dd>
     </div>
   );

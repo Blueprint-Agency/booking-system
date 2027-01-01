@@ -547,7 +547,7 @@ function EmailActivity({ status }: { status: ClassPassStatus }) {
   const { rows, total } = outcomeRows(status.counts);
   const some = rows.filter((r) => r.count > 0);
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:px-6 sm:py-5">
+    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
       <h2 className="text-base font-semibold text-ink">Emails received</h2>
       <p className="mt-0.5 text-sm text-muted">
         {status.last_received_at

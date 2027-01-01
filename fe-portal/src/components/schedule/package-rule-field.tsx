@@ -97,7 +97,7 @@ export function PackageRuleField({
                 <div key={g.key} role="group" aria-labelledby={`${uid}-${g.key}`}>
                   <h3
                     id={`${uid}-${g.key}`}
-                    className="sticky top-0 z-10 border-b border-border bg-paper px-3 py-1.5 text-xs font-medium uppercase tracking-wide text-muted"
+                    className="sticky top-0 z-10 border-b border-border bg-paper px-3 py-1.5 text-xs font-semibold text-muted"
                   >
                     {g.label}
                   </h3>

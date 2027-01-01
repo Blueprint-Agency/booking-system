@@ -109,7 +109,7 @@ export function ClassPassLocationMappings({
   }
 
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:px-6 sm:py-5">
+    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
       <h2 className="mb-4 text-base font-semibold text-ink">Location names</h2>
 
       {loadError ? (

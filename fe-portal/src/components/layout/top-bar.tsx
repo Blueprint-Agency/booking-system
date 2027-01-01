@@ -7,9 +7,10 @@ import { DevRoleSwitcher } from "./dev-role-switcher";
 /** Both staff shells' top bar: the bell and the account menu, and below `lg` what the sidebar would say. */
 export function TopBar({ children }: { children: ReactNode }) {
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-card/95 px-3 backdrop-blur sm:px-4 lg:justify-end lg:px-6">
+    <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-card/95 px-4 backdrop-blur md:px-6 lg:justify-end">
       <div className="flex min-w-0 items-center gap-2 lg:hidden">{children}</div>
-      <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+      {/* On a phone the picture stands at the page's edge, and its press reaches past it. */}
+      <div className="flex shrink-0 items-center max-md:-mr-1.5 md:gap-3">
         <AttentionBell />
         <DevRoleSwitcher />
       </div>
@@ -23,7 +24,7 @@ export function TopBar({ children }: { children: ReactNode }) {
  */
 export function TopBarStudio() {
   return (
-    <div className="flex min-w-0 items-center gap-2.5 text-sm font-semibold tracking-tight text-ink [&>span+span]:truncate [&>span:first-child]:shrink-0 max-sm:[&_img]:max-w-[40vw]">
+    <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-ink [&>span+span]:truncate [&>span:first-child]:shrink-0 max-md:[&_img]:max-w-[40vw]">
       <StudioMark />
     </div>
   );

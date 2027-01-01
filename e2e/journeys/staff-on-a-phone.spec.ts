@@ -63,6 +63,15 @@ function misfits(page: Page): Promise<string[]> {
         wrong.push(`"${name}" is ${Math.round(width)}×${Math.round(height)}`)
       }
     }
+    // Nor is a button past the edge of the screen, unless its row scrolls to it.
+    const screen = document.documentElement.clientWidth
+    for (const el of document.querySelectorAll<HTMLElement>('button')) {
+      const { width, right } = el.getBoundingClientRect()
+      if (!width || right <= screen + 1 || !el.checkVisibility()) continue
+      let row = el.parentElement
+      while (row && !(/auto|scroll/.test(getComputedStyle(row).overflowX) && row.scrollWidth > row.clientWidth)) row = row.parentElement
+      if (!row || row.tagName === 'MAIN') wrong.push(`"${el.textContent?.trim().slice(0, 40)}" is ${Math.round(right - screen)}px off the side`)
+    }
     // iOS zooms the page into any field set smaller.
     for (const el of document.querySelectorAll<HTMLElement>('input:not([type=checkbox], [type=radio], [type=file]), textarea')) {
       if (parseFloat(getComputedStyle(el).fontSize) < 16) wrong.push(`${el.id || el.tagName} is set under 16px`)
@@ -71,14 +80,74 @@ function misfits(page: Page): Promise<string[]> {
   })
 }
 
+/** A phone's type scale (fe-portal/src/app/globals.css): each size with its line, in px. */
+const SIZES = ['22/28', '16/24', '14/20', '12/16']
+
+/** Text on screen set in any other size, and a page's name that is not the one title. */
+function offScale(page: Page): Promise<string[]> {
+  return page.evaluate(sizes => {
+    const px = (value: string) => Math.round(parseFloat(value) * 10) / 10
+    const sizeOf = (el: Element) => {
+      const { fontSize, lineHeight } = getComputedStyle(el)
+      return `${px(fontSize)}/${px(lineHeight)}`
+    }
+    const wrong = new Set<string>()
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+      const el = node.parentElement!
+      if (!node.textContent?.trim() || el.closest('script, style') || !el.checkVisibility({ visibilityProperty: true })) continue
+      if (!sizes.includes(sizeOf(el))) wrong.add(`"${node.textContent.trim().slice(0, 40)}" is ${sizeOf(el)}`)
+    }
+    const titles = [...document.querySelectorAll('main h1')].map(sizeOf)
+    if (titles.join() !== sizes[0]) wrong.add(`the title is ${titles.join(' and ')}`)
+    return [...wrong]
+  }, SIZES)
+}
+
 async function expectToFit(page: Page, path: string) {
+  await page.setViewportSize({ width: 360, height: 740 })
   await page.goto(`${studio().urls.portal}${path}`)
   await expect(page.locator('main h1')).toBeVisible()
   await expect(page.locator('.page-loader')).toHaveAttribute('data-state', 'idle')
   await expect.poll(() => misfits(page), { message: path }).toEqual([])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => offScale(page), { message: `${path}: sizes of text` }).toEqual([])
+  // The same phone zoomed to 200%.
+  await page.setViewportSize({ width: 195, height: 422 })
+  await expect.poll(() => misfits(page), { message: `${path} at 200%` }).toEqual([])
 }
 
-test('ADM-23 on a phone no admin page scrolls sideways, and every button and field is big enough for a thumb', async ({
+/** How far a touch on the middle of a pill reaches, up and down together. */
+function pressHeight(pill: Locator): Promise<number> {
+  return pill.evaluate(el => {
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+    const { left, top, width, height } = el.getBoundingClientRect()
+    let reach = 0
+    for (let y = -30; y < height + 30; y += 0.5) if (el.contains(document.elementFromPoint(left + width / 2, top + y))) reach += 0.5
+    return reach
+  })
+}
+
+test('ADM-31 a filter pill is drawn small and answers a touch 44px high, on a phone and on a tablet', async ({ page, request }) => {
+  // An Instructor's pages, which draw the same pills: an Admin's calls are limited, and the test below makes many.
+  await holdAdminSession(page, await staffHeaders(request, 'instructor'))
+  for (const [path, name] of [
+    ['payroll', 'This year'],
+    [`schedule/class/${studio().classes.attendance.id}?tab=attendance`, /^Booked/],
+  ] as const) {
+    await page.goto(`${studio().urls.portal}/instructor/${path}`)
+    const pill = page.locator('button[aria-pressed]').filter({ hasText: name }).first()
+    await expect(pill).toBeVisible()
+    await expect(page.locator('.page-loader')).toHaveAttribute('data-state', 'idle')
+    for (const width of [390, 820]) {
+      await page.setViewportSize({ width, height: 844 })
+      expect((await pill.boundingBox())!.height, `${path} at ${width}`).toBeLessThan(40)
+      expect(await pressHeight(pill), `${path} at ${width}`).toBeGreaterThanOrEqual(43)
+    }
+  }
+})
+
+test('ADM-23, ADM-30, ADM-32 on a phone no admin page scrolls sideways, every button and field is big enough for a thumb, and text has only the four sizes', async ({
   page,
   request,
 }) => {
@@ -87,7 +156,7 @@ test('ADM-23 on a phone no admin page scrolls sideways, and every button and fie
   for (const path of ADMIN_PAGES) await test.step(path, () => expectToFit(page, `/admin/${path}`))
 })
 
-test('ADM-24 on a phone no instructor page scrolls sideways, and every button and field is big enough for a thumb', async ({
+test('ADM-24, ADM-30, ADM-32 on a phone no instructor page scrolls sideways, every button and field is big enough for a thumb, and text has only the four sizes', async ({
   page,
   request,
 }) => {

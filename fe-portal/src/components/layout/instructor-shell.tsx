@@ -37,7 +37,7 @@ export function InstructorShell({ children }: { children: React.ReactNode }) {
             <TopBar>
               <TopBarStudio />
             </TopBar>
-            <main className="flex-1 overflow-auto px-4 py-4 sm:px-6 sm:py-5 lg:px-8 lg:py-6">
+            <main className="flex-1 overflow-auto px-4 py-4 md:px-6 md:py-5 lg:px-8 lg:py-6">
               {ready ? (
                 children
               ) : meFailed && !loading ? (

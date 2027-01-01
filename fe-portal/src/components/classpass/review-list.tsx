@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   Badge,
   Button,
+  buttonStyles,
   LoadFailure,
   namedOptions,
   Pagination,
@@ -341,7 +342,7 @@ function ReviewRow({
             <>
               <Link
                 href={createHref}
-                className="inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-lg bg-accent px-3 text-sm font-medium text-white hover:bg-accent-deep focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 pointer-coarse:min-h-tap sm:h-8"
+                className={buttonStyles({ size: "sm" })}
               >
                 Create class
               </Link>

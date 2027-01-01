@@ -57,18 +57,19 @@ export function WorkspaceSwitcher({ placement }: { placement: "sidebar" | "topba
         {...(open ? {} : tip)}
         className={cn(
           "inline-flex h-9 max-w-full items-center gap-2 rounded-md border border-border bg-paper text-sm text-ink hover:border-accent/40",
-          // In the top bar it is as tall as the bell beside it, and answers a touch 4px either side.
+          // In a phone's top bar it is the words and no box. Wider it is as tall as the
+          // bell beside it, and answers a touch 4px either side.
           inSidebar
             ? "w-full max-lg:h-[44px]"
-            : "relative max-lg:h-10 after:absolute after:inset-x-0 after:-inset-y-[5px]",
-          rail ? "justify-center" : "px-3"
+            : "relative max-lg:h-10 max-md:h-11 max-md:border-0 max-md:bg-transparent max-md:px-0 after:absolute after:inset-x-0 after:-inset-y-[5px]",
+          rail ? "justify-center" : inSidebar ? "px-3" : "md:px-3"
         )}
       >
-        <MapPin className="h-4 w-4 shrink-0 text-muted" />
-        <span className={rail ? "sr-only" : "min-w-0 flex-1 truncate text-left font-medium"}>{name}</span>
+        <MapPin className={cn("h-4 w-4 shrink-0 text-muted", !inSidebar && "max-md:h-5 max-md:w-5")} />
+        <span className={rail ? "sr-only" : "min-w-0 flex-1 truncate text-left font-medium max-md:font-semibold"}>{name}</span>
         {!rail && (
           <ChevronDown
-            className={cn("h-3.5 w-3.5 shrink-0 text-muted transition-transform", open && "rotate-180")}
+            className={cn("h-4 w-4 shrink-0 text-muted transition-transform", open && "rotate-180")}
           />
         )}
       </button>
@@ -80,7 +81,7 @@ export function WorkspaceSwitcher({ placement }: { placement: "sidebar" | "topba
           className={cn(
             "absolute z-40 max-h-[calc(100dvh-9rem)] overflow-y-auto overscroll-contain rounded-lg border border-border bg-card shadow-modal lg:max-h-[calc(100dvh-7rem)]",
             !inSidebar
-              ? "inset-x-3 top-full mt-1 sm:inset-x-auto sm:left-0 sm:w-64"
+              ? "inset-x-4 top-full mt-1 sm:inset-x-auto sm:left-0 sm:w-64"
               : rail
                 ? "left-full top-0 ml-2.5 w-64"
                 : "inset-x-0 top-full mt-1"

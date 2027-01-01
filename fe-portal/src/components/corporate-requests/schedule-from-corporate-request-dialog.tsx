@@ -222,13 +222,13 @@ export function ScheduleFromCorporateRequestDialog({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Label>Location</Label>
-            <div className="inline-flex rounded-md border border-border p-0.5 text-xs">
+            <div className="inline-flex rounded-md border border-border bg-paper p-0.5 text-xs font-medium">
               <button
                 type="button"
                 onClick={() => setLocationMode("studio")}
                 className={cn(
-                  "h-8 rounded px-2.5 transition-colors sm:h-7",
-                  !isCustomLocation ? "bg-ink text-paper" : "text-muted hover:text-ink",
+                  "h-8 rounded-sm px-3 transition-colors md:h-7",
+                  !isCustomLocation ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
                 )}
               >
                 Studio
@@ -237,8 +237,8 @@ export function ScheduleFromCorporateRequestDialog({
                 type="button"
                 onClick={() => setLocationMode("custom")}
                 className={cn(
-                  "h-8 rounded px-2.5 transition-colors sm:h-7",
-                  isCustomLocation ? "bg-ink text-paper" : "text-muted hover:text-ink",
+                  "h-8 rounded-sm px-3 transition-colors md:h-7",
+                  isCustomLocation ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
                 )}
               >
                 Custom venue

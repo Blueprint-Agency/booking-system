@@ -11,7 +11,7 @@ import { useWorkspace } from "@/lib/workspace-context";
  * own vertical padding at each breakpoint, so the gate's card sits centred.
  */
 const FILL =
-  "min-h-[calc(100dvh-5.5rem)] sm:min-h-[calc(100dvh-6rem)] lg:min-h-[calc(100dvh-6.5rem)]";
+  "min-h-[calc(100dvh-var(--spacing)*22)] md:min-h-[calc(100dvh-var(--spacing)*24)] lg:min-h-[calc(100dvh-var(--spacing)*26)]";
 
 export function LocationGate({ children }: { children: React.ReactNode }) {
   const { role, accessibleLocations, addLocation, setActiveLocationId } = useWorkspace();
@@ -25,7 +25,7 @@ export function LocationGate({ children }: { children: React.ReactNode }) {
       <div className={`flex ${FILL} items-center justify-center p-6`}>
         <div className="max-w-lg rounded-2xl border border-border bg-card p-8 shadow-soft">
           <MapPin className="mb-4 h-8 w-8 text-accent" />
-          <h2 className="mb-6 text-lg font-semibold text-ink">Add your first location</h2>
+          <h2 className="mb-6 text-base font-semibold text-ink">Add your first location</h2>
           <Button onClick={() => setOpen(true)}>Add location</Button>
           {open && (
             <LocationFormDialog
@@ -47,7 +47,7 @@ export function LocationGate({ children }: { children: React.ReactNode }) {
     <div className={`flex ${FILL} items-center justify-center p-6`}>
       <div className="max-w-lg rounded-2xl border border-border bg-card p-8 shadow-soft">
         <Lock className="mb-4 h-8 w-8 text-muted" />
-        <h2 className="mb-2 text-lg font-semibold text-ink">No workspace access</h2>
+        <h2 className="mb-2 text-base font-semibold text-ink">No workspace access</h2>
         <p className="text-sm text-muted">
           Your studio has no locations yet. Contact an admin to add one.
         </p>

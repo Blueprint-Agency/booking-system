@@ -1,6 +1,6 @@
 "use client";
 import { Plus, Trash2 } from "lucide-react";
-import { Button, Input, Label, namedOptions, SelectMenu } from "@/components/ui";
+import { Button, FilterChip, Input, Label, namedOptions, SelectMenu } from "@/components/ui";
 import { CapacityFields } from "@/components/schedule/capacity-fields";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { todayIso } from "@/lib/formatters";
@@ -99,25 +99,16 @@ export function WorkshopDaysEditor({
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">
         {(["range", "individual"] as Mode[]).map((m) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => onModeChange(m)}
-            className={`rounded-full border px-3 py-1.5 text-xs ${
-              mode === m
-                ? "border-accent bg-accent/10 text-ink"
-                : "border-border bg-card text-muted"
-            }`}
-          >
+          <FilterChip key={m} pressed={mode === m} onClick={() => onModeChange(m)}>
             {m === "range" ? "Date range" : "Individual dates"}
-          </button>
+          </FilterChip>
         ))}
       </div>
 
       {mode === "range" && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1">
-            <Label htmlFor="ws-range-start" className="text-xs">
+            <Label htmlFor="ws-range-start">
               Start date
             </Label>
             <Input
@@ -135,7 +126,7 @@ export function WorkshopDaysEditor({
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="ws-range-end" className="text-xs">
+            <Label htmlFor="ws-range-end">
               End date
             </Label>
             <Input
@@ -159,7 +150,7 @@ export function WorkshopDaysEditor({
             className="space-y-3 rounded-lg border border-border bg-paper p-3"
           >
             <div className="flex items-center justify-between">
-              <div className="text-xs font-semibold uppercase tracking-wider text-muted">
+              <div className="text-sm font-semibold text-ink">
                 Day {idx + 1}
               </div>
               {mode === "individual" && (
@@ -180,7 +171,7 @@ export function WorkshopDaysEditor({
                 next: a native date picker squeezed into half a card clipped. */}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
               <div className="col-span-2 min-w-0 space-y-1 md:col-span-1">
-                <Label htmlFor={`${d.id}-date`} className="text-xs">
+                <Label htmlFor={`${d.id}-date`}>
                   Date
                 </Label>
                 <Input
@@ -193,7 +184,7 @@ export function WorkshopDaysEditor({
                 />
               </div>
               <div className="min-w-0 space-y-1">
-                <Label htmlFor={`${d.id}-start`} className="text-xs">
+                <Label htmlFor={`${d.id}-start`}>
                   Start time
                 </Label>
                 <Input
@@ -205,7 +196,7 @@ export function WorkshopDaysEditor({
                 />
               </div>
               <div className="min-w-0 space-y-1">
-                <Label htmlFor={`${d.id}-end`} className="text-xs">
+                <Label htmlFor={`${d.id}-end`}>
                   End time
                 </Label>
                 <Input
@@ -221,7 +212,7 @@ export function WorkshopDaysEditor({
                 )}
               </div>
               <div className="col-span-2 space-y-1 md:col-span-3">
-                <Label htmlFor={`${d.id}-room`} className="text-xs">
+                <Label htmlFor={`${d.id}-room`}>
                   Room{" "}
                   <span className="text-error" aria-hidden>
                     *

@@ -263,7 +263,6 @@ export function MemberSearch({
                 type="button"
                 size="sm"
                 variant="secondary"
-                className="h-10 sm:h-8"
                 disabled={already}
                 onClick={() => {
                   onAdd(m);

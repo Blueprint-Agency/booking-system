@@ -41,7 +41,7 @@ export function ClientPanel({
   return (
     <Sheet title={row.name} onClose={onClose} testId="client-panel">
       {children}
-      <dl className="mt-1 text-[14px] text-ink">
+      <dl className="mt-1 text-sm text-ink">
         <Fact name="Status">
           <span className="-mr-2 inline-flex">{status}</span>
         </Fact>
@@ -86,7 +86,7 @@ export function ClientPanel({
         {/* Who cancelled, when, and where the credit went. */}
         {row.cancellation && <Fact name="Cancelled">{row.cancellation.outcome_line}</Fact>}
       </dl>
-      <div className="mt-3 flex items-center justify-between gap-4 text-[14px]">
+      <div className="mt-3 flex items-center justify-between gap-4 text-sm">
         {role === "admin" ? (
           // In a tab of its own, so the list keeps its place, and an edit not saved stays.
           <a

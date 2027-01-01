@@ -260,7 +260,7 @@ export function MyLeave() {
               type="button"
               aria-pressed={view === v}
               onClick={() => setView(v)}
-              className={`h-9 rounded px-3 text-xs font-medium transition-colors sm:h-7 ${
+              className={`h-8 rounded-sm px-3 text-xs font-medium transition-colors md:h-7 ${
                 view === v ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink"
               }`}
             >
@@ -294,7 +294,7 @@ export function MyLeave() {
 
           <form
             onSubmit={handleSubmit}
-            className="mb-6 space-y-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6"
+            className="mb-6 space-y-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5"
           >
             <h2 className="text-base font-semibold text-ink">Request leave</h2>
 

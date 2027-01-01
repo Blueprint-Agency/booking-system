@@ -168,8 +168,8 @@ function UnfinishedPurchases() {
                     )}
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="text-lg font-semibold text-ink">S${unfinishedRefundSgd(p)}</p>
-                    <p className="text-[11px] uppercase tracking-wider text-muted">
+                    <p className="text-base font-semibold text-ink">S${unfinishedRefundSgd(p)}</p>
+                    <p className="text-xs text-muted">
                       Held · S${p.outstanding_sgd} unpaid
                     </p>
                   </div>

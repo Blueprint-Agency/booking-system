@@ -74,7 +74,7 @@ function WaitingCount({ count, active }: { count: number; active: boolean }) {
   return (
     <span
       className={cn(
-        "inline-flex min-w-[20px] justify-center rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
+        "inline-flex min-w-[20px] justify-center rounded-full px-1.5 py-0.5 text-label font-semibold tabular-nums",
         active ? "bg-accent/15 text-accent" : "bg-warning/20 text-warning-ink"
       )}
     >
@@ -268,7 +268,7 @@ export function SidebarBrand({ href, children }: { href: string; children: React
       href={href}
       onSight
       className={cn(
-        "group flex items-center gap-2.5 py-4 text-sm font-semibold tracking-tight text-ink",
+        "group flex items-center gap-2.5 py-4 text-sm font-semibold text-ink",
         // StudioMark renders the mark then the name; the rail keeps the mark, no wider than itself.
         collapsed ? "justify-center px-0 [&>span+span]:sr-only [&_img]:max-w-12" : "px-4"
       )}

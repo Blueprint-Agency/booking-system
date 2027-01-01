@@ -1,9 +1,8 @@
 "use client";
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Save, Ban, Loader2 } from "lucide-react";
+import { Save, Ban, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FormSection, Input, Label, LoadFailure, namedOptions, PageHeader, SelectMenu, StatusBadge, FormActions } from "@/components/ui";
+import { BackLink, Button, FormSection, Input, Label, LoadFailure, namedOptions, PageHeader, SelectMenu, StatusBadge, FormActions } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { WorkshopDaysEditor, newDay } from "./workshop-days-editor";
 import { WorkshopTiersEditor } from "./workshop-tiers-editor";
@@ -482,12 +481,7 @@ export function WorkshopEditor({
   return (
     <div className="space-y-6">
       <div>
-        <Link
-          href={back.href}
-          className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink pointer-coarse:mb-0 pointer-coarse:min-h-tap"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> {back.label}
-        </Link>
+        <BackLink href={back.href}>{back.label}</BackLink>
         <PageHeader
           title={initial ? "Edit workshop" : "New workshop"}
           actions={
@@ -588,7 +582,7 @@ export function WorkshopEditor({
                   <button
                     type="button"
                     onClick={() => removeSupporting(sid)}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-lg leading-none text-muted hover:bg-warm hover:text-ink"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm text-base text-muted hover:bg-warm hover:text-ink"
                     aria-label={`Remove ${ins?.name ?? "instructor"}`}
                   >
                     ×

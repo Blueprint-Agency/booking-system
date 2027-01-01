@@ -9,7 +9,7 @@ import { ClientList } from "@/components/attendance/client-list";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ScanButton, ScanPanel } from "@/components/check-in/scan-panel";
 import { DetailFrame, StateBadge, type DetailBack } from "@/components/schedule/event-detail";
-import { LoadFailure, tabPanelProps, UnderlineTabs } from "@/components/ui";
+import { LoadFailure, PageTitle, tabPanelProps, UnderlineTabs } from "@/components/ui";
 import type { AttendanceTable } from "@/lib/attendance-table";
 import type { StaffRole } from "@/lib/class-seats";
 import type { ClassWaitlist } from "@/lib/class-waitlist";
@@ -92,14 +92,14 @@ export function SessionPage({
   return (
     <DetailFrame back={back}>
       {/* As tall with Scan as without, so the tabs stay under the pointer. */}
-      <header className="flex min-h-[56px] items-start justify-between gap-4">
+      <header className="flex min-h-12 items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <h1 className="min-w-0 break-words text-xl font-semibold text-ink sm:text-2xl">{title}</h1>
+            <PageTitle>{title}</PageTitle>
             {badge}
             {cancelled && <StateBadge state="cancelled" />}
           </div>
-          <p className="mt-0.5 text-[14px] text-muted" data-testid="session-facts">
+          <p className="text-xs font-medium text-muted md:mt-0.5 md:text-sm md:font-normal" data-testid="session-facts">
             {facts.filter(Boolean).join(", ")}
           </p>
         </div>
@@ -117,13 +117,14 @@ export function SessionPage({
         ]}
         value={tab}
         onChange={open}
-        className="mt-1 gap-7 px-0 sm:px-0"
+        onPage
       />
       {/* Both stay mounted, so an edit begun in one is still there after a look at the other. */}
       <div {...tabPanelProps("session", "details")} hidden={tab !== "details"} className="pt-4">
         {details}
       </div>
-      <div {...tabPanelProps("session", "attendance")} hidden={tab !== "attendance"} className="pt-4">
+      {/* On a phone the list hangs from the tabs' own line. */}
+      <div {...tabPanelProps("session", "attendance")} hidden={tab !== "attendance"} className="md:pt-4 max-md:[&>section]:border-t-0">
         <ClientList
           role={role}
           session={{ kind, id: data.id, name: title, starts_at: data.starts_at, cancelled }}

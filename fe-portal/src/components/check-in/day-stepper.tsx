@@ -12,7 +12,7 @@ import { addDays } from "@/lib/studio-time";
 const CLOCK_TICK_MS = 30_000;
 
 const ARROW =
-  "flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-lg text-ink hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+  "flex h-11 w-11 shrink-0 md:h-9 md:w-9 items-center justify-center rounded-lg text-ink hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 /**
  * The day the Attendance page shows, on the studio's clock: the day before, the
@@ -37,13 +37,13 @@ export function DayStepper({ audience, date }: { audience: CheckInAudience; date
   const go = (day: string) => router.replace(day === today ? path : `${path}?date=${day}`, { scroll: false });
 
   return (
-    <div className="-ml-3 flex min-h-[44px] items-center gap-x-3">
+    <div className="-ml-3 my-1 flex min-h-11 items-center gap-x-3 md:-ml-2 md:min-h-9">
       <div role="group" aria-label="Day" className="flex items-center">
         <button type="button" aria-label="Previous day" className={ARROW} onClick={() => go(addDays(shown, -1))}>
           <ChevronLeft aria-hidden className="h-5 w-5" />
         </button>
-        <div className="group relative flex h-[44px] items-center justify-center has-[:focus]:min-w-[150px]">
-          <span aria-live="polite" className="whitespace-nowrap px-1 text-[15px] font-semibold text-ink group-hover:underline group-hover:underline-offset-4">
+        <div className="group relative flex h-11 items-center justify-center has-[:focus]:min-w-[150px] md:h-9">
+          <span aria-live="polite" className="whitespace-nowrap px-1 text-sm font-semibold text-ink group-hover:underline group-hover:underline-offset-4">
             {shown === today ? "Today" : formatShortDay(timezone, shown)}
           </span>
           {/* Over the words, and seen in their place while it has the focus. */}
@@ -52,7 +52,7 @@ export function DayStepper({ audience, date }: { audience: CheckInAudience; date
             aria-label="Choose a day"
             title="Choose a day"
             data-testid="check-in-day"
-            className="absolute inset-0 h-full w-full cursor-pointer rounded-md bg-card px-2 text-[16px] text-ink opacity-0 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="absolute inset-0 h-full w-full cursor-pointer rounded-md bg-card px-2 text-sm text-ink opacity-0 focus:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             min="2000-01-01"
             max={LATEST_DATE}
             value={typed ?? shown}
@@ -85,7 +85,7 @@ export function DayStepper({ audience, date }: { audience: CheckInAudience; date
       {shown !== today && (
         <Link
           href={path}
-          className="inline-flex min-h-[44px] shrink-0 items-center rounded-sm text-[14px] font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="inline-flex min-h-11 shrink-0 items-center rounded-sm text-sm font-semibold md:min-h-9 pointer-coarse:min-h-tap text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           Back to today
         </Link>

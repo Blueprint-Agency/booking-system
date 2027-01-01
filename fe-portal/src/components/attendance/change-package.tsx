@@ -211,7 +211,7 @@ function Panel({
       dirty={step === "confirm" && reason.trim() !== ""}
       className="max-w-md"
     >
-      <div ref={body} tabIndex={-1} className="text-[14px] text-ink outline-none" data-testid="change-package" data-step={step}>
+      <div ref={body} tabIndex={-1} className="text-sm text-ink outline-none" data-testid="change-package" data-step={step}>
         {step === "moved on" ? (
           <>
             <Refused>{notice}</Refused>
@@ -363,7 +363,7 @@ function Details({ options, onChange }: { options: PackageOptions; onChange: () 
   );
 }
 
-const GROUP_TITLE = "mb-0 w-full border-b border-border pb-1.5 font-bold";
+const GROUP_TITLE = "mb-0 w-full border-b border-border pb-1.5 text-sm font-semibold";
 
 /** The member's other packages: one to choose from those that can pay, and why each of the rest can't. */
 function Choices({
@@ -413,7 +413,7 @@ function Choices({
       )}
       {cannot_pay.length > 0 && (
         <section aria-labelledby={`${group}-cannot`} className="mt-5">
-          <h3 id={`${group}-cannot`} className={`${GROUP_TITLE} text-[14px] tracking-normal`}>
+          <h3 id={`${group}-cannot`} className={GROUP_TITLE}>
             Can’t be used
           </h3>
           <ul>
@@ -434,7 +434,7 @@ function PackageLine({ p, detail }: { p: PackageOption; detail: string | null })
     <span className="flex min-w-0 flex-1 items-start justify-between gap-4">
       <span className="min-w-0">
         <span className="block break-words font-semibold">{p.name}</span>
-        <span className="block break-words text-sm text-muted">{detail}</span>
+        <span className="block break-words text-xs text-muted">{detail}</span>
       </span>
       <span className="shrink-0 tabular-nums">{leftText(p, p.remaining)}</span>
     </span>

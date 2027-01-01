@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { closeBookedCelebration, openDayOf } from '../src/schedule'
+import { atStartOf, closeBookedCelebration, openDayOf } from '../src/schedule'
 import { adminHeaders, holdAdminSession, signInMember, signInStaff, studio, studioTimezone } from '../src/studio'
 
 /**
@@ -209,6 +209,7 @@ test('CHK-102 the scan panel takes one client after another while the list behin
   }
   const code = Object.fromEntries((await read(classes.checkIn.id)).map(r => [r.name, r.code]))
 
+  await atStartOf(page, classes.checkIn.startsAt)
   await holdAdminSession(page, headers)
   const panel = page.getByRole('dialog', { name: 'Scan QR' })
   const result = panel.getByTestId('check-in-result')

@@ -14,6 +14,7 @@ export * from "./status-badge";
 export * from "./avatar";
 export * from "./empty-state";
 export * from "./load-failure";
+export * from "./back-link";
 export * from "./page-header";
 export * from "./pagination";
 export * from "./card-grid";

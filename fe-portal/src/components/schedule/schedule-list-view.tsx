@@ -103,13 +103,13 @@ function WeekSection({
             className={cn("h-4 w-4 shrink-0 text-muted transition-transform", !open && "-rotate-90")}
             aria-hidden
           />
-          <span className="text-xs font-semibold uppercase tracking-wider text-ink">{range}</span>
+          <span className="text-xs font-semibold text-ink md:text-sm">{range}</span>
           {thisWeek && (
-            <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-accent/10 px-2 py-0.5 text-label font-semibold text-accent">
               This week
             </span>
           )}
-          <span className="ml-auto text-xs tabular-nums text-muted">
+          <span className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-muted">
             {week.count === 0 ? "Nothing on" : week.count === 1 ? "1 session" : `${week.count} sessions`}
           </span>
         </button>
@@ -122,11 +122,11 @@ function WeekSection({
             week.days.map((d) => (
               <div key={d.day} className="border-t border-border">
                 <div className="flex items-center gap-2 px-4 pb-1 pt-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                  <h3 className="text-xs font-semibold text-muted">
                     {formatPlainDay(d.day, "EEEE d MMM")}
                   </h3>
                   {d.day === today && (
-                    <span className="rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
+                    <span className="rounded-full bg-accent/10 px-2 py-0.5 text-label font-semibold text-accent">
                       Today
                     </span>
                   )}
@@ -214,7 +214,7 @@ function ListRow({
           {dayChip && (
             <span
               className={cn(
-                "shrink-0 rounded px-1 py-px text-[11px] font-bold uppercase tracking-wide text-white",
+                "shrink-0 rounded-sm px-1 text-label font-bold uppercase tracking-wide text-white",
                 kind.solid,
               )}
             >
@@ -229,7 +229,7 @@ function ListRow({
         {toMark && <span className="text-xs font-bold tabular-nums text-warning-ink">{toMark}</span>}
         {!toMark && entry.capacity !== null && entry.bookedCount !== null && (
           <span
-            className="rounded bg-ink/[0.07] px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-ink/75"
+            className="rounded-sm bg-ink/[0.07] px-1.5 py-0.5 text-label font-bold tabular-nums text-ink/75"
             title={places ?? undefined}
           >
             {entry.bookedCount}/{entry.capacity}

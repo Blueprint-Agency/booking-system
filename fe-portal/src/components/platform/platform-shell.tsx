@@ -55,14 +55,18 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col bg-paper">
-      <header className="flex items-center justify-between gap-4 border-b border-border bg-ink px-4 py-3 text-paper sm:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2">
+      {/* On a phone the links are a row of their own, under the name and Sign out. */}
+      <header className="flex items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-ink px-4 py-3 text-paper max-md:flex-wrap md:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-6 gap-y-2 max-md:contents">
           <div className="min-w-0">
-            <p className="text-sm font-semibold tracking-tight">ReserveToday</p>
+            <p className="text-sm font-semibold">ReserveToday</p>
             <p className="text-xs text-paper/70">Super portal — platform administration</p>
           </div>
           {session && !setupStep && (
-            <nav className="flex items-center gap-1 whitespace-nowrap text-sm" aria-label="Super portal">
+            <nav
+              className="flex items-center gap-1 whitespace-nowrap text-sm max-md:order-last max-md:-ml-2.5 max-md:basis-full"
+              aria-label="Super portal"
+            >
               {NAV.map(item => {
                 const active = item.href === "/platform" ? pathname === item.href : pathname?.startsWith(item.href);
                 return (
@@ -96,7 +100,7 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </header>
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-4 md:px-6 md:py-8">
         {session && !setupStep ? (
           children
         ) : session && setupStep !== null && setupStep !== "sign_in" ? (

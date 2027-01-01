@@ -369,7 +369,7 @@ export function SelectMenu({
         }}
         onClick={() => choose(i)}
         className={cn(
-          "flex min-h-9 items-center gap-3 rounded-md px-3 py-1.5 text-sm text-ink max-md:min-h-[44px]",
+          "flex min-h-11 items-center gap-3 rounded-sm px-3 py-1.5 text-sm text-ink md:min-h-9",
           o.disabled ? "cursor-not-allowed text-muted" : "cursor-pointer",
           i === active && "bg-warm",
         )}
@@ -410,10 +410,8 @@ export function SelectMenu({
         onKeyDown={onKeyDown}
         className={cn(
           "flex w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-left text-ink",
-          // 16px on a phone, as the fields beside it are.
-          size === "sm"
-            ? "min-h-9 py-1 text-xs sm:min-h-8"
-            : "min-h-10 py-2 text-sm max-md:min-h-[44px] max-md:text-[16px]",
+          // On a phone both are 44px, as the fields beside them are; `sm` keeps the smaller words of a filter.
+          size === "sm" ? "min-h-11 py-1 text-xs md:min-h-8" : "min-h-11 py-2 text-sm md:min-h-10",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50",
           (ariaInvalid || missing) && "border-error",
           triggerClassName,
@@ -514,7 +512,7 @@ export function SelectMenu({
                     setActive(firstActive(options, hits, next.trim() ? -1 : selectedIndex));
                   }}
                   onKeyDown={onKeyDown}
-                  className="h-10 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-muted focus-visible:outline-none max-md:h-[44px]"
+                  className="h-11 w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-muted focus-visible:outline-none md:h-10"
                 />
               </div>
             )}
@@ -528,8 +526,7 @@ export function SelectMenu({
                 "min-h-0 flex-1 overflow-y-auto overscroll-contain",
                 // No padding above a first heading: rows would show through it, above the stuck heading.
                 shown.length > 0 && (sections[0]?.group == null ? "p-1" : "px-1 pb-1"),
-                // A little over a heading's height (2.24rem and its 1px rule), so the keyboard never
-                // leaves the highlighted row under the stuck one.
+                // A little over a heading's height, so the keyboard never leaves the highlighted row under the stuck one.
                 sections.some((s) => s.group !== null) && "scroll-pt-10",
               )}
             >
@@ -543,7 +540,7 @@ export function SelectMenu({
                       id={`${baseId}-group-${n}`}
                       role="presentation"
                       className={cn(
-                        "sticky top-0 z-10 truncate border-b border-border bg-card px-3 pb-1.5 pt-3 text-xs font-bold uppercase tracking-[0.12em] text-ink",
+                        "sticky top-0 z-10 truncate border-b border-border bg-card px-3 pb-1.5 pt-3 text-xs font-semibold text-muted",
                         n > 0 && "mt-1",
                         // A list that starts with no heading keeps its top padding: stick over that too.
                         sections[0].group === null && "-top-1",

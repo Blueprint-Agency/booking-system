@@ -16,6 +16,7 @@ import {
   pageOf,
   rowMatches,
   rowsUnder,
+  seenAtOnce,
   sortRows,
   updatedByParts,
   updatedByText,
@@ -209,6 +210,19 @@ test("CHK-94 a list that changes keeps everyone where they are, and puts anyone 
   assert.equal(keepOrder(before, ["Bob", "Cat"], here()), before);
   // The filter pressed again starts afresh.
   assert.deepEqual(keepOrder(null, ["Bob", "Cat"], here()), ["Bob", "Cat"]);
+});
+
+test("CHK-106 the search and the filters are left out only while every client is in sight without them", () => {
+  const people = (n: number) => Array.from({ length: n }, (_, i) => row(`Client ${i}`, "booked"));
+  const ten = { rows: people(10), cancelled: [] };
+  assert.equal(seenAtOnce(ten, 0, "all", ""), true);
+  assert.equal(seenAtOnce({ rows: [], cancelled: [] }, 0, "all", ""), true);
+
+  assert.equal(seenAtOnce({ rows: people(11), cancelled: [] }, 0, "all", ""), false, "there is a second page");
+  assert.equal(seenAtOnce({ ...ten, cancelled: [row("Dan", "cancelled")] }, 0, "all", ""), false, "someone cancelled");
+  assert.equal(seenAtOnce(ten, 1, "all", ""), false, "someone is waiting");
+  assert.equal(seenAtOnce(ten, 0, "attended", ""), false, "a filter is on");
+  assert.equal(seenAtOnce(ten, 0, "all", "ann"), false, "a search is on");
 });
 
 test("CHK-100 pages of ten say which rows they hold, and a page past the end is the last", () => {

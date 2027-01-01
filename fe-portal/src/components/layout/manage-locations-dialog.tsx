@@ -51,7 +51,7 @@ export function ManageLocationsDialog({ onClose }: { onClose: () => void }) {
                 key={loc.id}
                 className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5"
               >
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-40">
                   <div className="flex flex-wrap items-center gap-2 text-sm text-ink">
                     <span className="min-w-0 break-words font-medium">{loc.name}</span>
                     {loc.archivedAt && <Badge tone="neutral">Archived</Badge>}

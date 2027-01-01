@@ -34,7 +34,7 @@ export function SessionStrip({
 
   return (
     <nav aria-label={label} className="min-w-0">
-      <ul ref={strip} className="no-scrollbar -mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 py-2 sm:-mx-1 sm:scroll-px-1 sm:px-1">
+      <ul ref={strip} className="no-scrollbar -mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 py-1 md:-mx-1 md:scroll-px-1 md:px-1">
         {sessions.map((s) => {
           const key = sessionKey(s);
           const active = key === selectedKey;
@@ -48,8 +48,8 @@ export function SessionStrip({
                 data-testid="check-in-session"
                 data-session-id={s.id}
                 className={cn(
-                  "flex min-h-[44px] w-full items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-left text-[14px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
-                  active ? "border-accent bg-accent/[0.08] font-semibold text-ink" : "border-border bg-card text-muted hover:border-accent hover:text-ink",
+                  "flex min-h-11 w-full items-center gap-1.5 rounded-lg border px-3 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:min-h-10 md:text-sm",
+                  active ? "border-accent bg-accent/[0.08] font-semibold text-accent" : "border-border bg-card font-medium text-ink hover:border-accent",
                 )}
               >
                 <span className="truncate">

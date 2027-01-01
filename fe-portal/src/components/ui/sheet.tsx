@@ -52,7 +52,7 @@ export function Sheet({
         )}
       >
         <div className="flex min-h-[44px] items-center justify-between gap-3">
-          <h2 id={titleId} className="min-w-0 break-words text-lg font-semibold text-ink">
+          <h2 id={titleId} className="min-w-0 break-words text-base font-semibold text-ink">
             {title}
           </h2>
           <button

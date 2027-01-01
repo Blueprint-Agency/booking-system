@@ -343,7 +343,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   if (view === "mfa") {
     return (
       <>
-        <h1 className="mb-1 text-lg font-semibold text-ink">Verify your sign in</h1>
+        <h1 className="mb-1 text-title font-semibold text-ink">Verify your sign in</h1>
         <p className="mb-5 break-words text-sm text-muted">
           {factor === "totp"
             ? "Enter the code from your authenticator app."
@@ -390,7 +390,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   if (view === "forgot") {
     return (
       <>
-        <h1 className="mb-1 text-lg font-semibold text-ink">Reset your password</h1>
+        <h1 className="mb-1 text-title font-semibold text-ink">Reset your password</h1>
         <p className="mb-5 break-words text-sm text-muted">
           Enter your email and we&apos;ll send you a link to choose a new password.
         </p>
@@ -421,7 +421,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   if (view === "sent") {
     return (
       <>
-        <h1 className="mb-1 text-lg font-semibold text-ink">Check your email</h1>
+        <h1 className="mb-1 text-title font-semibold text-ink">Check your email</h1>
         <p className="mb-5 break-words text-sm text-muted">
           If {email.trim()} has {superPortal ? "an operator" : "a staff"} account here, a link to choose a new password is on its way.
           It works once, for one hour.
@@ -436,7 +436,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   if (view === "reset") {
     return (
       <>
-        <h1 className="mb-1 text-lg font-semibold text-ink">Choose a new password</h1>
+        <h1 className="mb-1 text-title font-semibold text-ink">Choose a new password</h1>
         <p className="mb-5 break-words text-sm text-muted">You&apos;ll sign in with it next.</p>
         <form onSubmit={handleReset} className="space-y-4">
           <div className="space-y-1.5">
@@ -483,7 +483,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   if (view === "linkSent") {
     return (
       <>
-        <h1 className="mb-1 text-lg font-semibold text-ink">Check your email</h1>
+        <h1 className="mb-1 text-title font-semibold text-ink">Check your email</h1>
         <p className="mb-5 break-words text-sm text-muted">
           A link to set your password is on its way to {email.trim()}. It works once, for one hour.
         </p>
@@ -511,7 +511,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   if (view === "firstSignIn") {
     return (
       <>
-        <h1 className="mb-1 text-lg font-semibold text-ink">Check your email</h1>
+        <h1 className="mb-1 text-title font-semibold text-ink">Check your email</h1>
         <p className="mb-5 break-words text-sm text-muted">
           This is your first sign-in. We sent a link to {email.trim()} to set your password. It works once, for
           one hour. Once your password is set, sign in with it here.
@@ -545,7 +545,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
   if (!emailConfirmed) {
     return (
       <>
-        <h1 className="mb-5 text-lg font-semibold text-ink">
+        <h1 className="mb-5 text-title font-semibold text-ink">
           {view === "resetDone" ? "Password updated — sign in" : "Welcome back"}
         </h1>
         <form onSubmit={handleEmailStep} className="space-y-4">
@@ -577,7 +577,7 @@ export function PortalLogin({ superPortal }: { superPortal: boolean }) {
 
   return (
     <>
-      <h1 className="mb-5 text-lg font-semibold text-ink">
+      <h1 className="mb-5 text-title font-semibold text-ink">
         {view === "resetDone" ? "Password updated — sign in" : "Welcome back"}
       </h1>
       <form onSubmit={handleSignIn} className="space-y-4">

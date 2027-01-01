@@ -3,9 +3,10 @@
 // change. The one list, on the Attendance page and the class page, in both
 // portals. Everything else about a booking is in the panel its name opens.
 //
-// Sized by its own width (an `@container`), never the screen's: the sidebar
-// takes some of it. From 930px it has all seven columns; from 640px all but
-// Updated; below that, a phone, a row is the name over its package, and Status.
+// On a phone (a screen under `md`) a row is the name over its package, and
+// Status. Wider it is sized by its own width (an `@container`), since the sidebar
+// takes some of the screen's: from 930px all seven columns, from 640px all but
+// Updated.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
@@ -17,6 +18,7 @@ import { Pager } from "@/components/attendance/pager";
 import { StatusDialog, StatusMenu, type PendingChange } from "@/components/attendance/status-menu";
 import { WaitlistRows } from "@/components/attendance/waitlist-rows";
 import { AddMember } from "@/components/schedule/add-member";
+import { FilterChip } from "@/components/ui";
 import {
   changeRefusal,
   changeStatus,
@@ -26,6 +28,7 @@ import {
   pageOf,
   rowMatches,
   rowsUnder,
+  seenAtOnce,
   sortRows,
   STATUS_LABEL,
   updatedByParts,
@@ -55,11 +58,11 @@ export interface ListSession {
 /** Every row is a grid of the same template, so the columns line up however long a name is. */
 const COLUMNS = cn(
   "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pl-4 pr-2",
-  "@[640px]:grid-cols-[minmax(0,1.3fr)_88px_minmax(0,1.2fr)_92px_70px_118px] @[640px]:px-6",
-  "@[930px]:grid-cols-[minmax(0,1.35fr)_96px_minmax(0,1.2fr)_96px_76px_124px_minmax(0,1fr)] @[930px]:gap-x-4",
+  "md:@[640px]:grid-cols-[minmax(0,1.3fr)_96px_minmax(0,1.2fr)_88px_70px_118px] md:px-6",
+  "@[930px]:grid-cols-[minmax(0,1.45fr)_96px_minmax(0,1fr)_88px_72px_116px_minmax(0,1.2fr)] @[930px]:gap-x-4",
 );
 /** Cells of their own only from the width named. */
-const WIDE = "hidden @[640px]:block";
+const WIDE = "hidden md:@[640px]:block";
 const WIDEST = "hidden @[930px]:block";
 
 export function ClientList({
@@ -199,6 +202,8 @@ export function ClientList({
     />
   );
 
+  /** A phone then says only how many there are, in place of the search and the filters. */
+  const plain = isClass && seenAtOnce(table, waiting.length, filter, query);
   const open = openId ? byId.get(openId) : undefined;
   const term = query.trim();
   const refused = error && !error.inDialog && (
@@ -216,51 +221,39 @@ export function ClientList({
     <section
       ref={section}
       // Edge to edge on a phone, where a card's own sides would only take room.
-      className="@container min-w-0 scroll-mt-16 border-y border-border bg-card max-sm:-mx-4 sm:rounded-xl sm:border"
+      className="@container min-w-0 scroll-mt-16 border-y border-border bg-card max-md:-mx-4 md:rounded-xl md:border"
       aria-label={`Clients of ${session.name}`}
       data-testid="client-list"
     >
       {(isClass || canAdd) && (
         // One wrapping row: Add's search and what it says each take a whole line of it.
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 @[640px]:px-6">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 md:px-6">
+          {plain && (
+            <p className="min-w-0 flex-1 text-xs font-medium text-muted md:hidden">
+              {everyone.length > 0 && `${everyone.length} client${everyone.length === 1 ? "" : "s"}`}
+            </p>
+          )}
           {isClass && (
             <div
               role="group"
               aria-label="Show"
               data-testid="client-filters"
-              className="no-scrollbar -mx-4 flex min-w-0 basis-[calc(100%+2rem)] gap-2 overflow-x-auto px-4 py-1 @max-[930px]:order-2 @[640px]:-mx-6 @[640px]:basis-[calc(100%+3rem)] @[640px]:px-6 @[930px]:mx-0 @[930px]:flex-1 @[930px]:basis-0 @[930px]:px-0"
+              className={cn(
+                "no-scrollbar -mx-4 flex min-w-0 basis-[calc(100%+var(--spacing)*8)] gap-2 overflow-x-auto px-4 py-1 @max-[930px]:order-2 md:-mx-6 md:basis-[calc(100%+var(--spacing)*12)] md:px-6 @[930px]:mx-0 @[930px]:flex-1 @[930px]:basis-0 @[930px]:px-0 md:pointer-coarse:py-2",
+                plain && "max-md:hidden",
+              )}
             >
-              {filterPills(table, waiting.length, filter).map((f) => {
-                const chosen = f.value === filter;
-                return (
-                  <button
-                    key={f.value}
-                    type="button"
-                    aria-pressed={chosen}
-                    data-filter={f.value}
-                    onClick={() => choose(f.value)}
-                    className={cn(
-                      "relative flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border pl-3.5 pr-2 text-[14px] transition-colors after:absolute after:inset-x-0 after:-inset-y-[3px] after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1",
-                      chosen ? "border-accent bg-accent font-semibold text-white" : "border-border bg-card font-medium text-ink hover:border-accent",
-                    )}
-                  >
-                    {f.label}
-                    <span
-                      className={cn(
-                        "min-w-[24px] rounded-full px-1.5 py-0.5 text-center text-sm font-semibold tabular-nums",
-                        chosen ? "bg-white/20 text-white" : "bg-paper text-muted",
-                      )}
-                    >
-                      {f.count}
-                    </span>
-                  </button>
-                );
-              })}
+              {filterPills(table, waiting.length, filter).map((f) => (
+                <FilterChip key={f.value} pressed={f.value === filter} count={f.count} data-filter={f.value} onClick={() => choose(f.value)}>
+                  {f.label}
+                </FilterChip>
+              ))}
             </div>
           )}
           {isClass && (
-            <div className="relative min-w-0 flex-1 @[930px]:w-[190px] @[930px]:flex-none">
-              <Search aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-muted" />
+            // Never while it is typed in: emptying it must not take it, and the keyboard, away.
+            <div className={cn("relative min-w-0 flex-1 @[930px]:w-[190px] @[930px]:flex-none", plain && "max-md:not-focus-within:hidden")}>
+              <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted md:h-4 md:w-4" />
               <input
                 type="search"
                 aria-label="Search clients by name or booking code"
@@ -270,7 +263,7 @@ export function ClientList({
                   setQuery(e.target.value);
                   setPage(0);
                 }}
-                className="h-[44px] w-full rounded-lg border-0 bg-paper pl-10 pr-3 text-[16px] text-ink placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:text-[14px] pointer-coarse:text-[16px]"
+                className="h-11 w-full rounded-lg border-0 bg-paper pl-10 pr-3 text-sm text-ink placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-10"
               />
             </div>
           )}
@@ -303,14 +296,14 @@ export function ClientList({
           onChanged={onStale}
         />
       ) : found.length === 0 ? (
-        <p className="px-4 py-9 text-center text-[14px] text-muted">
+        <p className="px-4 py-9 text-center text-sm text-muted">
           {term ? `No one matches “${term}”.` : session.cancelled ? `This ${isClass ? "class" : "session"} was cancelled.` : "No clients"}
         </p>
       ) : (
         <>
           {/* Rows of a grid are not rows of a table to a screen reader, so each part says what it is. */}
-          <table role="table" aria-label={`Clients of ${session.name}`} className="block text-[14px] text-ink">
-            <thead role="rowgroup" className={cn(WIDE, "border-b border-border text-sm text-muted")}>
+          <table role="table" aria-label={`Clients of ${session.name}`} className="block text-sm text-ink">
+            <thead role="rowgroup" className={cn(WIDE, "border-b border-border text-xs text-muted")}>
               <tr role="row" className={cn(COLUMNS, "min-h-[42px]")}>
                 {head("name", "Client")}
                 <Head>Booking code</Head>
@@ -378,7 +371,7 @@ function Head({
   onSort?: () => void;
 }) {
   return (
-    <th role="columnheader" scope="col" aria-sort={sorted} className={cn("min-w-0 whitespace-nowrap text-left font-normal", className)}>
+    <th role="columnheader" scope="col" aria-sort={sorted} className={cn("min-w-0 whitespace-nowrap text-left font-medium", className)}>
       {onSort ? (
         <button
           type="button"
@@ -426,7 +419,7 @@ function ClientRow({
       data-booking-id={row.booking_id}
       data-booking-code={row.code}
       data-status={row.status}
-      className={cn(COLUMNS, "min-h-[72px] border-b border-border/70 last:border-b-0 hover:bg-paper/60 @[640px]:min-h-[58px]")}
+      className={cn(COLUMNS, "min-h-[68px] border-b border-border/70 last:border-b-0 hover:bg-paper/60 md:@[640px]:min-h-[58px]")}
     >
       <td role="cell" className="relative min-w-0 self-stretch content-center py-2">
         {/* Its press reaches over the line under it: on a phone the whole left of the row opens the panel. */}
@@ -436,13 +429,13 @@ function ClientRow({
           onClick={onOpen}
           aria-haspopup="dialog"
           title={row.name}
-          className="block max-w-full truncate rounded-sm text-left text-[15px] font-semibold text-ink after:absolute after:inset-0 after:content-[''] hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent @max-[640px]:text-[16px]"
+          className="block max-w-full truncate rounded-sm text-left text-sm font-semibold text-ink after:absolute after:inset-0 after:content-[''] hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           {row.name}
         </button>
         <span
           data-testid="client-package-line"
-          className={cn(CUT, "mt-0.5 text-[14px] @[640px]:hidden", line.warn ? "font-semibold text-error" : "text-muted")}
+          className={cn(CUT, "text-xs font-medium md:@[640px]:hidden", line.warn ? "text-error" : "text-muted")}
         >
           {line.text}
         </span>
@@ -453,7 +446,7 @@ function ClientRow({
       </td>
       <td role="cell" className={cn(WIDE, "min-w-0 whitespace-nowrap tabular-nums", expiry.warn && "font-semibold text-error")}>{expiry.text}</td>
       <td role="cell" className={cn(WIDE, "min-w-0 tabular-nums")}>{remainingText(row.package)}</td>
-      <td role="cell" className="min-w-0 @[640px]:-ml-2">{status}</td>
+      <td role="cell" className="min-w-0 md:@[640px]:-ml-2">{status}</td>
       <td role="cell" className={cn(WIDEST, "min-w-0 text-muted")}>
         {/* A long name is cut short before the time is. */}
         <span className="flex" title={updatedByText(timezone, row.change, startsAt)}>

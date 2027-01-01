@@ -13,7 +13,7 @@ export function TabBar({ children }: { children: ReactNode }) {
       data-tab-bar
       className="sticky bottom-0 z-30 border-t border-border bg-card pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
-      <ul className="mx-auto flex h-14 max-w-xl">{children}</ul>
+      <ul className="mx-auto flex h-16 max-w-xl">{children}</ul>
     </nav>
   );
 }
@@ -33,17 +33,18 @@ export function TabBarItem({
   waiting: number;
 } & ({ href: string } | { onOpen: () => void; expanded: boolean })) {
   const className = cn(
-    "flex h-14 w-full flex-col items-center justify-center gap-1 px-0.5 text-[11px] -outline-offset-2",
-    active ? "font-semibold text-accent" : "text-muted",
+    "flex h-16 w-full flex-col items-center justify-center gap-1 px-0.5 text-label -outline-offset-2",
+    active ? "font-semibold text-accent" : "font-medium text-muted",
   );
   const body = (
     <>
       <span className="relative">
-        <Icon aria-hidden className="h-5 w-5" />
+        <Icon aria-hidden className="h-6 w-6" strokeWidth={1.75} />
         {waiting > 0 && (
           <span
             aria-label={`${waiting} pending`}
-            className="absolute -top-1.5 left-4 min-w-[18px] rounded-full bg-warning px-1 text-center text-[11px] font-semibold leading-[18px] text-ink tabular-nums ring-2 ring-card"
+            // Beside the icon and not over it, but where a phone is zoomed in and has no room there.
+            className="absolute -top-1.5 left-full max-[259px]:left-3 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-[5px] text-label font-semibold text-ink tabular-nums"
           >
             {waiting}
           </span>

@@ -178,7 +178,7 @@ export function RenameTenantDialog({ api, tenant, onOpenChange, onRenamed }: Ren
 function AddressMove({ label, from, to }: { label: string; from: string | null; to: string | null }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs font-medium uppercase tracking-wide text-muted">{label}</span>
+      <span className="text-xs font-medium text-muted">{label}</span>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className="break-all text-muted line-through">{from ?? "—"}</span>
         <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted" />

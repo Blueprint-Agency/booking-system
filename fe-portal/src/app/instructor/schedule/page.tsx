@@ -336,7 +336,7 @@ export default function InstructorSchedulePage() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-10 text-error hover:bg-error/5 sm:h-8"
+                    className="text-error hover:bg-error/5"
                     onClick={() => setCancelling(e)}
                   >
                     Cancel

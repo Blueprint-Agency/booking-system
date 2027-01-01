@@ -26,7 +26,7 @@ import type { ApiPromoCode } from "@/components/packages/promo-code-editor";
 
 const NEW_HREF = "/admin/packages/promo-codes/new";
 
-const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_8rem_9rem_6rem]";
+const COLUMNS = "lg:grid-cols-[minmax(0,1.25fr)_minmax(0,2fr)_7rem_8rem_5rem]";
 
 function moneyOff(c: ApiPromoCode) {
   if (c.kind === "percent") return `${c.percent_off}% off`;

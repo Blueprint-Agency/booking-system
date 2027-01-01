@@ -33,6 +33,8 @@ export function ActionsMenu({
   useEffect(() => {
     if (!open) return;
     menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    // All of it, and not only the row in focus, clear of a phone's tab bar.
+    menu.current?.scrollIntoView({ block: "nearest" });
     const onDown = (e: MouseEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -84,7 +86,7 @@ export function ActionsMenu({
         type="button"
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent max-sm:h-[44px] max-sm:w-[44px]",
+          "flex h-11 w-11 items-center justify-center rounded-lg text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-9 md:w-9",
           triggerClassName,
         )}
         aria-label={label}
@@ -112,7 +114,7 @@ export function ActionsMenu({
                 a.onSelect();
               }}
               className={cn(
-                "block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-paper focus-visible:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent max-sm:min-h-[44px]",
+                "block min-h-11 w-full rounded-sm px-3 py-2 text-left text-sm hover:bg-paper focus-visible:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent md:min-h-0",
                 a.danger && "text-error",
               )}
             >

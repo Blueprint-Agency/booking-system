@@ -71,7 +71,7 @@ export function WorkshopTiersEditor({
           <div key={t.id} className="space-y-3 rounded-lg border border-border bg-paper p-3 sm:p-4">
             <div className="flex items-end gap-2">
               <div className="min-w-0 flex-1 space-y-1">
-                <Label htmlFor={`${t.id}-name`} className="text-xs">
+                <Label htmlFor={`${t.id}-name`}>
                   Tier name
                 </Label>
                 <Input
@@ -91,7 +91,7 @@ export function WorkshopTiersEditor({
               </button>
             </div>
             <div className="space-y-1">
-              <Label htmlFor={`${t.id}-description`} className="text-xs">
+              <Label htmlFor={`${t.id}-description`}>
                 Description (optional)
               </Label>
               <textarea
@@ -145,7 +145,7 @@ export function WorkshopTiersEditor({
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1">
-                <Label htmlFor={`${t.id}-price`} className="text-xs">
+                <Label htmlFor={`${t.id}-price`}>
                   Tier price (S$)
                 </Label>
                 <Input
@@ -160,7 +160,7 @@ export function WorkshopTiersEditor({
                 />
               </div>
               <div className="space-y-1">
-                <Label htmlFor={`${t.id}-early-price`} className="text-xs">
+                <Label htmlFor={`${t.id}-early-price`}>
                   Early-bird price (S$) · optional
                 </Label>
                 <Input
@@ -178,7 +178,7 @@ export function WorkshopTiersEditor({
               </div>
             </div>
             <div className="space-y-1">
-              <Label htmlFor={`${t.id}-early-cutoff`} className="text-xs">
+              <Label htmlFor={`${t.id}-early-cutoff`}>
                 Early-bird cutoff
               </Label>
               <Input

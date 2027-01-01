@@ -45,7 +45,7 @@ export function ToDoGroup({
     <section aria-label={group.label} data-group={group.key} className="border-b border-border last:border-b-0">
       <h3
         className={cn(
-          "flex items-center justify-between px-4 pb-1 pt-3 text-xs font-bold uppercase tracking-[0.12em]",
+          "flex items-center justify-between px-4 pb-1 pt-3 text-xs font-semibold",
           group.key === "today" ? "text-error" : "text-muted",
         )}
       >
@@ -86,7 +86,7 @@ export function ToDoRow({
       {(location || item.shows_age) && (
         <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
           {location && (
-            <span className="rounded-full bg-paper px-2 py-0.5 ring-1 ring-inset ring-border">{location.name}</span>
+            <span className="rounded-full bg-paper px-2 py-0.5 text-label ring-1 ring-inset ring-border">{location.name}</span>
           )}
           {item.shows_age && <Age iso={item.occurred_at} />}
         </span>

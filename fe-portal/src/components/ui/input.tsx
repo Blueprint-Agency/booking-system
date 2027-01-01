@@ -7,8 +7,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
     <input
       ref={ref}
       className={cn(
-        // 16px on a phone: iOS Safari zooms the page into any field set smaller.
-        "flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm max-sm:text-base placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50",
+        "flex h-11 w-full rounded-lg border border-border bg-card text-ellipsis px-3 py-2 text-sm md:h-10 placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50",
         className
       )}
       // Scrolling the page over a focused number field must not change it.
