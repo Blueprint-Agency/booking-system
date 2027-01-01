@@ -21,6 +21,12 @@ test("PAY-100 every amount reads S$, never a bare $, with cents only when there 
   assert.equal(formatSgd(-12.5), "-S$12.50");
 });
 
+test("CUS-56 an amount in a column keeps its cents when it is whole", () => {
+  assert.equal(formatSgd(1000, { cents: true }), "S$1,000.00");
+  assert.equal(formatSgd(0, { cents: true }), "S$0.00");
+  assert.equal(formatSgd(952.5, { cents: true }), "S$952.50");
+});
+
 // FIN-58: a date input fires `input` with year 0001, or 0002 and 0020 on the
 // way to typing 2026, whatever its `min` says; none of them may reach the API.
 test("FIN-58 a day in the filter is a real four-digit-year day no earlier than 1900", () => {
