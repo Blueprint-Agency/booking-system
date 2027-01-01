@@ -591,6 +591,17 @@ The account section is a sticky sidebar (desktop, from `lg`) listing **My bookin
 
 No greeting: the page opens on unfinished purchases (#93) and the checkout-cancelled banner (#274), then **Up next** only: the one ticket of the old "Coming up" below — the same component the schedule shows above its feed (`ComingUp`), with **Show my QR** (on a workshop, its booking code instead) and a red **Cancel**. Below `lg` the **My account** menu follows it: the member's card (→ Profile), My bookings, My practice, My packages, Merch, Receipts, Billing details, Profile & security, General settings, and a red **Sign out**. Every section page heads itself with "‹ Account" back to it below `lg`.
 
+### 8.0a The booking QR while it is open (as built)
+
+Both QR views (**Show my QR** on the Up next ticket, full screen; the QR badge on a booking card, a dialog) show the desk's result by themselves, without a reload (`lib/qr-attendance.ts`, `lib/use-attendance-watch.ts`, `GET /me/bookings/:id/attendance`).
+
+- **Attended**: the QR gives way to a green tick, "Attended", the class and its time, "Marked at 1:22 pm. Enjoy your class." and **Done**. The same when staff mark them by hand, and when the QR is opened, or scanned again, after they were marked: never an error. Closing it reads the lists behind again, so the ticket and the card say Attended.
+- **Not marked**: a red cross, "Not marked", why in the member's words, "Please speak to the front desk." and **Show my QR again**. The reasons: "Attendance opens at 1:00 pm." (with the day when that is not today), "The day of this class has passed.", "This booking was cancelled.", "This class was cancelled.", and for anything else "We couldn't mark your attendance from that scan." ("session" for a private one).
+- Only a result that arrives while the QR is open counts: an old refusal never shows on opening, and after **Show my QR again** only a newer one does.
+- The result is announced to a screen reader, its animation is still under reduced motion, and the phone vibrates briefly where it can.
+- The result keeps up with the desk while it is open: **Not marked** turns to Attended when staff mark the member after all, or to the newer reason when they are refused again; **Attended** gives way to the QR if the mark is taken back.
+- The phone asks every 2.5 seconds for the first 30, every 3 up to 3 minutes, every 10 up to 10 minutes, then stops, and every 10 while Attended shows; not while the page is hidden or the phone offline (it asks at once on return). A read unanswered after 8 seconds is given up. A failed or refused read backs off and changes nothing on screen: the QR stays up and scannable.
+
 ### 8.1 My bookings `/account/bookings` (as built)
 
 Every booking and request the member holds, in one list (`lib/my-bookings.ts`, tested in `my-bookings.test.ts`):

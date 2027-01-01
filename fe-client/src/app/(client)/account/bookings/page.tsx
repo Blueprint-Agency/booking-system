@@ -22,6 +22,7 @@ import { reportError } from "@/lib/report-error";
 import { readBookingSources, settleOptional } from "@/lib/booking-sources";
 import type { BookingKind } from "@/lib/booking-gaps";
 import { MissingBookingsNote } from "@/components/account/missing-bookings-note";
+import { useOnAttended } from "@/lib/use-attendance-watch";
 import { leaveWaitlist, listWaitlist, waitlistRefusal, type ApiWaitlistEntry } from "@/lib/waitlist";
 import { useCancellationPolicy } from "@/lib/cancellation-policy";
 import { ptCancelResult, ptPolicyNote } from "@/lib/cancellation-copy";
@@ -129,6 +130,8 @@ function YourBookings() {
   useEffect(() => {
     reload();
   }, [reload]);
+  // A QR closed on Attended: its card says so without a reload.
+  useOnAttended(() => void reload());
 
   const items = useMemo(() => (src ? bookingItems(src, Date.now(), tz) : []), [src, tz]);
   const ofType = useMemo(
