@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Dialog, DialogFooter, Input, Label, Select } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { LATEST_DATE } from "@/lib/formatters";
 import { refusalMessage } from "@/lib/refusal-message";
@@ -92,17 +92,12 @@ export function TenantTermDialog({ api, tenant, onOpenChange, onSaved }: TenantT
 
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="term-months">Duration</Label>
-          <Select
+          <SelectMenu
             id="term-months"
             value={String(months)}
-            onChange={e => setMonths(Number(e.target.value) as TermMonths)}
-          >
-            {TERM_MONTHS.map(m => (
-              <option key={m} value={String(m)}>
-                {m} months
-              </option>
-            ))}
-          </Select>
+            onChange={v => setMonths(Number(v) as TermMonths)}
+            options={TERM_MONTHS.map(m => ({ value: String(m), label: `${m} months` }))}
+          />
           <p className="text-xs text-muted">
             {endDate
               ? `Ends ${formatTermDate(endDate)} — the studio is suspended from that day, on its own time zone.`

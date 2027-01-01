@@ -1,10 +1,10 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import {
-  InstructorOption,
+  instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import { todayIso, currentHourTime } from "@/lib/formatters";
@@ -190,22 +190,13 @@ export function ScheduleFromCorporateRequestDialog({
             />
           </div>
           <div className="space-y-1.5">
-            <Label>Main instructor</Label>
-            <select
+            <Label htmlFor="corporate-main-instructor">Main instructor</Label>
+            <SelectMenu
+              id="corporate-main-instructor"
               value={mainInstructorId}
-              onChange={(e) => setMainInstructorId(e.target.value)}
-              className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
-            >
-              <option value="">Select…</option>
-              {instructors.map((i) => (
-                <InstructorOption
-                  key={i.id}
-                  instructor={i}
-                  onLeave={onLeave}
-                  startTime={startTime}
-                />
-              ))}
-            </select>
+              onChange={setMainInstructorId}
+              options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+            />
           </div>
           <div className="space-y-1.5">
             <Label>Start time</Label>
@@ -311,29 +302,17 @@ export function ScheduleFromCorporateRequestDialog({
               );
             })}
             {availableForSupporting.length > 0 && (
-              <select
+              <SelectMenu
+                ariaLabel="Add supporting instructor"
                 value=""
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v)
-                    setSupportingInstructorIds((prev) => [...prev, v]);
-                }}
-                className="flex h-9 rounded-lg border border-border bg-card px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <option value="">
-                  {supportingInstructorIds.length === 0
-                    ? "+ Add supporting instructor"
-                    : "+ Add another"}
-                </option>
-                {availableForSupporting.map((i) => (
-                  <InstructorOption
-                    key={i.id}
-                    instructor={i}
-                    onLeave={onLeave}
-                    startTime={startTime}
-                  />
-                ))}
-              </select>
+                onChange={(v) => setSupportingInstructorIds((prev) => [...prev, v])}
+                className="w-auto"
+                size="sm"
+                placeholder={
+                  supportingInstructorIds.length === 0 ? "+ Add supporting instructor" : "+ Add another"
+                }
+                options={availableForSupporting.map((i) => instructorOption(i, onLeave, startTime))}
+              />
             )}
             {supportingInstructorIds.length === 0 &&
               availableForSupporting.length === 0 && (

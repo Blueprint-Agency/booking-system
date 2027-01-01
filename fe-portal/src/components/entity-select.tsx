@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Button, Input, Select } from "@/components/ui";
+import { Button, Input, namedOptions, SelectMenu } from "@/components/ui";
 import type { Entity } from "@/lib/entities";
 
 const NEW_ENTITY = "__new__";
@@ -10,8 +10,8 @@ const NEW_ENTITY = "__new__";
  * Pilates from the form that needs it without leaving. `onCreate` makes the
  * Entity (and says why if it cannot, by throwing a sentence); the new one is
  * chosen as soon as it exists. Shared by the Class Type editor and the package
- * forms (`components/packages/entity-picker.tsx`). `placeholder` is the
- * disabled first option shown while nothing is chosen.
+ * forms (`components/packages/entity-picker.tsx`). `placeholder` is
+ * what shows while nothing is chosen.
  */
 export function EntitySelect({
   id,
@@ -53,27 +53,21 @@ export function EntitySelect({
 
   return (
     <div className="space-y-2">
-      <Select
+      <SelectMenu
         id={id}
         value={naming ? NEW_ENTITY : value}
         disabled={disabled}
-        onChange={(e) => {
-          if (e.target.value === NEW_ENTITY) {
+        onChange={(next) => {
+          if (next === NEW_ENTITY) {
             setNaming(true);
             return;
           }
           setNaming(false);
-          onChange(e.target.value);
+          onChange(next);
         }}
-      >
-        {!value && !naming && <option value="">{placeholder ?? "Choose an entity"}</option>}
-        {entities.map((e) => (
-          <option key={e.id} value={e.id}>
-            {e.name}
-          </option>
-        ))}
-        <option value={NEW_ENTITY}>+ New entity…</option>
-      </Select>
+        placeholder={placeholder ?? "Choose an entity"}
+        options={[...namedOptions(entities), { value: NEW_ENTITY, label: "+ New entity…" }]}
+      />
       {naming && (
         <div className="space-y-1.5">
           <div className="flex gap-2">

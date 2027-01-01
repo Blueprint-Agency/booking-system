@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label, LoadFailure } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
@@ -23,7 +23,7 @@ import { withClashConfirm } from "@/lib/time-clash";
 import { PayInput } from "@/components/schedule/pay-input";
 import { payOrNull, payProblem } from "@/lib/pay";
 import {
-  InstructorOption,
+  instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import {
@@ -385,27 +385,17 @@ export function ScheduleFromRequestDialog({
           <>
           <div className="space-y-1.5">
             <Label htmlFor="pt-instructor">Instructor</Label>
-            <select
+            <SelectMenu
               id="pt-instructor"
               value={instructorId}
               disabled={refLoading}
               aria-required
-              onChange={(e) => {
-                setInstructorId(e.target.value);
+              onChange={(id) => {
+                setInstructorId(id);
                 setErr(null);
               }}
-              className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm disabled:opacity-50"
-            >
-              <option value="">Select…</option>
-              {instructors.map((i) => (
-                <InstructorOption
-                  key={i.id}
-                  instructor={i}
-                  onLeave={onLeave}
-                  startTime={startTime}
-                />
-              ))}
-            </select>
+              options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+            />
             {currentRequest.bound_instructor && (
               <p
                 className={`text-xs ${boundInstructorArchived ? "text-warning-ink" : "text-muted"}`}
@@ -433,35 +423,24 @@ export function ScheduleFromRequestDialog({
           </>
           )}
           <div className="space-y-1.5">
-            <Label>Location</Label>
-            <select
+            <Label htmlFor="pt-location">Location</Label>
+            <SelectMenu
+              id="pt-location"
               value={locationId}
-              onChange={(e) => setLocationId(e.target.value)}
-              className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
-            >
-              <option value="">Select…</option>
-              {activeLocations.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
+              onChange={setLocationId}
+              options={namedOptions(activeLocations)}
+            />
           </div>
           <div className="space-y-1.5">
-            <Label>Room</Label>
-            <select
+            <Label htmlFor="pt-room">Room</Label>
+            <SelectMenu
+              id="pt-room"
               value={roomId}
               disabled={refLoading || !locationId}
-              onChange={(e) => setRoomId(e.target.value)}
-              className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm disabled:opacity-50"
-            >
-              <option value="">{locationId ? "Select room…" : "Pick a location first"}</option>
-              {roomsForLocation.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
+              onChange={setRoomId}
+              placeholder={locationId ? "Select room…" : "Pick a location first"}
+              options={namedOptions(roomsForLocation)}
+            />
           </div>
         </div>
         {refFailed && (

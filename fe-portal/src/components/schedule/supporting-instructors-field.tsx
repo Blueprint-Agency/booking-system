@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useMemo } from "react";
-import { Label, Select } from "@/components/ui";
+import { Label, SelectMenu } from "@/components/ui";
 import { PayInput } from "@/components/schedule/pay-input";
-import { InstructorOption, type InstructorLeave } from "@/components/schedule/instructor-leave";
+import { instructorOption, type InstructorLeave } from "@/components/schedule/instructor-leave";
 import type { CatalogInstructor } from "@/lib/catalog";
 
 /**
@@ -80,38 +80,24 @@ export function SupportingInstructorsField({
           const name = picked?.name ?? "Unknown";
           return (
             <div key={s.instructorId} className="grid gap-4 sm:grid-cols-2">
-              <Select
+              <SelectMenu
                 value={s.instructorId}
-                aria-label={`Supporting instructor ${idx + 1}`}
+                ariaLabel={`Supporting instructor ${idx + 1}`}
                 disabled={disabled || saving}
-                onChange={(e) =>
+                onChange={(instructorId) =>
                   onChange(
                     value.map((row) =>
-                      row.instructorId === s.instructorId
-                        ? { ...row, instructorId: e.target.value }
-                        : row,
+                      row.instructorId === s.instructorId ? { ...row, instructorId } : row,
                     ),
                   )
                 }
-              >
-                {picked ? (
-                  <InstructorOption
-                    instructor={picked}
-                    onLeave={onLeave}
-                    startTime={startTime}
-                  />
-                ) : (
-                  <option value={s.instructorId}>{name}</option>
-                )}
-                {available.map((i) => (
-                  <InstructorOption
-                    key={i.id}
-                    instructor={i}
-                    onLeave={onLeave}
-                    startTime={startTime}
-                  />
-                ))}
-              </Select>
+                options={[
+                  picked
+                    ? instructorOption(picked, onLeave, startTime)
+                    : { value: s.instructorId, label: name },
+                  ...available.map((i) => instructorOption(i, onLeave, startTime)),
+                ]}
+              />
               <div className="flex items-start gap-2">
                 <PayInput
                   // Blank leaves them Unpriced, priced later from Finance.
@@ -140,28 +126,14 @@ export function SupportingInstructorsField({
         })}
         {!disabled && available.length > 0 && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Select
+            <SelectMenu
               value=""
-              aria-label="Add supporting instructor"
+              ariaLabel="Add supporting instructor"
               disabled={saving}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v) onChange([...value, { instructorId: v, pay: "" }]);
-              }}
-              className="text-muted"
-            >
-              <option value="">
-                {value.length === 0 ? "+ Add supporting instructor" : "+ Add another"}
-              </option>
-              {available.map((i) => (
-                <InstructorOption
-                  key={i.id}
-                  instructor={i}
-                  onLeave={onLeave}
-                  startTime={startTime}
-                />
-              ))}
-            </Select>
+              onChange={(instructorId) => onChange([...value, { instructorId, pay: "" }])}
+              placeholder={value.length === 0 ? "+ Add supporting instructor" : "+ Add another"}
+              options={available.map((i) => instructorOption(i, onLeave, startTime))}
+            />
           </div>
         )}
         {value.length === 0 && available.length === 0 && (

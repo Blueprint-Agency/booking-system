@@ -3,7 +3,7 @@ import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@/components/ui/link";
 import { redirect } from "next/navigation";
 import { Ban, Loader2, Save } from "lucide-react";
-import { Badge, Button, Dialog, DialogFooter, Input, Label, LoadFailure } from "@/components/ui";
+import { Badge, Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { SeriesPanel } from "@/components/schedule/series-panel";
@@ -33,7 +33,7 @@ import {
   type SupportingRow,
 } from "@/components/schedule/supporting-instructors-field";
 import {
-  InstructorOption,
+  instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -430,42 +430,25 @@ function ClassEditor({
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="cls-type">Class type</Label>
-          <select
+          <SelectMenu
             id="cls-type"
             value={typed.classTypeId}
             disabled={locked || saving}
-            onChange={(e) => setClassTypeId(e.target.value)}
-            className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          >
-            <option value="">Select…</option>
-            {classTypes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            onChange={setClassTypeId}
+            options={namedOptions(classTypes)}
+          />
         </div>
         {/* Empty right column on a wide screen; a blank gap on a phone. */}
         <div className="hidden sm:block" />
         <div className="space-y-1.5">
           <Label htmlFor="cls-main-ins">Main instructor</Label>
-          <select
+          <SelectMenu
             id="cls-main-ins"
             value={mainInstructorId}
             disabled={disabled || saving}
-            onChange={(e) => setMainInstructorId(e.target.value)}
-            className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          >
-            <option value="">Select…</option>
-            {instructors.map((i) => (
-              <InstructorOption
-                key={i.id}
-                instructor={i}
-                onLeave={onLeave}
-                startTime={startTime}
-              />
-            ))}
-          </select>
+            onChange={setMainInstructorId}
+            options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+          />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="cls-main-pay">Main instructor pay (S$)</Label>
@@ -866,42 +849,34 @@ function PtEditor({
           <>
             <div className="space-y-1.5">
               <Label htmlFor="pt-type">Format</Label>
-              <select
+              <SelectMenu
                 id="pt-type"
                 value={sessionType}
                 disabled={disabled || saving}
-                onChange={(e) => setSessionType(e.target.value as "1on1" | "2on1")}
-                className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-              >
-                {/* A started 2-on-1 can't be changed to 1-on-1: the backend refuses it as it does a cancel. */}
-                <option value="1on1" disabled={data.session_type === "2on1" && !canCancelSession(data)}>
-                  1-on-1
-                </option>
-                <option value="2on1">2-on-1</option>
-              </select>
+                onChange={(v) => setSessionType(v as "1on1" | "2on1")}
+                options={[
+                  // A started 2-on-1 can't be changed to 1-on-1: the backend refuses it as it does a cancel.
+                  {
+                    value: "1on1",
+                    label: "1-on-1",
+                    disabled: data.session_type === "2on1" && !canCancelSession(data),
+                  },
+                  { value: "2on1", label: "2-on-1" },
+                ]}
+              />
             </div>
             <div className="hidden sm:block" />
           </>
         )}
         <div className="space-y-1.5">
           <Label htmlFor="pt-main-ins">Main instructor</Label>
-          <select
+          <SelectMenu
             id="pt-main-ins"
             value={mainInstructorId}
             disabled={disabled || saving}
-            onChange={(e) => setMainInstructorId(e.target.value)}
-            className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          >
-            <option value="">Select…</option>
-            {instructors.map((i) => (
-              <InstructorOption
-                key={i.id}
-                instructor={i}
-                onLeave={onLeave}
-                startTime={startTime}
-              />
-            ))}
-          </select>
+            onChange={setMainInstructorId}
+            options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+          />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="pt-main-pay">Main instructor pay (S$)</Label>
@@ -1293,23 +1268,13 @@ function CorporateEditor({
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="cor-main">Main instructor</Label>
-          <select
+          <SelectMenu
             id="cor-main"
             value={mainInstructorId}
             disabled={cancelled || saving}
-            onChange={(e) => setMainInstructorId(e.target.value)}
-            className="flex h-10 w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-          >
-            <option value="">Select…</option>
-            {instructors.map((i) => (
-              <InstructorOption
-                key={i.id}
-                instructor={i}
-                onLeave={onLeave}
-                startTime={startTime}
-              />
-            ))}
-          </select>
+            onChange={setMainInstructorId}
+            options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+          />
         </div>
         <div className="space-y-1.5">
           <Label>Supporting instructors</Label>
@@ -1339,29 +1304,18 @@ function CorporateEditor({
               );
             })}
             {!cancelled && availableForSupporting.length > 0 && (
-              <select
+              <SelectMenu
+                ariaLabel="Add supporting instructor"
                 value=""
                 disabled={saving}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v) setSupportingInstructorIds((prev) => [...prev, v]);
-                }}
-                className="flex h-9 rounded-lg border border-border bg-card px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
-              >
-                <option value="">
-                  {supportingInstructorIds.length === 0
-                    ? "+ Add supporting instructor"
-                    : "+ Add another"}
-                </option>
-                {availableForSupporting.map((i) => (
-                  <InstructorOption
-                    key={i.id}
-                    instructor={i}
-                    onLeave={onLeave}
-                    startTime={startTime}
-                  />
-                ))}
-              </select>
+                onChange={(v) => setSupportingInstructorIds((prev) => [...prev, v])}
+                className="w-auto"
+                size="sm"
+                placeholder={
+                  supportingInstructorIds.length === 0 ? "+ Add supporting instructor" : "+ Add another"
+                }
+                options={availableForSupporting.map((i) => instructorOption(i, onLeave, startTime))}
+              />
             )}
             {supportingInstructorIds.length === 0 && availableForSupporting.length === 0 && (
               <span className="text-xs text-muted">No additional instructors available.</span>

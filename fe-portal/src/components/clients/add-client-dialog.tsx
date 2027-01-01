@@ -4,7 +4,8 @@ import { Plus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import PhoneInput, { isValidPhoneNumber } from "react-phone-number-input";
 import "react-phone-number-input/style.css";
-import { Button, Dialog, DialogFooter, Input, Label, Select } from "@/components/ui";
+import { PhoneCountrySelect } from "@/components/clients/phone-country-select";
+import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
 import type { ClientGender } from "@/components/clients/edit-profile-dialog";
 import { useWorkspace } from "@/lib/workspace-context";
 import { addCustomerError } from "@/lib/add-customer";
@@ -143,25 +144,19 @@ export function AddClientDialog({
             value={phone}
             onChange={setPhone}
             inputComponent={Input}
+            countrySelectComponent={PhoneCountrySelect}
             className="flex items-center gap-2"
           />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="client-gender">Gender</Label>
-          <Select
+          <SelectMenu
             id="client-gender"
             value={gender}
-            onChange={(e) => setGender(e.target.value as Gender | "")}
-          >
-            <option value="" disabled>
-              Choose…
-            </option>
-            {GENDERS.map((g) => (
-              <option key={g.value} value={g.value}>
-                {g.label}
-              </option>
-            ))}
-          </Select>
+            onChange={(v) => setGender(v as Gender)}
+            placeholder="Choose…"
+            options={GENDERS}
+          />
         </div>
         <label className="flex items-start gap-2.5 rounded-lg border border-border bg-card px-3 py-2.5 text-sm">
           <input

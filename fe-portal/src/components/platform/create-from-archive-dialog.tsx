@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Dialog, DialogFooter, Input, Label, Select } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
 import type { Api } from "@/lib/api";
 import { canCreateStudio, createStudioProblem } from "@/lib/create-tenant-form";
 import {
@@ -222,14 +222,15 @@ export function CreateFromArchiveDialog({ api, onOpenChange, onCreated }: Create
 
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="archive-term">Term</Label>
-              <Select id="archive-term" value={termMonths} onChange={e => setTermMonths(e.target.value)}>
-                {TERM_MONTHS.map(months => (
-                  <option key={months} value={String(months)}>
-                    {months} months from today
-                  </option>
-                ))}
-                <option value="">No end date</option>
-              </Select>
+              <SelectMenu
+                id="archive-term"
+                value={termMonths}
+                onChange={setTermMonths}
+                options={[
+                  ...TERM_MONTHS.map(months => ({ value: String(months), label: `${months} months from today` })),
+                  { value: "", label: "No end date" },
+                ]}
+              />
               <p className="text-xs text-muted">
                 The studio opens when the restore finishes, and is suspended on the day its term ends.
               </p>

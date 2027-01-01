@@ -7,9 +7,10 @@ import {
   Badge,
   Button,
   LoadFailure,
+  namedOptions,
   Pagination,
   RadioGroup,
-  Select,
+  SelectMenu,
   Tabs,
   TabsList,
   TabsTrigger,
@@ -317,20 +318,18 @@ function ReviewRow({
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {primary === "map" && (
             <>
-              <Select
-                aria-label={`Location for ${item.location_name}`}
+              <SelectMenu
+                ariaLabel={`Location for ${item.location_name}`}
                 value={locationId}
                 disabled={busy}
-                onChange={(e) => setLocationId(e.target.value)}
-                className="h-9 w-auto min-w-48 py-1 sm:h-8"
-              >
-                <option value="">Choose a location…</option>
-                {options.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </Select>
+                onChange={setLocationId}
+                className="w-auto min-w-48"
+                size="sm"
+                triggerClassName="text-sm"
+                fitOptions
+                placeholder="Choose a location…"
+                options={namedOptions(options)}
+              />
               <Button size="sm" disabled={busy || !locationId} onClick={() => onMap(locationId)}>
                 Map location
               </Button>

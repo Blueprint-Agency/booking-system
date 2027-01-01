@@ -105,18 +105,11 @@
      larger sizes (the OTP digits' `text-lg`) are left alone. */
   @media (max-width: 767px) {
     input:not([type="checkbox"]):not([type="radio"]),
-    select,
     textarea {
       font-size: max(16px, 1em);
       --text-xs: max(16px, 0.75rem);
       --text-sm: max(16px, 0.875rem);
       --text-base: max(16px, 1rem);
-    }
-
-    /* A browser centres a select's text itself. At 16px the fields' own
-       vertical padding leaves it too short a box, and cuts the tails off. */
-    select {
-      padding-block: 0 !important;
     }
   }
 

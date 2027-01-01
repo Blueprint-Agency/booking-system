@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { Badge, Button, DEFAULT_PAGE_SIZE, Dialog, EmptyState, Input, Label, LoadFailure, Pagination, Select } from "@/components/ui";
+import { Badge, Button, DEFAULT_PAGE_SIZE, Dialog, EmptyState, Input, Label, LoadFailure, Pagination, SelectMenu } from "@/components/ui";
 import { fetchActiveLocations, type CatalogLocation } from "@/lib/catalog";
 import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
 import {
@@ -329,14 +329,14 @@ function Filter({
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="sm:w-auto sm:min-w-44">
-        <option value="">Any</option>
-        {options.map((o) => (
-          <option key={o.val} value={o.val}>
-            {o.label}
-          </option>
-        ))}
-      </Select>
+      <SelectMenu
+        id={id}
+        value={value}
+        onChange={onChange}
+        className="sm:w-auto sm:min-w-44"
+        fitOptions
+        options={[{ value: "", label: "Any" }, ...options.map((o) => ({ value: o.val, label: o.label }))]}
+      />
     </div>
   );
 }

@@ -12,6 +12,8 @@ import {
   DialogFooter,
   Input,
   Label,
+  namedOptions,
+  SelectMenu,
   Textarea,
   Tabs,
   TabsList,
@@ -554,35 +556,22 @@ function ClassTypeDialog({
 
         <div className="space-y-1.5">
           <Label htmlFor="ct-difficulty">Difficulty</Label>
-          <select
+          <SelectMenu
             id="ct-difficulty"
             value={difficulty}
-            onChange={(e) => setDifficulty(e.target.value as ClassTypeDifficulty)}
-            className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
-          >
-            {DIFFICULTY_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setDifficulty(v as ClassTypeDifficulty)}
+            options={DIFFICULTY_OPTIONS}
+          />
         </div>
 
         <div className="space-y-1.5">
           <Label htmlFor="ct-parent">Parent class</Label>
-          <select
+          <SelectMenu
             id="ct-parent"
             value={parentId}
-            onChange={(e) => setParentId(e.target.value)}
-            className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
-          >
-            <option value="">— None (top-level) —</option>
-            {parents.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+            onChange={setParentId}
+            options={[{ value: "", label: "None (top-level)" }, ...namedOptions(parents)]}
+          />
         </div>
 
         {/* Only a studio with Entities has anything to choose; one with a single Entity sees it read-only. */}
