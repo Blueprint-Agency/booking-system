@@ -36,6 +36,8 @@ const DAY_MS = 24 * HOUR_MS
 const SOON_MS = HOUR_MS
 /** The payment cannot be read as things stand. */
 const LATER_MS = 7 * DAY_MS
+/** The key was refused. Its permissions can be put right at Stripe, which tells us nothing, and asking costs one call. */
+const REFUSED_MS = DAY_MS
 
 type FeeReading =
   | { kind: 'fee'; sgd: string }
@@ -159,7 +161,7 @@ export async function captureStripeFees(
     if (reading.kind === 'refused') {
       // Every other payment would get the same answer, so none is asked for.
       result.refused = true
-      await write(tryAgainIn(LATER_MS), due!)
+      await write(tryAgainIn(REFUSED_MS), due!)
       logger.warn(
         { scope: 'stripe-fees', accountId: account.accountId },
         "Stripe refused the studio's key: its payment fees cannot be read",

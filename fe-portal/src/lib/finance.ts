@@ -125,13 +125,13 @@ export const UNATTRIBUTED = "unattributed";
 /**
  * The Entity filter value for rows filed under no Entity: workshops, merch,
  * extra pay, and sales whose package names none. A value, not the absence of a
- * filter, like UNATTRIBUTED. Staff read an Entity as a company.
+ * filter, like UNATTRIBUTED.
  */
 export const NO_ENTITY = "none";
-export const NO_ENTITY_LABEL = "No company";
+export const NO_ENTITY_LABEL = "No entity";
 
 /**
- * The company filter's options after "All companies": each live Entity, then
+ * The Entity filter's options after "All entities": each live Entity, then
  * the rows filed under none. Shown only for a studio with two or more
  * (`showEntityFilter`): with one it would narrow nothing.
  */
@@ -343,8 +343,18 @@ const toParams = (timezone: string, f: FinanceFilters) => ({
 });
 
 /** `timezone` is the studio's: the period's days become its midnights. */
-export function fetchFinance(api: Api, timezone: string, filters: FinanceFilters): Promise<FinanceResponse> {
-  return api.get<FinanceResponse>("/portal/admin/finance", toParams(timezone, filters));
+export async function fetchFinance(api: Api, timezone: string, filters: FinanceFilters): Promise<FinanceResponse> {
+  return withFigures(await api.get<FinanceResponse>("/portal/admin/finance", toParams(timezone, filters)));
+}
+
+/**
+ * The portal and the backend deploy apart. An answer from a backend of before
+ * these figures is no answer: the screen says it couldn't load, and never draws
+ * a figure that is not there.
+ */
+function withFigures<T extends MoneyFlow>(answer: T): T {
+  if (typeof answer.profit_sgd !== "number") throw new Error("Finance answered without its figures");
+  return answer;
 }
 
 /* -------------------------------- Overview -------------------------------- */
@@ -389,16 +399,16 @@ export interface FinanceOverview extends MoneyFlow {
  * the exception: it names the Entity the whole page is about, so the
  * summary follows it exactly as the table does.
  */
-export function fetchFinanceOverview(
+export async function fetchFinanceOverview(
   api: Api,
   timezone: string,
   range: DateRange,
   entity?: string,
 ): Promise<FinanceOverview> {
-  return api.get<FinanceOverview>("/portal/admin/finance/overview", {
+  return withFigures(await api.get<FinanceOverview>("/portal/admin/finance/overview", {
     ...rangeToParams(timezone, range),
     ...(entity ? { entity } : {}),
-  });
+  }));
 }
 
 /**

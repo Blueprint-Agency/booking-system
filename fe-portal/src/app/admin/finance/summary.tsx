@@ -4,7 +4,7 @@
  * Finance's first tab: the period as a statement, Revenue less Expenses, each
  * line of which opens the rows behind it, and the money that is not in it yet.
  *
- * It reads the period and the company and nothing else, and adds nothing up:
+ * It reads the period and the Entity and nothing else, and adds nothing up:
  * every figure arrives computed from one backend read
  * (be/src/services/finance/overview.ts), over the same rows Report lists.
  */

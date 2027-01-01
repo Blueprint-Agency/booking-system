@@ -58,7 +58,9 @@ export interface Paid {
  * Add-On bought with it), in order: the first payment pays the first row until
  * one of them runs out. Each row's shares add up to the row, and where the rows
  * add up to the payments each payment is handed out whole, to the cent. Its fee
- * goes with it, in the same proportion, and none of a fee is ever dropped.
+ * goes with it, in the same proportion. None of a fee is ever dropped: what the
+ * rows did not reach stays with the last one Stripe took anything of, so it is
+ * never on a row that did not go through Stripe.
  *
  * Where staff corrected an amount since, the rows no longer do. What is left of
  * the payments is then nobody's, and a row they do not reach goes with the last.
@@ -103,7 +105,7 @@ export function shareOut(
     if (owing > 0) add(last, owing)
     return row
   })
-  const end = rows.at(-1)
+  const end = rows.filter(r => r.shares.some(s => s.through === 'stripe')).at(-1) ?? rows.at(-1)
   for (const p of left) {
     if (!end) break
     if (p.fee !== null && p.fee > p.feeGiven) end.fee = (end.fee ?? 0) + p.fee - p.feeGiven

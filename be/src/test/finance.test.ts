@@ -1264,6 +1264,11 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     }
   })
 
+  test('FIN-149 the overview still answers the portal it is replacing, which reads members and classes unasked', async () => {
+    const o = (await overview(adminAtOne, PERIOD)) as Overview & { members: unknown; classes: unknown }
+    assert.deepEqual([o.members, o.classes], [{ active: 0, joined: 0 }, []])
+  })
+
   test('FIN-38 sales by Sale Category sum to the Gross tile for the same period', async () => {
     const o = await overview(adminAtOne, PERIOD)
     assert.deepEqual(o.sales_by_category, [

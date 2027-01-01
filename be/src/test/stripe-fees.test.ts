@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test'
 import { sql } from 'drizzle-orm'
 import Stripe from 'stripe'
 import { integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 import { cardPaid, checkoutWebhook } from './checkout-webhook'
 import type { StripeFake } from './stripe-fake'
+import { withEnv } from './with-env'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -20,6 +21,9 @@ const WEEK = 7 * DAY
  * account in the fake, so none of their payments reaches a call.
  */
 describe('Stripe Fee capture', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
+  // To seal the credentials FIN-150 saves.
+  withEnv({ PAYMENT_CREDENTIALS_KEY: randomBytes(32).toString('base64') })
+
   let harness!: TestApp
   let fake!: StripeFake
   let captureStripeFees!: typeof import('../services/billing/stripe-fees').captureStripeFees
@@ -275,7 +279,7 @@ describe('Stripe Fee capture', { skip: integrationTestsEnabled ? false : SKIP_RE
     ['gets the balance transaction back unexpanded', () => 'txn_unexpanded'],
   ]
   for (const [why, answer] of refusals) {
-    test(`FIN-136 a key that ${why} costs one call, and the studio's payments wait a week`, async () => {
+    test(`FIN-136 a key that ${why} costs one call, and the studio's payments wait a day`, async () => {
       const at = await studio()
       const intents = [await payment(at), await payment(at, { ago: DAY }), await payment(at, { ago: 2 * DAY })]
       for (const intent of intents) transactions.set(intent, answer())
@@ -285,14 +289,37 @@ describe('Stripe Fee capture', { skip: integrationTestsEnabled ? false : SKIP_RE
       await captureStripeFees(at.id, { batch: 2 })
 
       assert.equal(asked().length, 1)
-      for (const intent of intents) assert.deepEqual(await stored(at, intent), { fee: null, nextTry: start + WEEK })
+      for (const intent of intents) assert.deepEqual(await stored(at, intent), { fee: null, nextTry: start + DAY })
 
       // Permission given: the payments are read when their turn comes.
       for (const intent of intents) transactions.set(intent, { fee: 390, currency: 'sgd' })
-      standAt(start + WEEK)
+      standAt(start + DAY)
       assert.equal((await captureStripeFees(at.id)).recorded, 3)
     })
   }
+
+  test('FIN-150 saving the studio’s Stripe credentials has its missing fees asked for at once, and no other studio’s', async () => {
+    const at = await studio()
+    const other = await studio()
+    const [mine, done, theirs] = [await payment(at), await payment(at, { ago: DAY }), await payment(other)]
+    transactions.set(done, { fee: 390, currency: 'sgd' })
+    for (const intent of [mine, theirs]) {
+      transactions.set(intent, new Stripe.errors.StripePermissionError({ type: 'invalid_request_error', message: 'insufficient permissions', statusCode: 403 }))
+    }
+    const start = standAt(Date.now())
+    await harness.db.execute(sql`UPDATE stripe_payments SET fee_sgd = 3.9 WHERE payment_intent_id = ${done}`)
+    for (const one of [at, other]) assert.equal((await captureStripeFees(one.id)).refused, true)
+    assert.equal((await stored(at, mine)).nextTry, start + DAY)
+
+    await credentials.saveProviderCredentials(at.id, { accountId: at.accountId, secretKey: 'sk_test_fees_new', webhookSecret: 'whsec_fees_new' })
+    assert.deepEqual(await stored(at, mine), { fee: null, nextTry: null })
+    assert.deepEqual(await stored(at, done), { fee: '3.90', nextTry: null })
+    assert.equal((await stored(other, theirs)).nextTry, start + DAY)
+
+    transactions.set(mine, { fee: 120, currency: 'sgd' })
+    assert.equal((await captureStripeFees(at.id)).recorded, 1)
+    assert.equal((await stored(at, mine)).fee, '1.20')
+  })
 
   test('FIN-136 a payment Stripe does not know puts back only itself', async () => {
     const at = await studio()

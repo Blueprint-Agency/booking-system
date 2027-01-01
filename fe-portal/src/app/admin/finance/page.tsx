@@ -36,7 +36,7 @@ import { CARD, Summary } from "./summary";
  * Finance: what the period earned, as a statement, and every sale, refund and
  * session's pay in it, as one list (be/docs/adr/0018-finance-is-a-summary-and-a-report.md).
  *
- * The period and the company are what both tabs are about, and sit above them.
+ * The period and the Entity are what both tabs are about, and sit above them.
  * What narrows the list is on its own tab, where no headline is in sight for it
  * to seem to change.
  */
@@ -173,11 +173,11 @@ function FinanceScreen() {
         {showEntityFilter(entities) && (
           <div className="min-w-32 flex-1 md:flex-none">
             <FilterSelect
-              label="Company"
+              label="Entity"
               value={entity}
               onChange={setEntity}
               rest={ALL_ENTITIES}
-              options={[{ value: ALL_ENTITIES, label: "All companies" }, ...entityFilterOptions(entities)]}
+              options={[{ value: ALL_ENTITIES, label: "All entities" }, ...entityFilterOptions(entities)]}
             />
           </div>
         )}
@@ -194,7 +194,7 @@ function FinanceScreen() {
       </div>
 
       {entitiesStatus === "failed" && (
-        <LoadFailure what="the companies" variant="inline" detail="Showing all of them." onRetry={reloadEntities} className="mb-4" />
+        <LoadFailure what="the entities" variant="inline" detail="Showing all of them." onRetry={reloadEntities} className="mb-4" />
       )}
 
       <div {...tabPanelProps("finance", tab)}>

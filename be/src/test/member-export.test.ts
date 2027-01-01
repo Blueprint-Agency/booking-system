@@ -160,6 +160,19 @@ describe('member export', { skip: integrationTestsEnabled ? false : SKIP_REASON 
     assert.ok(!ids.includes(atTheOtherStudio.id), 'the same person’s Receipt at another studio is in the export')
   })
 
+  test('FIN-139 the export leaves out what Stripe charged the studio, and keeps the rest of the payment', async () => {
+    await harness.db
+      .update(schema.stripePayments)
+      .set({ feeSgd: '3.90', feeNextTryAt: new Date() })
+      .where(eq(schema.stripePayments.clientId, member.clientId))
+    const payments = (await download(admin.headers)).rows.stripe_payments!
+    assert.ok(payments.length > 0)
+    for (const row of payments) {
+      assert.ok('amount_sgd' in row && 'payment_intent_id' in row)
+      assert.ok(!('fee_sgd' in row) && !('fee_next_try_at' in row), Object.keys(row).join())
+    }
+  })
+
   test('the export is recorded as a staff act on the member', async () => {
     await download(admin.headers)
     const [event] = await harness.db

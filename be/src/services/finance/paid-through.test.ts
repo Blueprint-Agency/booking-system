@@ -32,6 +32,9 @@ test('FIN-144 a fee goes with its payment, split as it is, and no cent of one is
   // Corrected down, even to nothing: Stripe kept it all the same.
   assert.deepEqual(feesOf(['5.00'], [{ ...card, amountSgd: '30.00', feeSgd: '1.00' }]), [[1, 0]])
   assert.deepEqual(feesOf(['0.00'], [{ ...card, amountSgd: '30.00', feeSgd: '1.00' }]), [[1, 0]])
+  // A plan and an Add-On corrected to nothing since: all of it on the plan, which Stripe took money for.
+  assert.deepEqual(feesOf(['300.00', '0.00'], [{ ...card, amountSgd: '360.00', feeSgd: '12.74' }]), [[12.74, 0], [null, 0]])
+  assert.deepEqual(feesOf(['20.00', '10.00'], [{ ...card, amountSgd: '25.00', feeSgd: '1.00' }, { ...paynow, amountSgd: '10.00' }]), [[0.8, 0], [0.2, 0]])
   // Not recorded is said once a payment, beside what is. A fee of nought is a fee.
   assert.deepEqual(feesOf(['10.00', '20.00'], [{ ...card, amountSgd: '30.00', feeSgd: null }]), [[null, 1], [null, 0]])
   assert.deepEqual(feesOf(['50.00'], [{ ...card, amountSgd: '20.00', feeSgd: '0.00' }, { ...card, amountSgd: '30.00' }]), [[0, 1]])

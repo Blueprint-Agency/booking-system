@@ -41,6 +41,8 @@ const REFUND_LOCATION_MONTH = span(900, 930)
 const PAID_THROUGH_MONTH = span(1000, 1030)
 const FEES_MONTH = span(1100, 1130)
 const EXPORT_MONTH = span(1200, 1230)
+const CORRECTED_FEE_MONTH = span(1300, 1330)
+const RETURNED_FEE_MONTH = span(1400, 1430)
 
 type Line = {
   kind: string
@@ -706,7 +708,7 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     const sale = await plan(kai, at(206), '200.00', { purchaseId: partPaid })
 
     const l = await ledger(PART_PAID_MONTH)
-    assert.equal(rowsOf(l, returned).length, 0, 'the money went back before the sale existed: it was never revenue')
+    assert.deepEqual(rowsOf(l, returned).map(r => [r.kind, r.paid_sgd]), [['fee', null]], 'the money went back before the sale existed: it was never revenue, only a fee')
     const row = only(l, sale, 'purchase')
     assert.equal(row.paid_sgd, 200)
     assert.equal(row.refunded, false, 'the sale itself was never refunded')
@@ -834,6 +836,49 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     // The fee is Stripe's, so it is all on that side.
     const through = async (side: string) => (await ledger({ ...FEES_MONTH, through: side })).stripe_fees_sgd
     assert.deepEqual([await through('stripe'), await through('not_stripe')], [19.52, 0])
+  })
+
+  test('FIN-144 a sale whose amount staff corrected down keeps the whole of its fee, and the rows through Stripe add up to the summary’s', async () => {
+    const gil = await member('corrected-fee')
+    const sold = await purchase(gil, 'class_package', '360.00', { status: 'paid', createdAt: at(1301) })
+    const planId = await plan(gil, at(1301), '300.00', { unlimited: true, addOn: '60.00', purchaseId: sold })
+    await payment(gil, sold, 'class_package', '360.00', at(1301), { method: 'card', fee: '12.74' })
+    await setAddOn(gil, planId, 0)
+    // And one corrected to nothing at all.
+    const nothing = await purchase(gil, 'class_package', '50.00', { status: 'paid', createdAt: at(1302) })
+    const free = await plan(gil, at(1302), '50.00', { purchaseId: nothing })
+    await payment(gil, nothing, 'class_package', '50.00', at(1302), { method: 'card', fee: '2.20' })
+    await harness.db.update(schema.clientPackages).set({ amountPaidSgd: '0.00' }).where(eq(schema.clientPackages.id, free))
+
+    const o = await overviewOf(CORRECTED_FEE_MONTH)
+    assert.equal(o.stripe_fees_sgd, 14.94)
+    const through = await ledger({ ...CORRECTED_FEE_MONTH, through: 'stripe' })
+    assert.equal(through.stripe_fees_sgd, o.stripe_fees_sgd, 'the line, and the rows it opens')
+    assert.equal(through.revenue_sgd, o.revenue_by_payment.stripe_sgd)
+    assert.equal(only(through, planId, 'purchase').stripe_fee_sgd, 12.74)
+    assert.equal(only(through, free, 'purchase').stripe_fee_sgd, 2.2)
+  })
+
+  test('FIN-144 a payment given back before its sale settled is counted as missing a fee until one is recorded', async () => {
+    const hal = await member('returned-fee')
+    const sold = await purchase(hal, 'class_package', '90.00', { status: 'paid', createdAt: at(1401), settledAt: at(1405) })
+    const back = await payment(hal, sold, 'class_package', '40.00', at(1401), { method: 'card', refundedAt: at(1403) })
+    // Taken by the studio itself: no fee, and none missing.
+    await payment(hal, sold, 'class_package', '40.00', at(1402), { provider: 'paynow', method: 'paynow', refundedAt: at(1403) })
+    await payment(hal, sold, 'class_package', '90.00', at(1405), { provider: 'manual', method: 'cash' })
+    await plan(hal, at(1405), '90.00', { purchaseId: sold })
+
+    const figures = async () => {
+      const [o, l] = [await overviewOf(RETURNED_FEE_MONTH), await ledger({ ...RETURNED_FEE_MONTH, through: 'stripe' })]
+      assert.deepEqual([l.stripe_fees_sgd, l.stripe_fees_missing], [o.stripe_fees_sgd, o.stripe_fees_missing])
+      return [o.stripe_fees_sgd, o.stripe_fees_missing, o.profit_sgd, l.rows.map(r => [r.kind, r.id])]
+    }
+    assert.deepEqual(await figures(), [0, 1, 90, [['fee', back]]])
+    const fee = async (sgd: string) => harness.db.update(schema.stripePayments).set({ feeSgd: sgd }).where(eq(schema.stripePayments.id, back))
+    await fee('1.86')
+    assert.deepEqual(await figures(), [1.86, 0, 88.14, [['fee', back]]])
+    await fee('0.00')
+    assert.deepEqual(await figures(), [0, 0, 90, []], 'Stripe charged nothing for it')
   })
 
   test('FIN-146 the export has each sale’s receipt number, how much went through Stripe, its fee and who added it', async () => {

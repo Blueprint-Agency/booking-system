@@ -750,10 +750,10 @@ describe('Finance by Entity over HTTP', { skip: integrationTestsEnabled ? false 
     assert.equal(pilates.totals.instructor_pay_sgd, 115)
   })
 
-  test('FIN-66 the CSV has the Entity, as Company, after Location, and holds exactly the filtered screen rows', async () => {
+  test('FIN-66 the CSV has an Entity column after Location, and holds exactly the filtered screen rows', async () => {
     const plain = await csv(admin, PERIOD)
-    assert.ok(plain.columns.includes('Company'))
-    assert.equal(plain.columns.indexOf('Company'), plain.columns.indexOf('Location') + 1)
+    assert.ok(plain.columns.includes('Entity'))
+    assert.equal(plain.columns.indexOf('Entity'), plain.columns.indexOf('Location') + 1)
     for (const filter of [{}, { entity: entity.yoga }, { entity: entity.pilates }, { entity: 'none' }] as Record<string, string>[]) {
       const query = { ...PERIOD, ...filter }
       const screen = await ledger(admin, query)
@@ -761,11 +761,11 @@ describe('Finance by Entity over HTTP', { skip: integrationTestsEnabled ? false 
       assert.equal(file.lines.length, screen.rows.length, JSON.stringify(filter))
       screen.rows.forEach((r, i) => {
         assert.equal(file.lines[i]!.Customer || file.lines[i]!['Conducted by'], r.user_name ?? '')
-        assert.equal(file.lines[i]!.Company, r.entity_name ?? 'No company')
+        assert.equal(file.lines[i]!.Entity, r.entity_name ?? 'No entity')
       })
     }
     const none = await csv(admin, { ...PERIOD, entity: 'none' })
-    assert.ok(none.lines.every(line => line.Company === 'No company'))
+    assert.ok(none.lines.every(line => line.Entity === 'No entity'))
   })
 
   test('FIN-67 moving a package to another Entity re-files its past sales', async () => {

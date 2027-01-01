@@ -310,7 +310,8 @@ async function reversedRefundRows(tenantId: string, filter: FinanceFilter) {
  * What Stripe kept of payments that went back before their sale settled: one
  * card of a part payment refunded, a Purchase abandoned. They are in no sale and
  * no Refund (`refundOfRevenue`), and Stripe keeps its fee all the same, so each
- * is a row of its own on the day it was paid. Only where the fee is recorded.
+ * is a row of its own on the day it was paid: with its fee, or saying that it is
+ * not recorded. One Stripe charged nothing for is no row.
  */
 async function feesWithNoSale(tenantId: string, filter: FinanceFilter) {
   return db
@@ -327,8 +328,9 @@ async function feesWithNoSale(tenantId: string, filter: FinanceFilter) {
     .where(
       and(
         eq(stripePayments.tenantId, tenantId),
+        eq(stripePayments.provider, 'stripe'),
         sql`${stripePayments.status} = 'refunded'`,
-        gt(stripePayments.feeSgd, '0'),
+        or(isNull(stripePayments.feeSgd), gt(stripePayments.feeSgd, '0')),
         or(
           inArray(purchases.status, ['open', 'abandoned']),
           and(isNotNull(purchases.settledAt), lt(stripePayments.refundedAt, purchases.settledAt)),
@@ -1122,7 +1124,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       occurredAt: r.createdAt,
       variant: nameOf(r.purchaseId),
       party: r.clientName,
-      stripeFee: { sgd: Number(r.feeSgd), missing: 0 },
+      stripeFee: feeOf({ through: 'stripe', method: null, feeSgd: r.feeSgd }),
     })
   }
 

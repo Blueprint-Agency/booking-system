@@ -35,6 +35,13 @@ const onSide: Record<LedgerSide, (r: FinanceLine) => boolean> = {
   pay: isPay,
 }
 
+/**
+ * Stripe kept something of it, recorded or not. A row can have a fee and no
+ * amount (a sale corrected to nothing, a payment given back before its sale),
+ * and is among what went through Stripe, or the fees would not add up.
+ */
+const hasFee = (r: FinanceLine) => r.stripe_fee_sgd !== null || r.stripe_fees_missing > 0
+
 /** Case-insensitive, over the person and what the row was for ("Bundle of 10", a class's name, what a Refund was of). */
 const says = (needle: string) => (r: FinanceLine) =>
   [r.user_name, r.variant, r.refund_of].some(text => text?.toLowerCase().includes(needle))
@@ -64,7 +71,7 @@ export async function getLedger(
       (!side || onSide[side](r)) &&
       (!category || saleCategoryOf(r) === category) &&
       (!needle || says(needle)(r)) &&
-      (!through || sharesPaid(r, { through, methods }).length > 0 || (through === 'stripe' && r.kind === 'fee' && !methods)),
+      (!through || sharesPaid(r, { through, methods }).length > 0 || (through === 'stripe' && !methods && hasFee(r))),
   )
   return summarizeLines(sort ? sortLines(rows, sort) : rows)
 }

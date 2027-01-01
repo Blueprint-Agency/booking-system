@@ -50,8 +50,7 @@ export function financeCsv(
     ['Item', itemOf],
     ['Type', typeLabel],
     ['Location', r => (r.unattributed ? 'No location' : r.location_name)],
-    // What the portal calls an Entity.
-    ['Company', r => r.entity_name ?? 'No company'],
+    ['Entity', r => r.entity_name ?? 'No entity'],
     ['Paid with', r => r.method_label],
     ['Amount through Stripe', r => through(r, 'stripe')],
     ['Amount not through Stripe', r => through(r, 'not_stripe')],

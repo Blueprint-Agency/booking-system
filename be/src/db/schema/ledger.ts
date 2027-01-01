@@ -409,7 +409,7 @@ export const stripePayments = pgTable(
     feeSgd: numeric('fee_sgd', { precision: 10, scale: 2 }),
     /** When to ask Stripe for the fee again. Null on one not asked for yet. */
     feeNextTryAt: timestamp('fee_next_try_at', { withTimezone: true }),
-    refundedAt:timestamp('refunded_at', { withTimezone: true }),
+    refundedAt: timestamp('refunded_at', { withTimezone: true }),
     /**
      * When the portal asked the provider to return this payment.
      *

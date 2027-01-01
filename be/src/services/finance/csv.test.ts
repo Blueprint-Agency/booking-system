@@ -58,14 +58,14 @@ const cells = (csv: string) => {
   const [header, row] = lines(csv)
   assert.strictEqual(
     header,
-    'Date,Time,Receipt no.,Customer,Item,Type,Location,Company,Paid with,Amount through Stripe,Amount not through Stripe,List price,Discount,Promo code,Amount,Stripe fee,Conducted by,Added by,Refunded,Free',
+    'Date,Time,Receipt no.,Customer,Item,Type,Location,Entity,Paid with,Amount through Stripe,Amount not through Stripe,List price,Discount,Promo code,Amount,Stripe fee,Conducted by,Added by,Refunded,Free',
   )
   // The quoted fields are one cell each, so the figures still land in the right
   // places: check those rather than counting commas.
-  assert.ok(row?.endsWith(',"Tan, Wei Ming","10-Class Pack, 6 months",Credit,No location,No company,,0,270,300,30,,270,,,,,'), row)
+  assert.ok(row?.endsWith(',"Tan, Wei Ming","10-Class Pack, 6 months",Credit,No location,No entity,,0,270,300,30,,270,,,,,'), row)
 }
 
-// -- the Company column names the Entity, or says "No company" -------
+// -- the Entity column names the Entity, or says "No entity" -------
 {
   const body = cells(
     financeCsv(
@@ -75,7 +75,7 @@ const cells = (csv: string) => {
       ]),
     ),
   )
-  assert.deepStrictEqual(body.map(l => [l.Type, l.Company]), [['Credit', 'Pilates'], ['Merch', 'No company']])
+  assert.deepStrictEqual(body.map(l => [l.Type, l.Entity]), [['Credit', 'Pilates'], ['Merch', 'No entity']])
 }
 
 // -- who conducted each: a sale's own, and on pay the instructor ---

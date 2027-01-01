@@ -135,7 +135,7 @@ export function Report({
   });
   const { read: processors, retry: retryProcessors } = useProcessors();
 
-  // What a reading answers. Another period or company starts over; another
+  // What a reading answers. Another period or Entity starts over; another
   // filter or order leaves the last list up, dimmed, until the new one is in.
   const period = `${JSON.stringify(range)}|${entity}`;
   const asked = `${period}|${JSON.stringify(filter)}|${sort.by}|${sort.down}`;
@@ -550,7 +550,7 @@ function Details({
     ["Type", typeOf(row)],
     ["Time", time],
     ["Location", row.unattributed ? "No location" : row.location_name],
-    ["Company", row.entity_name ?? NO_ENTITY_LABEL],
+    ["Entity", row.entity_name ?? NO_ENTITY_LABEL],
     [
       "Receipt",
       row.receipt && (

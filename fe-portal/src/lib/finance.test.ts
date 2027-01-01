@@ -24,7 +24,7 @@ function spyApi(seen: { path?: string; query?: unknown; body?: unknown }): Api {
     get: async (path: string, query?: unknown) => {
       seen.path = path;
       seen.query = query;
-      return {};
+      return { profit_sgd: 0 };
     },
     patch: async (path: string, body?: unknown) => {
       seen.path = path;
@@ -90,6 +90,12 @@ test("the Unattributed bucket is sent as a value", async () => {
   const seen: { query?: unknown } = {};
   await fetchFinance(spyApi(seen), SG, { location: UNATTRIBUTED, range: null });
   assert.strictEqual((seen.query as { location?: string }).location, UNATTRIBUTED);
+});
+
+test("FIN-149 an answer from a backend of before these figures is a failed read, never figures that are not there", async () => {
+  const old = { get: async () => ({ rows: [], totals: { net_sgd: 10 }, in_sgd: 10, out_sgd: 0, members: { active: 1, joined: 0 }, classes: [] }) } as unknown as Api;
+  await assert.rejects(fetchFinance(old, SG, { range: null }), /without its figures/);
+  await assert.rejects(fetchFinanceOverview(old, SG, null), /without its figures/);
 });
 
 test("FIN-130 through Stripe or not is sent beside the method, and a blank one is omitted", async () => {
@@ -164,7 +170,7 @@ test("FIN-78 the CSV is saved as the bytes the backend sent, its byte-order mark
   });
 });
 
-test("FIN-65 the company filter offers each Entity and the rows filed under none", () => {
+test("FIN-65 the Entity filter offers each Entity and the rows filed under none", () => {
   const entities = [
     { id: "e-1", name: "Yoga" },
     { id: "e-2", name: "Pilates" },
@@ -172,7 +178,7 @@ test("FIN-65 the company filter offers each Entity and the rows filed under none
   assert.deepStrictEqual(entityFilterOptions(entities), [
     { value: "e-1", label: "Yoga" },
     { value: "e-2", label: "Pilates" },
-    { value: NO_ENTITY, label: "No company" },
+    { value: NO_ENTITY, label: "No entity" },
   ]);
 });
 

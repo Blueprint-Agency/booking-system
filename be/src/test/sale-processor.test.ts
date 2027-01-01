@@ -229,7 +229,7 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
       const who = await member()
       for (const missing of [{}, { processed_by: null }]) {
         const { body } = await refused(sell(who, what, missing), 400, 'processed_by_required')
-        assert.match(body.message, /^Choose who conducted this sale\..* reload the page/, what[0])
+        assert.equal(body.message, 'Choose who conducted this sale. If the form does not ask, reload the page and try again.', what[0])
       }
       const recorded = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.clientId, who.clientId))
       assert.deepEqual(recorded, [], what[0])

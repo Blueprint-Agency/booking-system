@@ -37,7 +37,10 @@ export async function exportMember(input: {
     const found = await db.execute<Record<string, unknown>>(
       sql`SELECT * FROM ${sql.identifier(entry.table)} WHERE tenant_id = ${tenantId} AND ${entry.where(key)}`,
     )
-    rows[entry.table] = [...found]
+    const studioOnly = new Set(entry.studioOnly)
+    rows[entry.table] = studioOnly.size
+      ? found.map(row => Object.fromEntries(Object.entries(row).filter(([column]) => !studioOnly.has(column))))
+      : [...found]
     counts[entry.table] = found.length
   }
 

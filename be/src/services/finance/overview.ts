@@ -73,6 +73,14 @@ interface FinanceOverview extends MoneyFlow {
   sales_count: number
   sales_by_category: CategorySales[]
   by_instructor: FinanceInstructorTotal[]
+  /**
+   * Nothing: Finance no longer says either. Sent because the portal before the
+   * two-tab Finance reads both without asking whether they are there, and it is
+   * the one being served while this build goes out. Remove both once that
+   * portal is no longer live (the release after January 2027's).
+   */
+  members: { active: 0; joined: 0 }
+  classes: []
 }
 
 export function salesByCategory(rows: readonly FinanceLine[]): CategorySales[] {
@@ -123,5 +131,7 @@ export async function getFinanceOverview(tenantId: string, filter: FinanceFilter
     sales_count: sales.reduce((n, c) => n + c.count, 0),
     sales_by_category: sales,
     by_instructor: finance.instructor_totals,
+    members: { active: 0, joined: 0 },
+    classes: [],
   }
 }

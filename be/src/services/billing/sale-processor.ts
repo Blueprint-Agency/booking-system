@@ -157,7 +157,7 @@ export async function chosenProcessor(
 ): Promise<ProcessorColumns> {
   if (!chosen) {
     throw new BadRequestError('processed_by_required', {
-      message: 'Choose who conducted this sale.If the form does not ask, reload the page and try again.',
+      message: 'Choose who conducted this sale. If the form does not ask, reload the page and try again.',
     })
   }
   if (chosen === CUSTOMER) return { processedBy: 'customer', processedByStaffId: null }
