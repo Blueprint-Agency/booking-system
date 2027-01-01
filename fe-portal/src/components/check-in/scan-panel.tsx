@@ -46,8 +46,8 @@ const TONE: Record<Banner["tone"], { box: string; icon: typeof Info }> = {
 /** The button both pages open it with. */
 export function ScanButton({ onClick, ref }: { onClick: () => void; ref?: Ref<HTMLButtonElement> }) {
   return (
-    <Button ref={ref} type="button" className="h-[44px] px-4 text-[14px] font-semibold" onClick={onClick} data-testid="scan-open">
-      <ScanLine aria-hidden className="h-[18px] w-[18px]" /> Scan
+    <Button ref={ref} type="button" onClick={onClick} data-testid="scan-open">
+      <ScanLine aria-hidden className="h-5 w-5 md:h-4 md:w-4" /> Scan
     </Button>
   );
 }
@@ -148,8 +148,8 @@ export function ScanPanel({
             <div key={banner.at} className={cn("flex gap-2.5 rounded-lg px-3.5 py-3 animate-fade-in", TONE[banner.tone].box)}>
               <Icon aria-hidden className="mt-0.5 h-5 w-5 shrink-0" />
               <div className="min-w-0 break-words">
-                <p className="text-[15px] font-semibold">{banner.title}</p>
-                <p className="text-sm text-ink/80">{banner.detail}</p>
+                <p className="text-sm font-semibold">{banner.title}</p>
+                <p className="text-xs text-ink/80">{banner.detail}</p>
                 {other &&
                   (pick?.has(sessionKey(other)) ? (
                     <button type="button" onClick={() => pick.show(sessionKey(other))} className={openClass}>
@@ -178,9 +178,9 @@ export function ScanPanel({
             spellCheck={false}
             enterKeyHint="go"
             maxLength={40}
-            className="h-[44px] min-w-0 flex-1 rounded-lg border-0 bg-paper px-3.5 text-[16px] uppercase text-ink placeholder:normal-case placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="h-11 min-w-0 flex-1 rounded-lg border-0 bg-paper px-3 text-sm uppercase md:h-10 text-ink placeholder:normal-case placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           />
-          <Button type="submit" variant="ghost" className="h-[44px] bg-accent/[0.08] px-4 font-semibold text-accent hover:bg-accent/[0.14]" disabled={scanning} data-testid="check-in-code-submit">
+          <Button type="submit" variant="quiet" disabled={scanning} data-testid="check-in-code-submit">
             {scanning && <Loader2 aria-hidden className="h-4 w-4 animate-spin" />}
             Mark
           </Button>

@@ -378,6 +378,20 @@ export function rowsUnder(table: AttendanceTable, filter: AttendanceFilter): Att
 /** How many rows a page of the list holds. */
 export const PAGE_SIZE = 10;
 
+/**
+ * Whether the list as it opens is every client there is, on one page: a phone
+ * then leaves out the search and the filters. Never while one of them is in use,
+ * nor while anyone is under Cancelled or Waitlist, who can be reached no other way.
+ */
+export function seenAtOnce(
+  table: Pick<AttendanceTable, "rows" | "cancelled">,
+  waiting: number,
+  chosen: AttendanceFilter,
+  query: string,
+): boolean {
+  return table.rows.length <= PAGE_SIZE && table.cancelled.length === 0 && waiting === 0 && chosen === "all" && query === "";
+}
+
 /** One page of a list, and the numbers of its first and last rows. Past the end it is the last page. */
 export function pageOf<T>(items: readonly T[], page: number): { items: T[]; page: number; pages: number; from: number; to: number } {
   const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));

@@ -24,7 +24,7 @@ export function CapacityFields({
   }
   return (
     <div className="rounded-lg border border-border bg-paper p-4">
-      <div className="mb-3 text-xs font-semibold uppercase tracking-wider text-muted">
+      <div className="mb-3 text-sm font-semibold text-ink">
         Capacity
       </div>
       <div className="grid grid-cols-3 gap-3 max-sm:items-end">
@@ -59,7 +59,7 @@ function Field({
   const id = useId();
   return (
     <div className="space-y-1">
-      <Label htmlFor={id} className="text-xs max-sm:block">
+      <Label htmlFor={id} className="max-sm:block">
         {label}
       </Label>
       <input

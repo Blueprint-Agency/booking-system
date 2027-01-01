@@ -129,7 +129,7 @@ export function PtSessionMembers({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  className="ml-auto h-10 text-error hover:text-error sm:h-8"
+                  className="ml-auto text-error hover:text-error"
                   onClick={() => remove(cl)}
                   disabled={busy !== null}
                   aria-label={`Remove ${cl.name}`}
@@ -193,7 +193,6 @@ export function PtSessionMembers({
               type="button"
               variant="secondary"
               size="sm"
-              className="h-10 sm:h-8"
               onClick={() => setAdding(true)}
               disabled={busy !== null}
             >

@@ -379,6 +379,38 @@ test('CHK-101 a client’s name opens their details: the status can be changed t
   await expect(panel).toHaveCount(0)
 })
 
+test('CHK-106 on a phone a class whose clients fit one page shows how many there are and Add; a longer one, or one with a waitlist, keeps Search and the filters', async ({
+  page,
+}) => {
+  const { classes } = studio()
+  await holdAdminSession(page, admin)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const search = page.getByRole('searchbox')
+  const filters = page.getByTestId('client-filters')
+  const open = async (id: string) => {
+    await page.goto(`${studio().urls.portal}/admin/schedule/class/${id}?tab=attendance`)
+    await expect(rows(page).first()).toBeVisible()
+  }
+
+  await open(classes.checkIn.id)
+  const shown = await rows(page).count()
+  await expect(page.getByTestId('client-list').getByText(`${shown} client${shown === 1 ? '' : 's'}`, { exact: true })).toBeVisible()
+  await expect(search).toBeHidden()
+  await expect(filters).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Add member' })).toBeVisible()
+  // A desktop has the room for them.
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(search).toBeVisible()
+  await expect(filters).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+
+  for (const id of [classes.attendance.id, classes.staffWaitlist.id]) {
+    await open(id)
+    await expect(search).toBeVisible()
+    await expect(filters).toBeVisible()
+  }
+})
+
 test('CHK-96 the class page opens on its details, the address names the tab, and an edit begun there is not lost by looking at the list', async ({
   page,
 }) => {

@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { pageOf } from "@/lib/attendance-table";
 
 const ARROW =
-  "flex h-[44px] w-[44px] items-center justify-center rounded-lg text-ink hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent aria-disabled:cursor-default aria-disabled:opacity-30 aria-disabled:hover:bg-transparent";
+  "flex h-11 w-11 items-center md:h-9 md:w-9 justify-center rounded-lg text-ink hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent aria-disabled:cursor-default aria-disabled:opacity-30 aria-disabled:hover:bg-transparent";
 
 /** "1–10 of 15" and the arrows either side, under a list of more than one page. */
 export function Pager({
@@ -43,7 +43,7 @@ export function Pager({
   return (
     <nav aria-label="Pages" className="flex items-center justify-center gap-2 border-t border-border px-4 py-2 @[640px]:justify-end" data-testid="client-pages">
       {arrow(page - 1, "Previous page", ChevronLeft)}
-      <span role="status" className="text-[14px] tabular-nums text-muted">
+      <span role="status" className="text-xs tabular-nums text-muted">
         {shown.from}–{shown.to} of {total}
       </span>
       {arrow(page + 1, "Next page", ChevronRight)}

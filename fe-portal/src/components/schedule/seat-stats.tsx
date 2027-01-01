@@ -18,9 +18,9 @@ export function Stat({
 }) {
   return (
     <div className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-soft">
-      <div className="text-xs font-medium uppercase tracking-wide text-muted">{label}</div>
+      <div className="text-xs text-muted">{label}</div>
       <div
-        className={`mt-1 whitespace-nowrap text-lg font-semibold tabular-nums ${
+        className={`mt-1 whitespace-nowrap text-title font-semibold tabular-nums ${
           tone === "warning" ? "text-warning-ink" : "text-ink"
         }`}
       >
@@ -69,7 +69,7 @@ export function SeatStats({ seats }: { seats: ClassSeats & Pick<ClassWaitlist, "
         tone={seats.attending > seats.attendance_capacity ? "warning" : "ink"}
       />
       <div className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-soft">
-        <div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">Seats</div>
+        <div className="mb-2 text-xs text-muted">Seats</div>
         <div className="space-y-2">
           <SeatLine label="Online" used={seats.online_used} capacity={seats.capacity_online} />
           <SeatLine label="Buffer" used={seats.buffer_used} capacity={seats.capacity_buffer} />

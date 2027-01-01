@@ -32,9 +32,6 @@ import {
   type StaffBookingPrompt,
 } from "@/lib/class-waitlist";
 
-/** Thumb-sized below `lg`. In px: the portal's rem is 14.4px, so `h-11` falls short of 44. */
-const TAP = "h-[44px] sm:h-[44px] lg:h-9";
-
 const hasStarted = (startsAt: string) => Date.now() >= new Date(startsAt).getTime();
 
 /**
@@ -70,13 +67,12 @@ function PackageChoice({
           disabled={busy}
           onChange={onChange}
           className="sm:w-auto sm:flex-1"
-          triggerClassName="min-h-[44px] sm:py-1 lg:min-h-9"
           options={payingPackageOptions(pick.options)}
         />
-        <Button type="button" size="sm" className={`${TAP} max-sm:flex-1`} disabled={busy} onClick={onBook}>
+        <Button type="button" size="sm" className="max-sm:flex-1" disabled={busy} onClick={onBook}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Book"}
         </Button>
-        <Button type="button" variant="ghost" size="sm" className={TAP} disabled={busy} onClick={onCancel}>
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
       </div>
@@ -266,8 +262,7 @@ export function AddMember({
     <Button
       ref={opener}
       type="button"
-      variant="ghost"
-      className="h-[44px] bg-accent/[0.08] px-4 text-[14px] font-semibold text-accent hover:bg-accent/[0.14]"
+      variant="quiet"
       aria-label="Add member"
       aria-expanded={open}
       onClick={() => {
@@ -286,7 +281,7 @@ export function AddMember({
     // the screen below it, so even a short page can scroll it to the top.
     <div
       ref={panel}
-      className="order-last min-w-0 basis-full scroll-mt-16 rounded-lg border border-border bg-card p-2 max-sm:min-h-[calc(100svh-4.5rem)]"
+      className="order-last min-w-0 basis-full scroll-mt-16 rounded-lg border border-border bg-card p-2 max-sm:min-h-[calc(100svh-var(--spacing)*18)]"
     >
       <div className="flex items-center gap-1">
         <div className="relative min-w-0 flex-1">
@@ -306,7 +301,7 @@ export function AddMember({
               // From the first letter and not the request a moment later, or the gap reads as no matches.
               setSearching(e.target.value.trim().length >= 2);
             }}
-            className="h-[44px] pl-9 lg:h-10"
+            className="pl-9"
             autoComplete="off"
             autoCorrect="off"
             enterKeyHint="search"
@@ -318,7 +313,7 @@ export function AddMember({
           type="button"
           variant="ghost"
           size="icon"
-          className="h-[44px] w-[44px] sm:h-[44px] sm:w-[44px] lg:h-10 lg:w-10"
+          className="md:h-10 md:w-10"
           onClick={close}
           aria-label="Close"
         >
@@ -339,7 +334,6 @@ export function AddMember({
                 <Button
                   type="button"
                   size="sm"
-                  className={TAP}
                   disabled={busyId !== null}
                   onClick={() => book(refusal.member, true, refusal.packageId)}
                 >
@@ -350,7 +344,6 @@ export function AddMember({
                 <Button
                   type="button"
                   size="sm"
-                  className={TAP}
                   variant={refusal.refusal.canOverbook ? "secondary" : "primary"}
                   disabled={busyId !== null}
                   onClick={() => waitlist(refusal.member)}
@@ -359,12 +352,12 @@ export function AddMember({
                 </Button>
               )}
               {busyId === refusal.member.id && <Loader2 className="h-4 w-4 animate-spin" />}
-              <Button type="button" variant="ghost" size="sm" className={TAP} onClick={() => setRefusal(null)}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setRefusal(null)}>
                 Cancel
               </Button>
             </>
           ) : (
-            <Button type="button" variant="ghost" size="sm" className={TAP} onClick={() => setRefusal(null)}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setRefusal(null)}>
               OK
             </Button>
           )}
@@ -385,7 +378,7 @@ export function AddMember({
           what="the member search"
           sentence="Couldn't search members."
           onRetry={() => setSearchAttempt((n) => n + 1)}
-          className="mt-2 max-lg:[&_button]:min-h-[44px]"
+          className="mt-2"
         />
       )}
       {shown.length > 0 && (

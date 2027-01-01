@@ -87,8 +87,8 @@ function History({ role, row }: { role: StaffRole; row: AttendanceRow }) {
         <ol className="divide-y divide-border">
           {history.changes.map((c, i) => (
             <li key={i} className="py-2.5">
-              <div className="text-[14px] font-semibold text-ink">{historyTitle(c)}</div>
-              <div className="text-sm text-muted">{historyLine(timezone, c)}</div>
+              <div className="text-sm font-semibold text-ink">{historyTitle(c)}</div>
+              <div className="text-xs text-muted">{historyLine(timezone, c)}</div>
             </li>
           ))}
         </ol>

@@ -92,10 +92,10 @@ export function WaitlistRows({
   return (
     <div ref={list} role="region" aria-label="Waitlist" className="scroll-mt-16">
       {!line.waitlist_enabled && found.length > 0 && (
-        <p className="border-b border-border px-4 py-2.5 text-sm text-muted @[640px]:px-6">Waitlists are off, so no one new can join.</p>
+        <p className="border-b border-border px-4 py-2.5 text-xs text-muted md:px-6">Waitlists are off, so no one new can join.</p>
       )}
       {found.length === 0 ? (
-        <p className="px-4 py-9 text-center text-[14px] text-muted">{query ? `No one matches “${query}”.` : "No one is waiting"}</p>
+        <p className="px-4 py-9 text-center text-sm text-muted">{query ? `No one matches “${query}”.` : "No one is waiting"}</p>
       ) : (
         <ol>
           {shown.items.map((w) => (
@@ -117,8 +117,6 @@ export function WaitlistRows({
     </div>
   );
 }
-
-const TAP = "h-[44px] px-3.5 font-semibold sm:h-[44px]";
 
 function WaitlistEntry({
   role,
@@ -162,10 +160,10 @@ function WaitlistEntry({
   const remove = () => act("remove", () => removeWaitlistEntry(api!, role, classId, row.entry_id));
 
   return (
-    <li className="border-b border-border/70 px-4 py-3 text-[14px] last:border-b-0 @[640px]:px-6" data-testid="waitlist-row">
+    <li className="border-b border-border/70 px-4 py-3 text-xs last:border-b-0 md:px-6 md:text-sm" data-testid="waitlist-row">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-56">
-          <div className="flex gap-2 break-words text-[15px] font-semibold text-ink">
+          <div className="flex gap-2 break-words text-sm font-semibold text-ink">
             <span className="tabular-nums text-muted">#{row.position}</span>
             {role === "admin" ? (
               <a
@@ -196,11 +194,11 @@ function WaitlistEntry({
             {confirmRemove ? (
               <>
                 <span className="text-sm text-muted">Remove from the waitlist?</span>
-                <Button type="button" variant="secondary" className={TAP} disabled={busy !== null} onClick={() => void remove()}>
+                <Button type="button" variant="secondary" size="sm" disabled={busy !== null} onClick={() => void remove()}>
                   {busy === "remove" && <Loader2 aria-hidden className="h-4 w-4 animate-spin" />}
                   Remove
                 </Button>
-                <Button type="button" variant="ghost" className={TAP} onClick={() => setConfirmRemove(false)}>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmRemove(false)}>
                   Keep
                 </Button>
               </>
@@ -209,7 +207,7 @@ function WaitlistEntry({
                 <Button
                   type="button"
                   variant="secondary"
-                  className={TAP}
+                  size="sm"
                   disabled={busy !== null}
                   onClick={() => void add()}
                   aria-describedby={cost ? costId : undefined}
@@ -217,7 +215,7 @@ function WaitlistEntry({
                   {busy === "add" && <Loader2 aria-hidden className="h-4 w-4 animate-spin" />}
                   Add to class
                 </Button>
-                <Button type="button" variant="ghost" className={TAP} disabled={busy !== null} onClick={() => setConfirmRemove(true)}>
+                <Button type="button" variant="ghost" size="sm" disabled={busy !== null} onClick={() => setConfirmRemove(true)}>
                   Remove
                 </Button>
               </>
@@ -233,10 +231,10 @@ function WaitlistEntry({
           className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-ink"
         >
           <span className="flex-1">{refusal.message}</span>
-          <Button type="button" className={TAP} disabled={busy !== null} onClick={() => void add(true)}>
+          <Button type="button" size="sm" disabled={busy !== null} onClick={() => void add(true)}>
             Overbook
           </Button>
-          <Button type="button" variant="ghost" className={TAP} onClick={() => setRefusal(null)}>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setRefusal(null)}>
             Cancel
           </Button>
         </div>

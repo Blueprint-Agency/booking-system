@@ -16,6 +16,7 @@ import { ScanButton, ScanPanel } from "@/components/check-in/scan-panel";
 import { SessionStrip } from "@/components/check-in/session-strip";
 import { Link } from "@/components/ui/link";
 import { LoadFailure } from "@/components/ui/load-failure";
+import { PageTitle } from "@/components/ui/page-header";
 import type { AttendanceTable } from "@/lib/attendance-table";
 import {
   checkInBase,
@@ -50,8 +51,8 @@ function AttendancePage({ audience }: { audience: CheckInAudience }) {
   const scan = useScanPanel();
   return (
     <div>
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold text-ink sm:text-2xl">Attendance</h1>
+      <header className="flex items-center justify-between gap-4">
+        <PageTitle>Attendance</PageTitle>
         <ScanButton onClick={scan.openScan} />
       </header>
       {/* Outside the keyed day: a date typed a digit at a time keeps its focus as the day under it changes. */}
@@ -177,20 +178,20 @@ function Day({
         </p>
       )}
       {!selected || !selectedKey ? (
-        <p className="mt-3 rounded-xl border border-border bg-card px-4 py-12 text-center text-[14px] text-muted">
+        <p className="mt-3 rounded-xl border border-border bg-card px-4 py-12 text-center text-sm text-muted">
           {otherDay ? "No classes that day" : audience === "admin" ? "No classes today" : "You aren’t teaching today"}
         </p>
       ) : (
         <>
           <SessionStrip sessions={sessions} selectedKey={selectedKey} onPick={setPickedKey} label={otherDay ? "That day’s classes" : "Today’s classes"} />
-          <div className="mb-1.5 flex min-h-[44px] items-center justify-between gap-4 text-[14px]">
-            <p className="min-w-0 break-words text-muted" data-testid="session-facts">
+          <div className="mb-2 flex min-h-11 items-center justify-between gap-4 text-sm md:min-h-9">
+            <p className="min-w-0 break-words text-xs font-medium text-muted md:text-sm md:font-normal" data-testid="session-facts">
               {[selected.instructor?.name, sessionPlace(selected, { manyLocations })].filter(Boolean).join(", ")}
             </p>
             <Link
               href={`/${audience}/schedule/${selected.kind}/${selected.id}`}
               aria-label={`Details of ${selected.name}`}
-              className="inline-flex min-h-[44px] shrink-0 items-center rounded-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="inline-flex min-h-11 shrink-0 items-center rounded-sm md:min-h-9 pointer-coarse:min-h-tap font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               Details
             </Link>

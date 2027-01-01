@@ -40,7 +40,7 @@ export function stepCursor(view: ScheduleView, cursor: string, today: string, di
 export interface AddKind<K extends string = string> {
   kind: K;
   label: string;
-  /** What the button reads under 360px, where the label doesn't fit. */
+  /** What the button reads under 420px, where the label doesn't fit beside the page's name. */
   short?: string;
   /** Below `md` it is under the menu beside the buttons, so they stay on one row. */
   inMenu?: boolean;
@@ -77,8 +77,8 @@ export function AddKindButtons<K extends string>({
           <Plus className="h-4 w-4" />{" "}
           {k.short ? (
             <>
-              <span className="max-[360px]:hidden">{k.label}</span>
-              <span className="min-[360px]:hidden">{k.short}</span>
+              <span className="max-[419px]:hidden">{k.label}</span>
+              <span className="min-[420px]:hidden">{k.short}</span>
             </>
           ) : (
             k.label
@@ -104,7 +104,7 @@ function PrevTodayNext({ onStep }: { onStep: (dir: -1 | 0 | 1) => void }) {
       <Button variant="ghost" size="icon" aria-label="Previous" onClick={() => onStep(-1)}>
         <ChevronLeft className="h-4 w-4" />
       </Button>
-      <Button variant="secondary" size="sm" className="h-9 sm:h-8" onClick={() => onStep(0)}>
+      <Button variant="secondary" size="sm" onClick={() => onStep(0)}>
         Today
       </Button>
       <Button variant="ghost" size="icon" aria-label="Next" onClick={() => onStep(1)}>
@@ -129,7 +129,7 @@ function FiltersButton({
       type="button"
       onClick={onToggle}
       className={cn(
-        "ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:ml-0 sm:h-8",
+        "ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:ml-0 md:h-8",
         active > 0 ? "border-accent/40 bg-accent/10 text-accent" : "bg-card text-muted hover:text-ink",
       )}
       aria-expanded={open}
@@ -138,7 +138,7 @@ function FiltersButton({
       <FilterIcon className="h-3.5 w-3.5 max-[360px]:hidden" />
       Filters
       {active > 0 && (
-        <span className="rounded-full bg-accent px-1.5 text-[11px] font-bold text-white">
+        <span className="rounded-full bg-accent px-1.5 py-0.5 text-label font-semibold text-white">
           {active}
           <span className="sr-only"> on</span>
         </span>
@@ -179,7 +179,7 @@ function FilterPill({
   const id = useId();
   return (
     <div className="inline-flex min-h-9 min-w-0 max-w-full items-center rounded-md border border-border bg-card pl-2 focus-within:ring-2 focus-within:ring-accent sm:min-h-8">
-      <label htmlFor={id} className="text-xs font-semibold uppercase tracking-wider text-muted">
+      <label htmlFor={id} className="text-xs font-medium text-muted">
         {label}
       </label>
       <SelectMenu
@@ -248,7 +248,7 @@ export function ScheduleToolbar({
 
         {/* On a phone the date takes the row beside the arrows, on two lines
             where it must; the views and Filters drop under both. */}
-        <div className="min-w-0 flex-1 text-sm font-semibold text-ink max-sm:line-clamp-2 max-sm:leading-tight sm:truncate sm:text-base">
+        <div className="min-w-0 flex-1 text-base font-semibold text-ink max-sm:line-clamp-2 sm:truncate">
           {heading}
         </div>
 

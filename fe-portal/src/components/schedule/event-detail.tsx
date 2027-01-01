@@ -3,9 +3,8 @@
 // session, a workshop, a corporate session — on the Admin's Schedule and the
 // Instructor's alike, so the two show one page with different actions on it.
 
-import Link from "next/link";
-import { ChevronLeft, Loader2 } from "lucide-react";
-import { Badge } from "@/components/ui";
+import { Loader2 } from "lucide-react";
+import { BackLink, Badge, PageTitle } from "@/components/ui";
 import type { ClassDifficulty } from "@/lib/schedule";
 import type { EventState } from "@/types";
 
@@ -31,12 +30,7 @@ export function DifficultyBadge({ difficulty }: { difficulty: ClassDifficulty })
 export function DetailFrame({ back, children }: { back: DetailBack; children: React.ReactNode }) {
   return (
     <div>
-      <Link
-        href={back.href}
-        className="-ml-1 mb-1 inline-flex min-h-[44px] items-center gap-0.5 rounded-sm pr-1 text-[14px] font-semibold text-accent hover:underline sm:min-h-9 pointer-coarse:min-h-tap"
-      >
-        <ChevronLeft aria-hidden className="h-[18px] w-[18px]" /> {back.label}
-      </Link>
+      <BackLink href={back.href}>{back.label}</BackLink>
       {children}
     </div>
   );
@@ -64,8 +58,8 @@ export function DetailHeader({
         <StateBadge state={state} />
         {action && <div className="ml-auto">{action}</div>}
       </div>
-      <h1 className="break-words text-xl font-semibold text-ink sm:text-2xl">{title}</h1>
-      {meta.length > 0 && <p className="mt-1 text-sm text-muted">{meta.join(" · ")}</p>}
+      <PageTitle>{title}</PageTitle>
+      {meta.length > 0 && <p className="mt-1 text-xs text-muted md:text-sm">{meta.join(" · ")}</p>}
     </header>
   );
 }
@@ -109,8 +103,8 @@ export function DetailField({
 }) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs font-medium uppercase tracking-wide text-muted">{label}</dt>
-      <dd className="mt-1 text-sm text-ink">{children ?? value}</dd>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="mt-0.5 text-sm text-ink">{children ?? value}</dd>
       {sub && <dd className="mt-0.5 text-xs text-muted">{sub}</dd>}
     </div>
   );
@@ -133,7 +127,7 @@ export function ErrorDetail({ back, kind, message }: { back: DetailBack; kind: s
         <div className="mb-2 flex items-center gap-2">
           <Badge tone="neutral">{kind}</Badge>
         </div>
-        <h1 className="text-xl font-semibold text-ink sm:text-2xl">Couldn’t load detail</h1>
+        <PageTitle>Couldn’t load detail</PageTitle>
       </header>
       <div className="rounded-xl border border-error/30 bg-error/5 p-6 text-center text-sm text-error">
         {message}
