@@ -414,7 +414,7 @@ function Heading({ session: s }: { session: AttendanceSession }) {
   const timezone = useStudioZone();
   const facts = [`${formatTime(timezone, s.starts_at)} to ${formatTime(timezone, s.ends_at)}`, s.instructor, s.place];
   return (
-    <div className="mr-auto flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 @max-[600px]:basis-full">
+    <div className="flex min-w-0 flex-1 basis-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 @max-[600px]:basis-full">
       <h2 className="break-words text-[16px] font-semibold tracking-normal text-ink">{s.name}</h2>
       <p className="text-[14px] text-muted">{facts.filter(Boolean).join(", ")}</p>
     </div>
@@ -506,7 +506,7 @@ function Row({ role, row, number, unit, startsAt, profileInNewTab, busy, locked,
       className={cn(
         ROW,
         COLUMNS[role],
-        "border-b border-border/70 py-2.5 last:border-b-0 @max-[600px]:pr-1 @[600px]:min-h-[46px] @[600px]:py-1 @[600px]:hover:bg-paper/60",
+        "border-b border-border/70 py-2.5 last:border-b-0 @max-[600px]:grid-rows-[auto_auto_1fr] @max-[600px]:pr-1@[600px]:min-h-[46px] @[600px]:py-1 @[600px]:hover:bg-paper/60",
       )}
     >
       <Cell className={cn(FROM_600, "tabular-nums text-muted")}>{number}</Cell>
@@ -674,13 +674,8 @@ function UpdatedBy({
       ) : (
         // A long name is cut short before the time is.
         <span className="flex min-w-0 underline decoration-muted/60 underline-offset-[3px]">
-          {who && <span className="truncate">{who}</span>}
-          {when && (
-            <span className="shrink-0 whitespace-pre">
-              {who && ", "}
-              {when}
-            </span>
-          )}
+          {who && <span className="truncate">{when ? `${who},` : who}</span>}
+          {when && <span className="shrink-0 whitespace-pre">{who ? ` ${when}` : when}</span>}
         </span>
       )}
     </button>

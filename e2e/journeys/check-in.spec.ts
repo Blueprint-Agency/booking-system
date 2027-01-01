@@ -49,6 +49,7 @@ test('CHK-23 a member shows their code at the desk and is checked in', async ({ 
   await expect(entry).toHaveAttribute('data-status', 'booked')
 
   // Typed as a person reads it off a phone: lower case is fine.
+  await desk.getByRole('button', { name: 'Scan QR' }).click()
   await desk.getByTestId('check-in-code-input').fill(code.toLowerCase())
   await desk.getByTestId('check-in-code-submit').click()
   await expect(desk.getByTestId('check-in-result')).toHaveAttribute('data-outcome', 'checked_in')
@@ -67,7 +68,7 @@ test('CHK-23 a member shows their code at the desk and is checked in', async ({ 
   await expect(member.getByTestId('next-class-checked-in')).toBeVisible()
 })
 
-test('CHK-41 the desk opens an earlier day from its date and goes back to today, and a class days away offers no link to it', async ({ page }) => {
+test('CHK-41 the desk opens another day from its arrows or its date and goes back to today, and a class days away offers no link to it', async ({ page }) => {
   const { urls, catalogue, classes, staff } = studio()
   await signInStaff(page, staff.admin)
   await page.waitForURL(/\/admin/)
@@ -76,21 +77,84 @@ test('CHK-41 the desk opens an earlier day from its date and goes back to today,
   await page.goto(`${urls.portal}/admin/schedule/class/${classes.staffWaitlist.id}`)
   await expect(page.getByTestId('attendance-row').first()).toBeVisible()
   await expect(page.getByTestId('open-in-check-in')).toHaveCount(0)
+  await expect(page.getByTestId('scan-qr')).toHaveCount(0)
 
-  // Today opens on the scanner; an earlier day on its rosters, a scan being closed.
+  // It opens on today's list.
   await page.goto(`${urls.portal}/admin/check-in`)
-  await expect(page.getByTestId('check-in-view-scan')).toHaveAttribute('aria-selected', 'true')
+  const list = page.getByTestId('check-in-list')
+  await expect(list).toBeVisible()
+  await expect(page.getByTestId('check-in-scan')).toBeHidden()
+  const stepper = page.getByRole('group', { name: 'Day' })
+  await expect(stepper).toContainText(/^Today, \d+ \w+/)
   const day = page.getByTestId('check-in-day')
   const today = await day.inputValue()
-  const earlier = new Date(new Date(`${today}T00:00:00Z`).getTime() - 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
-  await day.fill(earlier)
-  await expect(page).toHaveURL(new RegExp(`/admin/check-in\\?date=${earlier}$`))
-  await expect(page.getByTestId('check-in-view-rosters')).toHaveAttribute('aria-selected', 'true')
+  const from = (days: number) =>
+    new Date(new Date(`${today}T00:00:00Z`).getTime() + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  await day.fill(from(-7))
+  await expect(page).toHaveURL(new RegExp(`/admin/check-in\\?date=${from(-7)}$`))
   await expect(page.getByText('No sessions that day')).toBeVisible()
 
   await page.getByRole('link', { name: 'Back to today' }).click()
   await expect(page).toHaveURL(/\/admin\/check-in$/)
   await expect(day).toHaveValue(today)
-  await page.getByTestId('check-in-view-rosters').click()
-  await expect(page.getByTestId('check-in-session').filter({ hasText: catalogue.checkInClassType })).toBeVisible()
+  await expect(list.getByTestId('check-in-session').filter({ hasText: catalogue.checkInClassType })).toBeVisible()
+
+  // A day at a time, both ways.
+  await page.getByRole('button', { name: 'Previous day' }).click()
+  await expect(page).toHaveURL(new RegExp(`\\?date=${from(-1)}$`))
+  await expect(stepper).not.toContainText('Today')
+  await page.getByRole('button', { name: 'Next day' }).click()
+  await expect(page).toHaveURL(/\/admin\/check-in$/)
+  await expect(stepper).toContainText('Today')
+  await page.getByRole('button', { name: 'Next day' }).click()
+  await expect(page).toHaveURL(new RegExp(`\\?date=${from(1)}$`))
+})
+
+test('CHK-98 Scan QR opens the scan screen, and the camera is off whenever the list is up', async ({ page }) => {
+  const { urls, staff } = studio()
+  // A camera a headless browser can have: a blank picture, and a count of those left running.
+  await page.addInitScript(() => {
+    const tracks: MediaStreamTrack[] = []
+    Object.assign(window, { liveCameras: () => tracks.filter((t) => t.readyState === 'live').length })
+    navigator.mediaDevices.getUserMedia = async () => {
+      const canvas = document.createElement('canvas')
+      canvas.getContext('2d')!.fillRect(0, 0, 10, 10)
+      const stream = canvas.captureStream(5)
+      tracks.push(...stream.getTracks())
+      return stream
+    }
+  })
+  const live = () => page.evaluate(() => (window as unknown as { liveCameras: () => number }).liveCameras())
+  await signInStaff(page, staff.admin)
+  await page.waitForURL(/\/admin/)
+
+  await page.goto(`${urls.portal}/admin/check-in`)
+  const open = page.getByRole('button', { name: 'Scan QR' })
+  await open.click()
+  await expect(page).toHaveURL(/\/admin\/check-in\?view=scan$/)
+  await expect(page.getByRole('heading', { level: 1, name: 'Scan QR' })).toBeFocused()
+  await page.getByTestId('check-in-camera-start').click()
+  await expect(page.getByTestId('check-in-camera-stop')).toBeVisible()
+  expect(await live()).toBe(1)
+
+  // Back is the page's own button, and the browser's: each closes the camera.
+  await page.getByTestId('check-in-back').click()
+  await expect(page).toHaveURL(/\/admin\/check-in$/)
+  await expect(page.getByTestId('check-in-list')).toBeVisible()
+  await expect(open).toBeFocused()
+  await expect.poll(live).toBe(0)
+  await open.click()
+  await expect(page.getByTestId('check-in-camera-stop')).toBeVisible()
+  await expect.poll(live).toBe(1)
+  await page.goBack()
+  await expect(page.getByTestId('check-in-list')).toBeVisible()
+  await expect.poll(live).toBe(0)
+
+  // A link straight to it has a way to the list too.
+  await page.goto(`${urls.portal}/admin/check-in?view=scan`)
+  await expect(page.getByTestId('check-in-code-input')).toBeVisible()
+  await page.getByTestId('check-in-back').click()
+  await expect(page).toHaveURL(/\/admin\/check-in$/)
+  await expect(page.getByTestId('check-in-list')).toBeVisible()
+  await expect.poll(live).toBe(0)
 })

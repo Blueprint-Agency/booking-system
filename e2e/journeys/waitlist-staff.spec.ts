@@ -18,6 +18,7 @@ test('WTL-26 staff see a class waitlist, add the first member to the class, and 
   await page.waitForURL(/\/admin/)
   await page.goto(`${urls.portal}/admin/schedule/class/${classes.staffWaitlist.id}`)
 
+  await page.getByRole('tab', { name: 'Waitlist (2)' }).click()
   const panel = page.getByRole('region', { name: 'Waitlist' })
   const rows = panel.getByTestId('waitlist-row')
   await expect(rows).toHaveCount(2)
@@ -34,6 +35,7 @@ test('WTL-26 staff see a class waitlist, add the first member to the class, and 
   await expect(rows.nth(0)).toContainText(second)
   const booked = page.getByTestId('attendance-row').filter({ hasText: first })
   await expect(booked).toHaveAttribute('data-status', 'booked')
+  await page.getByRole('tab', { name: 'Roster' }).click()
   // The seat and where the booking came from are in its history.
   await booked.getByRole('button', { name: /history for/i }).locator('visible=true').click()
   const history = page.getByTestId('booking-history')
@@ -43,6 +45,7 @@ test('WTL-26 staff see a class waitlist, add the first member to the class, and 
   await expect(history).toHaveCount(0)
 
   // Remove: asked once, then gone, and the line is empty.
+  await page.getByRole('tab', { name: 'Waitlist (1)' }).click()
   await rows.nth(0).getByRole('button', { name: 'Remove' }).click()
   await rows.nth(0).getByRole('button', { name: 'Remove' }).click()
   await expect(panel.getByText('Nobody is waiting.')).toBeVisible()
