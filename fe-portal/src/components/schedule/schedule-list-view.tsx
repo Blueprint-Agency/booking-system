@@ -163,7 +163,7 @@ function ListRow({
     entry.locationId ? resolver.locationName(entry.locationId) : null,
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
   const places =
     entry.capacity !== null && entry.bookedCount !== null
       ? `${entry.bookedCount} booked of ${entry.capacity} places`

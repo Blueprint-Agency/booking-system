@@ -867,7 +867,7 @@ function EventBlock({
     entry.kind === "pt" ? null : resolver.locationName(entry.locationId),
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 
   // Row budget at 72px/hour: a 30 min block fits the title alone, 45 min adds
   // the time row, and an hour is enough for the footer and the subtitle.

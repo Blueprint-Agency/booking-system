@@ -122,8 +122,8 @@ export default function SchedulePage() {
   );
   const resolver = useMemo<CalendarResolver>(
     () => ({
-      instructorName: (id) => instructorById.get(id) ?? (instructorsFailed ? "—" : "Unknown"),
-      locationName: (id) => (id ? (locationById.get(id) ?? "Unknown") : "—"),
+      instructorName: (id) => instructorById.get(id) ?? (instructorsFailed ? "–" : "Unknown"),
+      locationName: (id) => (id ? (locationById.get(id) ?? "Unknown") : "–"),
       // A workshop opens straight in its editor; the others open their page.
       href: (e) =>
         e.kind === "workshop" ? `/admin/schedule/workshop/${e.raw.id}/edit` : `/admin/schedule/${e.kind}/${e.id}`,

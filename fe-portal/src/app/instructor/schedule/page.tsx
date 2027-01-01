@@ -182,7 +182,7 @@ export default function InstructorSchedulePage() {
       // the kind of session and the place; the studio's names whose it is.
       instructorName: studio
         ? (id) =>
-            instructorById.get(id) ?? (instructorsFailed ? "—" : instructors.length > 0 ? "Unknown" : "")
+            instructorById.get(id) ?? (instructorsFailed ? "–" : instructors.length > 0 ? "Unknown" : "")
         : () => "",
       locationName: (id) => (id ? (locationById.get(id) ?? "Studio") : ""),
       // Only their own class or private session opens; another's shows but opens nothing.
