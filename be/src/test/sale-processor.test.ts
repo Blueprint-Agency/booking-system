@@ -628,6 +628,28 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal((await ok(call(who.headers, 'GET', '/me/merch-orders'))).orders.length, 2)
   })
 
+  test('FIN-126 a sale that only its payment stands for stays on the page however many payments came after, refunded or not', async () => {
+    const month = aMonth()
+    const who = await member()
+    const old: string[] = []
+    for (const kind of ['merch', 'workshop'] as const) {
+      const [sale] = await harness.db
+        .insert(schema.purchases)
+        .values({ tenantId: one.id, clientId: who.clientId, kind, totalSgd: '45.00', amountPaidSgd: '0.00', status: 'refunded', createdAt: month.on(1), settledAt: month.on(1) })
+        .returning({ id: schema.purchases.id })
+      await harness.db.insert(schema.stripePayments).values({
+        tenantId: one.id, clientId: who.clientId, purchaseId: sale!.id, paymentIntentId: `pi_${randomUUID()}`, kind, provider: 'stripe',
+        amountSgd: '45.00', status: 'refunded', refundedAt: month.on(2), createdAt: month.on(1),
+      })
+      old.push(sale!.id)
+    }
+    for (let i = 0; i < 50; i++) await bought(who, month.on(3), '10.00', 'stripe')
+    const { payments } = await ok(call(admin.headers, 'GET', `/portal/admin/clients/${who.clientId}`))
+    const rows = payments.filter((p: any) => old.includes(p.processed_by.sale.id))
+    assert.deepEqual(rows.map((p: any) => [p.kind, p.sale_refund]).sort(), [['merch', null], ['workshop', null]])
+    assert.equal(payments.length, 52)
+  })
+
   test('FIN-128 saving whoever already processed a sale changes nothing and files nothing, and changes made at once are each filed from what they replaced', async () => {
     const month = aMonth()
     const who = await member()
