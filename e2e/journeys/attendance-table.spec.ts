@@ -111,9 +111,8 @@ test('CXL-95 a late cancel keeps its row at the bottom, and its returned credit 
   await expect(page.getByTestId('attendance-row')).toHaveCount(16)
 })
 
-test('CHK-92 nothing on the table is cut off or scrolls sideways, from a phone to a wide screen', async ({ page, request }) => {
-  await holdAdminSession(page, await adminHeaders(request))
-  await openClassPage(page)
+/** At every width, nothing runs past the page or the table, and no cell holds more than it shows. */
+async function expectNothingCutOff(page: Page) {
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 })
     await expect
@@ -132,6 +131,19 @@ test('CHK-92 nothing on the table is cut off or scrolls sideways, from a phone t
       )
       .toEqual([])
   }
+}
+
+test('CHK-92 nothing on the table is cut off or scrolls sideways, from a phone to a wide screen', async ({ page, request }) => {
+  await holdAdminSession(page, await adminHeaders(request))
+  await openClassPage(page)
+  await expectNothingCutOff(page)
+
+  // The same under the Attendance page's strip of sessions, which is longer than a phone is wide.
+  await page.getByTestId('open-in-check-in').click()
+  await page.waitForURL(/\/check-in\?/)
+  await expect(page.getByTestId('check-in-session').first()).toBeVisible()
+  await expect(page.getByTestId('attendance-row').first()).toBeVisible()
+  await expectNothingCutOff(page)
 
   const heads = page.getByRole('columnheader').locator('visible=true')
   await expect(heads).toHaveText([
