@@ -80,7 +80,7 @@ export function Pagination({
           options={pageSizes.map((n) => ({ value: String(n), label: String(n) }))}
         />
       </div>
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex items-center gap-1 max-[259px]:gap-0">
         <Button
           size="sm"
           variant="ghost"

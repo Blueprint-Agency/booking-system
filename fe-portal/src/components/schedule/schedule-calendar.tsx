@@ -330,7 +330,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
     <div
       role="group"
       aria-label="Days this week"
-      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-1 max-[259px]:grid-cols-4 sm:px-3"
+      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-1 max-[259px]:grid-cols-3 sm:px-3"
     >
       {days.map((d) => {
         const selected = d === day;

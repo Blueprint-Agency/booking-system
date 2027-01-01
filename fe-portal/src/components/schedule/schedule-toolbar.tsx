@@ -100,11 +100,11 @@ export function AddKindButtons<K extends string>({
 
 function PrevTodayNext({ onStep }: { onStep: (dir: -1 | 0 | 1) => void }) {
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-1 max-[259px]:gap-0">
       <Button variant="ghost" size="icon" aria-label="Previous" onClick={() => onStep(-1)}>
         <ChevronLeft className="h-4 w-4" />
       </Button>
-      <Button variant="secondary" size="sm" onClick={() => onStep(0)}>
+      <Button variant="secondary" size="sm" className="max-[259px]:px-1" onClick={() => onStep(0)}>
         Today
       </Button>
       <Button variant="ghost" size="icon" aria-label="Next" onClick={() => onStep(1)}>

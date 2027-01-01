@@ -129,13 +129,13 @@ function pressHeight(pill: Locator): Promise<number> {
 }
 
 test('ADM-31 a filter pill is drawn small and answers a touch 44px high, on a phone and on a tablet', async ({ page, request }) => {
-  await holdAdminSession(page, await adminHeaders(request))
+  // An Instructor's pages, which draw the same pills: an Admin's calls are limited, and the test below makes many.
+  await holdAdminSession(page, await staffHeaders(request, 'instructor'))
   for (const [path, name] of [
-    ['customers', 'Trials'],
-    ['receipts', 'This year'],
+    ['payroll', 'This year'],
     [`schedule/class/${studio().classes.attendance.id}?tab=attendance`, /^Booked/],
   ] as const) {
-    await page.goto(`${studio().urls.portal}/admin/${path}`)
+    await page.goto(`${studio().urls.portal}/instructor/${path}`)
     const pill = page.locator('button[aria-pressed]').filter({ hasText: name }).first()
     await expect(pill).toBeVisible()
     await expect(page.locator('.page-loader')).toHaveAttribute('data-state', 'idle')

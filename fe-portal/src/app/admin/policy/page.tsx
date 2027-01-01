@@ -136,7 +136,7 @@ function PolicySwitch({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="flex w-fit cursor-pointer items-center gap-3">
+    <label className="flex w-fit cursor-pointer items-center gap-3 max-[259px]:gap-1">
       <button
         type="button"
         role="switch"
