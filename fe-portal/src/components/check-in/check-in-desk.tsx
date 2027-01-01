@@ -688,13 +688,14 @@ function ResultBanner({
       data-outcome={banner?.outcome ?? "none"}
       className={`min-h-[88px] rounded-xl border p-4 shadow-soft sm:p-5 ${styles}`}
     >
-      <div key={banner?.at ?? 0} className="flex items-center gap-4 animate-fade-in">
+      {/* Wraps: on a phone Open roster drops under the words rather than squeeze them. */}
+      <div key={banner?.at ?? 0} className="flex flex-wrap items-center gap-4 animate-fade-in">
         {scanning ? (
           <Loader2 className="h-8 w-8 shrink-0 animate-spin text-muted" />
         ) : (
           <Icon className="h-8 w-8 shrink-0" />
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-56">
           {banner ? (
             <>
               <p className="text-lg font-semibold break-words">{banner.title}</p>
