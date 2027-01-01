@@ -90,7 +90,9 @@ export function refundReplyToast(
   }
   if (reply.by_hand) return { tone: "success", message: REFUND_RECORDED_BY_HAND };
   // A gift: no payment to return, so the backend has already finished.
-  if (reply.covered_payment_count === 0) return { tone: "success", message: GIFT_TAKEN_BACK };
+  if (reply.covered_payment_count === 0) {
+    return { tone: "success", message: kind === "package" ? GIFT_TAKEN_BACK : WORKSHOP_GIFT_TAKEN_BACK };
+  }
   const issued = refundIssuedMessage(kind);
   return { tone: "success", message: lead ? `${lead}. ${issued}` : issued };
 }
@@ -101,12 +103,15 @@ export const REFUND_RECORDED_BY_HAND =
 
 export const GIFT_TAKEN_BACK = "Gift taken back. The package has ended and its Receipt is marked refunded.";
 
-/** A gift staff added: the only package that can be taken back with nothing to return. */
-export const isGiftRefund = (f: RefundFacts): boolean => f.kind === "package" && Number(f.amountSgd) === 0;
+export const WORKSHOP_GIFT_TAKEN_BACK = "Gift taken back. Its Receipt is marked refunded.";
+
+/** A gift staff added: the only package or workshop place that can be taken back with nothing to return. */
+export const isGiftRefund = (f: RefundFacts): boolean =>
+  (f.kind === "package" || f.kind === "workshop") && Number(f.amountSgd) === 0;
 
 /** The button's words. A sale from before the studio came to the platform was never held here, so all this does is mark it. */
-export const refundActionLabel = (p: { paid_elsewhere?: boolean }): string =>
-  p.paid_elsewhere ? "Mark as refunded…" : "Refund purchase…";
+export const refundActionLabel = (p: { paid_elsewhere?: boolean; gift?: boolean }): string =>
+  p.gift ? "Take back gift…" : p.paid_elsewhere ? "Mark as refunded…" : "Refund purchase…";
 
 /** What the dialog says before anything else: when the money moves, and who moves it. */
 export function refundIntro(byHand: boolean, gift = false): string {
