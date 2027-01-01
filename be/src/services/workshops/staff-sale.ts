@@ -14,7 +14,7 @@ import { and, eq } from 'drizzle-orm'
 import { db } from '../../db'
 import { auditLog } from '../../db/schema/ledger'
 import { workshopTiers } from '../../db/schema/schedule'
-import { ConflictError, NotFoundError } from '../../shared/errors'
+import { NotFoundError } from '../../shared/errors'
 import { toCents, toSgd } from '../../shared/money'
 import { linesTotalCents, saleLine } from '../billing/purchase-lines'
 import { openPurchase, purchaseById } from '../billing/purchases'
@@ -23,6 +23,7 @@ import {
   assertAgreedTotal,
   assertSameRequest,
   holdMember,
+  requestAlreadyUsed,
   staffPrice,
   staffReduction,
   type StaffSaleMethod,
@@ -75,7 +76,7 @@ export function sellWorkshopPlaceByStaff(
     const before = await purchaseById(tenantId, input.requestId)
     if (before) {
       const placed = before.clientId === clientId ? await bookingForPurchase(tenantId, before.id) : undefined
-      if (!placed) throw new ConflictError('conflict')
+      if (!placed) throw requestAlreadyUsed()
       await assertSameRequest(
         tenantId,
         { table: 'bookings', id: placed.bookingId, action: AUDIT_ACTION },

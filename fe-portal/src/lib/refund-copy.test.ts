@@ -119,6 +119,21 @@ test("RFD-92 taking back a workshop place given free says so, promises no money 
   assert.equal(isGiftRefund({ ...facts, amountSgd: "80.00" }), false);
 });
 
+test("MRC-21 Merch given free is badged Gift, and taking it back promises no money and never waits for Stripe", () => {
+  const facts = { kind: "sale", amountSgd: "0.00", sold: "merch" } as const;
+  const said = [
+    refundIntro(false, isGiftRefund(facts)),
+    ...refundEffects(facts),
+    refundReplyToast("sale", { complete: true, requested_count: 0, covered_payment_count: 0, by_hand: false }).message,
+  ];
+  assert.deepEqual(said.slice(1), ["The sale and its Receipt are marked refunded.", "Gift taken back. Its Receipt is marked refunded."]);
+  assert.doesNotMatch(said.join(" "), /Stripe|goes back|S\$|package|workshop/);
+  assert.equal(isGiftRefund({ ...facts, amountSgd: "45.00" }), false);
+  for (const status of ["succeeded", "refunded"] as const) {
+    assert.deepEqual(paymentBadge({ status, refund_processing: false, gift: true }), { label: "Gift", tone: "neutral" });
+  }
+});
+
 test("RFD-84 an unfinished purchase's Refund names what is left to give back, not what was paid", () => {
   assert.equal(unfinishedRefundSgd({ paid_sgd: "100.00", refund_amount_sgd: "75.00" }), "75.00");
   assert.equal(unfinishedRefundSgd({ paid_sgd: "100.00" }), "100.00", "a server not yet redeployed");

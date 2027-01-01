@@ -6,10 +6,13 @@ import {
   addPackagePayload,
   addPackageSummary,
   isWorkshopSale,
+  merchChoices,
   saleOption,
   STAFF_SALE_METHODS,
+  submitLabel,
   workshopChoices,
   type AddPackageForm,
+  type CatalogMerch,
   type SaleChoice,
   type SalePayload,
   type StaffSaleMethod,
@@ -22,8 +25,8 @@ import { fetchWorkshopsToSell } from "@/lib/workshop-prices";
 import { useWorkspace } from "@/lib/workspace-context";
 
 /**
- * Add a package or a workshop place to a member's account as a sale: anything on
- * sale, at the price now or the one staff type, and how it was paid. Nothing is
+ * Add a sale to a member's account: a package, one Merch item or a workshop
+ * place, at the price now or the one staff type, and how it was paid. Nothing is
  * charged here: card and PayNow mean the studio has already taken the money. A
  * workshop place is booked with it; one that overlaps another booking of theirs
  * comes back as a warning, and the same button then adds it anyway.
@@ -66,6 +69,7 @@ export function AddPackageDialog({
   const [choices, setChoices] = useState<SaleChoice[] | null>(null);
   const [crossLocationRateSgd, setCrossLocationRate] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [merchMissing, setMerchMissing] = useState(false);
   const [workshopsMissing, setWorkshopsMissing] = useState(false);
   const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
 
@@ -91,10 +95,11 @@ export function AddPackageDialog({
       api.get<{ pt_packages: CatalogPtPackage[] }>("/portal/admin/pt-packages?status=active"),
       fetchBindableInstructors(api),
       api.get<{ global_policy: { cross_location_rate_sgd: string } }>("/portal/admin/policy"),
-      // Packages can still be sold without them, as long as the form says they are missing.
+      // Packages can still be sold without these two, as long as the form says they are missing.
+      api.get<{ merch: CatalogMerch[] }>("/portal/admin/merch").catch(() => null),
       fetchWorkshopsToSell(api, clientId).catch(() => null),
     ])
-      .then(([cls, pt, roster, policy, workshops]) => {
+      .then(([cls, pt, roster, policy, merch, workshops]) => {
         if (!live) return;
         setChoices([
           ...cls.class_packages.map((p) => ({
@@ -117,8 +122,10 @@ export function AddPackageDialog({
             durationMonths: null,
             instructorBound: p.instructor_bound,
           })),
+          ...merchChoices(merch?.merch ?? []),
           ...workshopChoices(timezone, workshops ?? []),
         ]);
+        setMerchMissing(merch === null);
         setWorkshopsMissing(workshops === null);
         setInstructors(roster);
         setCrossLocationRate(policy.global_policy.cross_location_rate_sgd);
@@ -157,7 +164,7 @@ export function AddPackageDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Add a package or workshop — ${memberName}`}
+      title={`Add a sale — ${memberName}`}
       busy={busy}
     >
       <form
@@ -168,9 +175,9 @@ export function AddPackageDialog({
         }}
       >
         <div className="space-y-1.5">
-          <Label htmlFor="add-package">Package</Label>
+          <Label htmlFor="add-item">Item</Label>
           <SelectMenu
-            id="add-package"
+            id="add-item"
             required
             search
             disabled={choices === null || loadError}
@@ -183,15 +190,14 @@ export function AddPackageDialog({
               setInstructorId("");
               setClash(null);
             }}
-            placeholder={
-              loadError
-                ? "Could not load the packages and workshops"
-                : choices === null
-                  ? "Loading…"
-                  : "Select a package or workshop"
-            }
+            placeholder={loadError ? "Could not load the items" : choices === null ? "Loading…" : "Select an item"}
             options={(choices ?? []).map(saleOption)}
           />
+          {merchMissing && (
+            <p role="status" className="text-xs text-warning-ink">
+              Couldn’t load the merch. Close this form and open it again to sell some.
+            </p>
+          )}
           {workshopsMissing && (
             <p role="status" className="text-xs text-warning-ink">
               Couldn’t load the workshops. Close this form and open it again to sell one.
@@ -308,7 +314,7 @@ export function AddPackageDialog({
             Cancel
           </Button>
           <Button type="submit" disabled={busy || !payload}>
-            {clash ? "Add anyway" : chosen?.kind === "workshop" ? "Add and book place" : "Add package"}
+            {submitLabel(chosen, clash !== null)}
           </Button>
         </DialogFooter>
       </form>

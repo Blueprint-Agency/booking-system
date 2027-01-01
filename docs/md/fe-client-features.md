@@ -665,6 +665,7 @@ What the member attended in a week, month or year, from `GET /me/bookings/attend
 
 **Business logic**
 - Purchase history for merch (`GET /me/merch-orders`), newest first: title, amount paid, purchase date. Read-only — collection is arranged at the front desk, not in-app.
+- Items the studio sold or gave at the desk are listed with the rest. One refunded reads **Refunded**; a gift taken back reads **Cancelled by the studio**, as no money went back.
 - `title` and `amount_sgd` are frozen at purchase, so renaming or repricing an item never rewrites what a member sees they bought.
 - Empty state → "Browse merch" CTA to `/merch`.
 

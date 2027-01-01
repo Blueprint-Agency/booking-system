@@ -21,6 +21,8 @@ const REFUSALS: Record<string, string> = {
     "This PT package's sessions go to one instructor — pick who.",
   class_package_not_active: "That package is no longer on sale. Reload the page and pick another.",
   pt_package_not_active: "That PT package is no longer on sale. Reload the page and pick another.",
+  merch_not_available: "That item is no longer on sale. Close this form and open it again.",
+  merch_not_found: "That item is no longer there. Close this form and open it again.",
   instructor_not_active: "That instructor is no longer active. Reload the page and pick another.",
   workshop_full: "That workshop has just filled up, so their place was not booked.",
   already_booked: "They already have a place in this workshop.",

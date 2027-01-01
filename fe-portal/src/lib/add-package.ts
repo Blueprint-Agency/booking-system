@@ -1,8 +1,9 @@
 /**
- * The Add package form's choices, arithmetic and what it sends, kept pure so it
- * can be tested. It sells a package or a workshop place. The backend decides
- * every rule (`packages/staff-sale.ts`, `workshops/staff-sale.ts`); this only
- * saves staff a round trip to hear one.
+ * The Add sale form's choices, arithmetic and what it sends, kept pure so it
+ * can be tested. It sells a package, a Merch item or a workshop place. The
+ * backend decides every rule (`packages/staff-sale.ts`,
+ * `catalog/merch-staff-sale.ts`, `workshops/staff-sale.ts`); this only saves
+ * staff a round trip to hear one.
  */
 import type { SelectMenuOption } from "./select-menu";
 import { formatSgd } from "./formatters";
@@ -29,6 +30,43 @@ export interface PackageChoice {
   instructorBound: boolean;
 }
 
+/** One Merch item on sale. One is sold at a time. */
+export interface MerchChoice {
+  /** `merch:<id>`. */
+  value: string;
+  kind: "merch";
+  id: string;
+  name: string;
+  priceSgd: string;
+  unlimited: false;
+  durationMonths: null;
+  instructorBound: false;
+}
+
+/** A row of `GET /portal/admin/merch`. */
+export interface CatalogMerch {
+  id: string;
+  title: string;
+  price_sgd: string;
+  archived_at: string | null;
+}
+
+/** The studio's Merch, in the order it came. An archived item is no longer sold. */
+export function merchChoices(items: readonly CatalogMerch[]): MerchChoice[] {
+  return items
+    .filter((m) => !m.archived_at)
+    .map((m) => ({
+      value: `merch:${m.id}`,
+      kind: "merch" as const,
+      id: m.id,
+      name: m.title,
+      priceSgd: m.price_sgd,
+      unlimited: false as const,
+      durationMonths: null,
+      instructorBound: false as const,
+    }));
+}
+
 /** One tier of an upcoming workshop, at the price in force when the form opened. */
 export interface WorkshopChoice {
   /** `workshop:<tier id>`. */
@@ -49,7 +87,7 @@ export interface WorkshopChoice {
   instructorBound: false;
 }
 
-export type SaleChoice = PackageChoice | WorkshopChoice;
+export type SaleChoice = PackageChoice | MerchChoice | WorkshopChoice;
 
 /** Every tier of these workshops, in the order they came. A tier the customer can't be sold stays in the list. */
 export function workshopChoices(timezone: string, workshops: readonly PricedWorkshop[]): WorkshopChoice[] {
@@ -74,6 +112,7 @@ export function workshopChoices(timezone: string, workshops: readonly PricedWork
 const GROUP: Record<SaleChoice["kind"], string> = {
   class: "Class packages",
   pt: "Private training",
+  merch: "Merch",
   workshop: "Workshops & retreats",
 };
 
@@ -121,6 +160,10 @@ export interface AddPackagePayload extends StaffSalePayload {
   instructor_id: string | null;
 }
 
+export interface SellMerchPayload extends StaffSalePayload {
+  merch_id: string;
+}
+
 export interface SellWorkshopPayload extends StaffSalePayload {
   workshop_id: string;
   workshop_tier_id: string;
@@ -128,9 +171,26 @@ export interface SellWorkshopPayload extends StaffSalePayload {
   allow_clash?: true;
 }
 
-export type SalePayload = AddPackagePayload | SellWorkshopPayload;
+export type SalePayload = AddPackagePayload | SellMerchPayload | SellWorkshopPayload;
 
 export const isWorkshopSale = (p: SalePayload): p is SellWorkshopPayload => "workshop_id" in p;
+
+/** Where a sale is sent, under the customer's own address, and what staff are told once it is. */
+export function saleRequest(p: SalePayload): { path: "packages" | "merch-orders" | "workshop-bookings"; done: string } {
+  if (isWorkshopSale(p)) {
+    return { path: "workshop-bookings", done: "Workshop place booked. The receipt is in the customer’s account." };
+  }
+  if ("merch_id" in p) return { path: "merch-orders", done: "Merch added. The receipt is in the customer’s account." };
+  return { path: "packages", done: "Package added. The receipt is in the customer’s account." };
+}
+
+/** The button that sends the form. `clash` is a workshop place warned of and not yet added. */
+export function submitLabel(chosen: SaleChoice | null, clash: boolean): string {
+  if (clash) return "Add anyway";
+  if (!chosen) return "Add sale";
+  if (chosen.kind === "workshop") return "Add and book place";
+  return chosen.kind === "merch" ? "Add merch" : "Add package";
+}
 
 /** A price in cents, or null for anything that is not dollars to at most the cent. */
 export function priceCents(text: string): number | null {
@@ -178,6 +238,7 @@ export function addPackagePayload(f: AddPackageForm): SalePayload | null {
   if (f.chosen.kind === "workshop") {
     return f.chosen.unavailable ? null : { ...sale, workshop_id: f.chosen.workshopId, workshop_tier_id: f.chosen.id };
   }
+  if (f.chosen.kind === "merch") return { ...sale, merch_id: f.chosen.id };
   if (f.chosen.unlimited && !f.locationId) return null;
   if (f.chosen.instructorBound && !f.instructorId) return null;
   return {

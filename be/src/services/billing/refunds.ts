@@ -70,7 +70,7 @@ import {
   type RefundProgress,
 } from './balance'
 import { ADD_ON_REMOVED_REASON } from '../packages/add-on-sale'
-import { isGift } from './gift-sale'
+import { isGift, isGiftSale } from './gift-sale'
 import { isRefundedInFull } from './payment-methods'
 import { failedSinceCents, newPartRefund, partsReturnedCents, remainingCents, setPartRefunds } from './part-refunds'
 import {
@@ -628,15 +628,16 @@ export async function issueRefund(args: {
  * money, and the rest is the Refund's own unwind: the package is Voided and what
  * it had booked cancelled, or the workshop place given up; the sale and any
  * Receipt read refunded. The audit row commits with it. Refunded this way:
- *  - a gift staff added, a package or a workshop place (`packages/staff-sale.ts`,
- *    `workshops/staff-sale.ts`): a S$0 sale, so nothing goes back;
+ *  - a gift staff added, a package, a workshop place or Merch
+ *    (`packages/staff-sale.ts`, `workshops/staff-sale.ts`,
+ *    `catalog/merch-staff-sale.ts`): a S$0 sale, so nothing goes back;
  *  - a package or a workshop place paid for before the studio came to the
  *    platform (`paidElsewhere`): the admin gives the money back themselves, and
  *    Finance dates it off the Purchase, as it does a sale imported already returned.
  */
 async function refundWithNoPayment(args: {
   tenantId: string
-  targetTable: 'client_packages' | 'bookings'
+  targetTable: 'client_packages' | 'bookings' | 'purchases'
   targetId: string
   /** The Purchase to refund, opened first for an import that came with none. Runs in the unwind's transaction. */
   sale: () => Promise<string>
@@ -775,6 +776,16 @@ export async function issueSaleRefund(args: {
   const purchase = await purchaseById(args.tenantId, args.purchaseId)
   if (!purchase || purchase.clientId !== args.clientId) throw new NotFoundError('purchase_not_found')
   if (!isSaleKind(purchase.kind) || purchase.status === 'open') throw new BadRequestError('purchase_not_refundable')
+  if (purchase.kind === 'merch' && isGiftSale(purchase)) {
+    return refundWithNoPayment({
+      ...args,
+      targetTable: 'purchases',
+      targetId: purchase.id,
+      attendedCount: 0,
+      paidElsewhere: false,
+      sale: async () => purchase.id,
+    })
+  }
   return refundPurchaseAndAudit({
     tenantId: args.tenantId,
     purchaseId: args.purchaseId,
