@@ -63,6 +63,7 @@ import { SendSetPasswordButton } from "@/components/access/send-set-password-but
 import { SessionsRows } from "@/components/access/sessions-panel";
 import { ActionRow } from "@/components/access/action-row";
 import { attendanceLine, leftToUse } from "@/lib/profile-glance";
+import { telHref } from "@/lib/roster-package";
 import { runsStudio } from "@/lib/staff-role";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useBusy } from "@/lib/use-busy";
@@ -735,7 +736,7 @@ export default function ClientProfilePage({
                   </a>
                   {profile.phone ? (
                     <a
-                      href={`tel:${profile.phone.replace(/[^+\d]/g, "")}`}
+                      href={telHref(profile.phone)}
                       className="inline-flex items-center gap-1.5 hover:text-ink"
                     >
                       <Phone className="h-3.5 w-3.5 shrink-0" /> {profile.phone}

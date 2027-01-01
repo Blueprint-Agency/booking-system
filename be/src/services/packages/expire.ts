@@ -9,6 +9,7 @@ import { reportError } from '../../shared/logger'
 import { contentsLine, presentedKind } from '../notifications/purchase-email'
 import { sendTemplatedEmail } from '../notifications/send'
 import { recordExpired } from './ledger'
+import { ENDING_SOON_DAYS } from './renewal'
 
 const DAY_MS = 86_400_000
 
@@ -81,8 +82,8 @@ export async function sendLapsingAlerts(): Promise<void> {
         eq(clientPackages.active, true),
         eq(clientPackages.kind, 'credit_bundle'),
         gt(clientPackages.creditsOrSessionsRemaining, 0),
-        gte(clientPackages.expiresAt, new Date(at.getTime() + 6.5 * DAY_MS)),
-        lt(clientPackages.expiresAt, new Date(at.getTime() + 7.5 * DAY_MS)),
+        gte(clientPackages.expiresAt, new Date(at.getTime() + (ENDING_SOON_DAYS - 0.5) * DAY_MS)),
+        lt(clientPackages.expiresAt, new Date(at.getTime() + (ENDING_SOON_DAYS + 0.5) * DAY_MS)),
       ),
     )
   if (!lapsing.length) return
