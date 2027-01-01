@@ -36,6 +36,16 @@ test("CRD-28 a booking spends, a cancel in time returns, each with its signed am
   });
 });
 
+test("PKG-127 a class staff moved between packages reads as moved, never as cancelled or booked", () => {
+  const moved = { ...base, actor: "staff" as const, package_changed: true };
+  assert.deepEqual(movementLine(moved, "credit"), { label: "Moved from another package", amount: "-1", balance: 4 });
+  assert.deepEqual(movementLine({ ...moved, cause: "returned", delta: 1, balance_after: 5 }, "credit"), {
+    label: "Moved to another package",
+    amount: "+1",
+    balance: 5,
+  });
+});
+
 test("CRD-28 a kept credit says why it stayed spent", () => {
   const kept = { ...base, cause: "kept" as const, delta: 0 };
   const late = { ...kept, booking: { ...base.booking!, cancelled_late: true } };
