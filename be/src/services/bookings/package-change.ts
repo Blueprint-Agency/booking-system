@@ -296,8 +296,9 @@ async function carryOut(
       note,
     })
     agrees(taken.remaining === to.remainingAfter)
-    // The No-show stands, and it is this package's credit it forfeits now.
-    if (bk.state === 'no_show') await recordMovement(tx, { ...movement, clientPackageId: to.pkg.id, cause: 'no_show' })
+    // The No-show stands, and it is this package's credit it forfeits now. The
+    // note marks it a Package change's, so who marked the No-show is not read off it.
+    if (bk.state === 'no_show') await recordMovement(tx, { ...movement, clientPackageId: to.pkg.id, cause: 'no_show', note })
   }
 
   await tx
@@ -307,7 +308,8 @@ async function carryOut(
 
   // The whole change in one row, an Unlimited Plan's side included, which writes
   // no Credit movement. Filed on the member, not the booking: the reason is free
-  // text that may name them, and deleting them permanently clears it from here.
+  // text that may name them, and deleting them permanently takes their name,
+  // email, phone and ids out of it (clients/erase-audit-row.ts).
   await tx.insert(auditLog).values({
     tenantId,
     actorStaffId: by.actorStaffId,

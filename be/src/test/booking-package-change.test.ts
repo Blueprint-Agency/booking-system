@@ -729,6 +729,51 @@ describe('an Admin changes which package pays for a class booking', { skip: inte
     }
   })
 
+  test('PKG-122 a refund of the package that paid, at the same moment, takes the class only if it is still on it', async () => {
+    for (const refundFirst of [true, false]) {
+      const who = await member()
+      const from = await holds(who, 'credit_bundle', { sale: {} })
+      const to = await holds(who)
+      const id = await book(who, await addClass({ startsIn: 3 * DAY }), from)
+      const calls = [() => refund(who, from), () => change(id, from, to)]
+      const [first, second] = await inFlightTogether(harness.db, await classOf(id), refundFirst ? calls : calls.reverse())
+      expect(first!, 200)
+      if (refundFirst) expect(second!, 409, 'package_change_not_allowed', 'booking_cancelled')
+      else expect(second!, 200)
+      assert.equal((await booking(id)).state, refundFirst ? 'cancelled' : 'confirmed')
+      assert.equal(await left(to), refundFirst ? 5 : 4)
+      assert.equal((await pkg(from)).active, false)
+    }
+  })
+
+  test('PKG-122 a mark made at the same moment stands on the changed booking, and two classes swapping packages at once both go through', async () => {
+    const who = await member()
+    const from = await holds(who)
+    const to = await holds(who)
+    const id = await book(who, await addClass(), from)
+    const marks = [() => mark(id, true), () => noShow(id)]
+    for (const [i, marked] of marks.entries()) {
+      const bookingRow = sql`SELECT id FROM bookings WHERE id = ${id}`
+      const [a, b] = i === 0 ? [from, to] : [to, from]
+      if (i === 1) expect(await mark(id, false), 200)
+      const [moved, put] = await inFlightTogether(harness.db, bookingRow, [() => change(id, a!, b!), marked])
+      expect(moved!, 200)
+      expect(put!, 200)
+      assert.deepEqual(await paidBy(id), [b, 1])
+      assert.equal((await booking(id)).checkInState, i === 0 ? 'attended' : 'no_show')
+    }
+    assert.deepEqual((await history(who, from)).filter(m => m.cause === 'no_show').length, 1)
+
+    const other = await book(who, await addClass(), to)
+    const answers = await inFlightTogether(harness.db, packageRow(from < to ? from : to), [
+      () => change(id, from, to),
+      () => change(other, to, from),
+    ])
+    for (const answer of answers) expect(answer, 200)
+    assert.deepEqual([await paidBy(id), await paidBy(other)], [[to, 1], [from, 1]])
+    assert.deepEqual([await left(from), await left(to)], [4, 4])
+  })
+
   /* ── what follows from it ───────────────────────────────────────────── */
 
   test('PKG-124 a cancel after a change returns the credit to the package that pays now, or keeps that one’s, by the member, staff or the whole class', async () => {
@@ -814,6 +859,34 @@ describe('an Admin changes which package pays for a class booking', { skip: inte
     // The mark taken back: the credit stays spent on the new package, and no history shows a No-show.
     expect(await mark(id, false), 200)
     assert.deepEqual([...(await causes(trial)), ...(await causes(to))].filter(m => m[0] === 'no_show'), [])
+  })
+
+  test('PKG-133 the Admin who changed the package is never named as the one who booked the class or marked the No-show, on a booking from before the Status history', async () => {
+    const who = await member()
+    const plan = await holds(who, 'unlimited')
+    const bundle = await holds(who)
+    const other = await holds(who)
+    const classId = await addClass()
+    const onPlan = await book(who, classId, plan)
+    const missed = await book(who, await addClass(), bundle)
+    expect(await noShow(missed), 200)
+    const forget = (id: string) =>
+      harness.db.delete(schema.bookingStatusChanges).where(eq(schema.bookingStatusChanges.bookingId, id))
+    for (const id of [onPlan, missed]) await forget(id)
+    const changes = async (id: string) =>
+      expect(await call('GET', one.admin.headers, `/portal/admin/bookings/${id}/history`), 200).changes
+    const inTable = async () => {
+      const held = (await booking(missed)).classId
+      const { attendance } = expect(await call('GET', one.admin.headers, `/portal/admin/schedule/classes/${held}`), 200)
+      return attendance.rows.find((r: any) => r.booking_id === missed).change
+    }
+    const before = { onPlan: await changes(onPlan), missed: await changes(missed), row: await inTable() }
+    // A plan spends nothing, so nobody is on record as having booked that one.
+    assert.deepEqual([before.onPlan[0].by, before.missed[0].by, before.row.by], [null, 'staff', 'staff'])
+
+    expect(await change(onPlan, plan, bundle), 200)
+    expect(await change(missed, bundle, other), 200)
+    assert.deepEqual({ onPlan: await changes(onPlan), missed: await changes(missed), row: await inTable() }, before)
   })
 
   test('PKG-127 the member reads the move in both packages’ histories without the Admin’s name or reason, and their booking shows the package that pays now', async () => {
