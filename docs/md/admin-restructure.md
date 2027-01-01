@@ -68,8 +68,19 @@ Every staff page looks and measures the same, from a phone to a wide monitor:
 
 - **Full width.** The shell's padding is the only margin: a page never sets a width of its own (`page-layout.test.ts` holds it to that). What fills the width is the layout inside: cards in a `CardGrid` (as many to a row as fit), lists with columns from `lg` (`ListHeader`), forms in `FormSection`s (the name beside the fields) with their fields in a `FieldGrid`. No text box runs the width of the screen.
 - **No descriptions.** A page is its title and its actions, and a section its title: labels, column names and empty states have to say what a thing is. What stays is a hint under one field, where the label can't carry it (a unit, what blank means), and what a dialog's action will do before it is done.
-- **One look for each part:** `FilterChips` for a list's filter, `Tabs` for Active and Archived, `EmptyState` for a list with nothing in it.
-- **A thumb can hit it.** On a touch screen, whatever its width, every button and typed field is at least 44px and every typed field is set at 16px or more, so focusing one never zooms an iPhone. `globals.css` floors them in one place (the 90% root makes `h-10` 36px); a mouse keeps the compact sizes. A link drawn as a button takes `pointer-coarse:min-h-tap`, a name in a line of text `tap-area`.
+- **One look for each part:** `PageTitle`, `BackLink`, `FilterChips` for a list's filter, `UnderlineTabs` for the parts of a page, `Tabs` for Active and Archived, `EmptyState` for a list with nothing in it.
+- **One type scale** (the studio owner's design, January 2027), set in `globals.css` and named for what the text does. No other size can be written (`type-scale.test.ts`).
+
+  | Class | For | Phone (under 768px) | Wider |
+  |---|---|---|---|
+  | `text-title` | The page's name, one a page; the figure a card is there for | 22/28 | 22/28 |
+  | `text-base` | What leads: a section's or a dialog's heading | 16/24 | 16/24 |
+  | `text-sm` | The body: names, cells, fields, buttons, tabs, values | 16/24 | 13/18 |
+  | `text-xs` | What supports it: second lines, field labels, pills, heads of columns | 14/20 | 12/16 |
+  | `text-label` | Badges, counts, initials, the calendar's grid, the tab bar | 12/16 | 12/16 |
+
+- **One spacing step and one radius a role.** Spacing steps by 4px on a phone, where a page's edge is 16px, and by 3.6px wider. A control is 12px round, a card, a dialog or a sheet 16px, a pill fully round.
+- **A thumb can hit it.** On a touch screen, whatever its width, every button and typed field is at least 44px and every typed field is set at 16px or more, so focusing one never zooms an iPhone. `globals.css` floors them in one place (the 90% root makes `h-10` 36px); a mouse keeps the compact sizes. A filter pill is drawn 36px and pressed at 44. A link drawn as a button takes `pointer-coarse:min-h-tap`, a name in a line of text `tap-area`.
 - **Nothing is missing on a phone.** A list that drops its columns says what they said on the row itself: a transaction its type and how it was paid, a receipt its kind and the member's email, a customer when they joined. Names, titles and emails wrap rather than being cut, since a phone has no hover to read the rest with.
 - **The main action stays on screen on a phone.** Below `md`, a long form's Save or Create, with its Cancel or Reset, is pinned to the foot of the screen while the form is scrolled (`FormActions`): new class (Repeat weekly too), the class, private session and corporate session editors, the workshop editor, corporate package, promo code, Global Policy, Business details and an Instructor's profile. One bar a page, on screen only with its own form or card, above the Instructor's tab bar and the home bar. It goes back to the end of the form while a text field is typed in, and an error shows just above it. A dialog long enough to scroll keeps its footer in view the same way. Not pinned: a short form that is one section of a page (PayNow's WhatsApp message, the Private Sessions booking window, Request leave), a destructive action (Cancel class), and anything from `md` up.
 
@@ -649,7 +660,7 @@ Both admin and instructor can perform check-in (instructor scoped to own session
 
 **The client list** is one row a client, one **Status** each, with no tags, photos or tinted rows.
 
-- **Above it**: **Search**, by name or booking code; **Add** (Add member); and the filters, each with its count: **All**, **Booked** (not marked yet), **Attended**, **No-show**, **Late cancel**, **Cancelled** and **Waitlist**. One that holds nobody is left out, unless it is the one chosen. A private session, one or two people, has none of these.
+- **Above it**: **Search**, by name or booking code; **Add** (Add member); and the filters, each with its count: **All**, **Booked** (not marked yet), **Attended**, **No-show**, **Late cancel**, **Cancelled** and **Waitlist**. One that holds nobody is left out, unless it is the one chosen. A private session, one or two people, has none of these. On a phone, a class whose clients all fit one page says how many there are ("7 clients") in place of Search and the filters; they come back as soon as anyone is under Cancelled or Waitlist, or one of them is in use, so nobody is out of reach.
 - **A change moves nobody.** A row whose status changes, here or at another desk, stays where it is, with the keyboard on it, until the filter is pressed again or the order changes.
 - **Pages** of ten, "1–10 of 15" with arrows, only when there are more than ten. A filter, a search, another order or another class goes back to the first; a change of status or a refresh keeps the page.
 - **Order**: by name, the late cancels last. Pressing a heading sorts by it, and again turns it round.

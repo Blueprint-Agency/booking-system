@@ -71,14 +71,41 @@ function misfits(page: Page): Promise<string[]> {
   })
 }
 
+/** A phone's type scale (fe-portal/src/app/globals.css): each size with its line, in px. */
+const SIZES = ['22/28', '16/24', '14/20', '12/16']
+
+/** Text on screen set in any other size, and a page's name that is not the one title. */
+function offScale(page: Page): Promise<string[]> {
+  return page.evaluate(sizes => {
+    const px = (value: string) => Math.round(parseFloat(value) * 10) / 10
+    const sizeOf = (el: Element) => {
+      const { fontSize, lineHeight } = getComputedStyle(el)
+      return `${px(fontSize)}/${px(lineHeight)}`
+    }
+    const wrong = new Set<string>()
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+      const el = node.parentElement!
+      if (!node.textContent?.trim() || el.closest('script, style') || !el.checkVisibility({ visibilityProperty: true })) continue
+      if (!sizes.includes(sizeOf(el))) wrong.add(`"${node.textContent.trim().slice(0, 40)}" is ${sizeOf(el)}`)
+    }
+    const titles = [...document.querySelectorAll('main h1')].map(sizeOf)
+    if (titles.join() !== sizes[0]) wrong.add(`the title is ${titles.join(' and ')}`)
+    return [...wrong]
+  }, SIZES)
+}
+
 async function expectToFit(page: Page, path: string) {
+  await page.setViewportSize({ width: 360, height: 740 })
   await page.goto(`${studio().urls.portal}${path}`)
   await expect(page.locator('main h1')).toBeVisible()
   await expect(page.locator('.page-loader')).toHaveAttribute('data-state', 'idle')
   await expect.poll(() => misfits(page), { message: path }).toEqual([])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => offScale(page), { message: `${path}: sizes of text` }).toEqual([])
 }
 
-test('ADM-23 on a phone no admin page scrolls sideways, and every button and field is big enough for a thumb', async ({
+test('ADM-23, ADM-30 on a phone no admin page scrolls sideways, every button and field is big enough for a thumb, and text has only the four sizes', async ({
   page,
   request,
 }) => {
@@ -87,7 +114,7 @@ test('ADM-23 on a phone no admin page scrolls sideways, and every button and fie
   for (const path of ADMIN_PAGES) await test.step(path, () => expectToFit(page, `/admin/${path}`))
 })
 
-test('ADM-24 on a phone no instructor page scrolls sideways, and every button and field is big enough for a thumb', async ({
+test('ADM-24, ADM-30 on a phone no instructor page scrolls sideways, every button and field is big enough for a thumb, and text has only the four sizes', async ({
   page,
   request,
 }) => {
