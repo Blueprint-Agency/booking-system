@@ -5,25 +5,28 @@ import {
   ADD_ON_METHODS,
   addOnPayload,
   isCorrection,
-  needsMethod,
+  isNewSale,
   type AddOnMethod,
   type AddOnPayload,
 } from "@/lib/cross-location";
+import { ProcessedByField } from "@/components/sales/processed-by";
 import { useBusy } from "@/lib/use-busy";
 
 /**
  * Staff attach, correct or remove a **Cross-Location Add-On** on one Unlimited
  * Plan (§5). One attached at a price is a sale the studio has already taken the
- * money for, so staff say how it was paid; correcting its amount afterwards
- * does not ask again. Every change is logged with its reason.
+ * money for, so staff say how it was paid and who processed it; correcting its
+ * amount afterwards does not ask again. Every change is logged with its reason.
  */
 export function CrossLocationDialog({
   packageName,
+  memberName,
   currentPaidSgd,
   onSave,
   onClose,
 }: {
   packageName: string;
+  memberName: string;
   /** What the plan carries today — null means Home Location only. */
   currentPaidSgd: string | null;
   onSave: (payload: AddOnPayload) => Promise<void>;
@@ -32,9 +35,10 @@ export function CrossLocationDialog({
   const attached = currentPaidSgd !== null;
   const [amount, setAmount] = useState(currentPaidSgd ?? "");
   const [method, setMethod] = useState<AddOnMethod | null>(null);
+  const [processedBy, setProcessedBy] = useState("");
   const [reason, setReason] = useState("");
   const [busy, run] = useBusy();
-  const form = { currentPaidSgd, amount, method, reason };
+  const form = { currentPaidSgd, amount, method, processedBy, reason };
   const payload = addOnPayload(form);
   return (
     <Dialog
@@ -66,17 +70,20 @@ export function CrossLocationDialog({
             </p>
           )}
         </div>
-        {needsMethod(form) && (
-          <div className="space-y-1.5">
-            <Label>Payment method (required)</Label>
-            <RadioGroup
-              label="Payment method"
-              value={method}
-              onValueChange={setMethod}
-              options={ADD_ON_METHODS}
-              className="grid grid-cols-3 gap-2 space-y-0"
-            />
-          </div>
+        {isNewSale(form) && (
+          <>
+            <div className="space-y-1.5">
+              <Label>Payment method (required)</Label>
+              <RadioGroup
+                label="Payment method"
+                value={method}
+                onValueChange={setMethod}
+                options={ADD_ON_METHODS}
+                className="grid grid-cols-3 gap-2 space-y-0"
+              />
+            </div>
+            <ProcessedByField id="xloc-processed-by" customerName={memberName} value={processedBy} onChange={setProcessedBy} />
+          </>
         )}
         <div className="space-y-1.5">
           <Label htmlFor="xloc-reason">Reason (required)</Label>

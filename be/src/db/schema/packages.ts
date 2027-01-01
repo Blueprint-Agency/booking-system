@@ -34,6 +34,7 @@ import {
   promoCodeStatusEnum,
   promoCodeProductEnum,
   promoCodeRedemptionStatusEnum,
+  saleProcessorEnum,
 } from '../enums'
 
 // ---------- class_packages (admin catalogue, §4d, §5) ----------
@@ -446,6 +447,12 @@ export const clientPackages = pgTable(
     purchaseId: uuid('purchase_id').references((): AnyPgColumn => purchases.id, {
       onDelete: 'restrict',
     }),
+    /**
+     * Who **Processed** the sale, on a plan with no Purchase (imported, or from
+     * before every sale had one). With one, `purchases` says it.
+     */
+    processedBy: saleProcessorEnum('processed_by'),
+    processedByStaffId: uuid('processed_by_staff_id').references(() => staffUsers.id, { onDelete: 'restrict' }),
   },
   table => ({
     // Migration 0148 dropped the one-trial index, which was the only index
@@ -457,6 +464,14 @@ export const clientPackages = pgTable(
     locationIdFkIdx: index('client_packages_location_id_fk_idx').on(table.locationId),
     soldLocationIdFkIdx: index('client_packages_sold_location_id_fk_idx').on(table.soldLocationId),
     purchaseIdFkIdx: index('client_packages_purchase_id_fk_idx').on(table.purchaseId),
+    processedByStaffIdFkIdx: index('client_packages_processed_by_staff_id_fk_idx')
+      .on(table.processedByStaffId)
+      .where(sql`${table.processedByStaffId} IS NOT NULL`),
+    // A staff member is named exactly when one processed it.
+    processedByShape: check(
+      'client_packages_processed_by_shape',
+      sql`(${table.processedBy} IS NOT DISTINCT FROM 'staff') = (${table.processedByStaffId} IS NOT NULL)`,
+    ),
     sourceClassPackageIdFkIdx: index('client_packages_source_class_package_id_fk_idx').on(table.sourceClassPackageId),
     sourcePtPackageIdFkIdx: index('client_packages_source_pt_package_id_fk_idx').on(table.sourcePtPackageId),
     clientKindIdx: index('client_packages_client_kind_idx').on(table.tenantId, table.clientId, table.kind),

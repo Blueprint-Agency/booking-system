@@ -25,8 +25,10 @@ import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { sgdText, toCents, toSgd } from '../../shared/money'
 import { linesTotalCents, saleLine } from '../billing/purchase-lines'
 import { openPurchase, openSettledPurchase, purchaseById } from '../billing/purchases'
+import { chosenProcessor } from '../billing/sale-processor'
 import {
   askedPrice,
+  askedProcessor,
   assertAgreedTotal,
   assertSameRequest,
   holdMember,
@@ -74,6 +76,8 @@ export interface StaffSaleInput {
   crossLocation?: boolean
   /** The Bound Instructor for an Instructor-Bound PT package. */
   instructorId?: string | null
+  /** Who processed it: `customer`, or a staff id. Required of a new sale (`billing/sale-processor.ts`). */
+  processedBy?: string | null
   actedByStaffId: string
 }
 
@@ -97,6 +101,7 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
       return { clientPackageId }
     }
 
+    const processor = await chosenProcessor(tenantId, input.processedBy)
     const pkg = await sellablePackage(tenantId, input)
     assertPurchasableLocation(pkg.kind, input.locationId)
     if (input.locationId) await assertLocation(tenantId, input.locationId)
@@ -142,6 +147,7 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
       clientId: input.clientId,
       kind,
       lines,
+      processor,
       metadata: {
         kind,
         package_id: input.packageId,
@@ -227,6 +233,7 @@ const requested = (input: StaffSaleInput) => ({
   locationId: input.locationId ?? null,
   crossLocation: input.crossLocation ?? false,
   instructorId: input.instructorId ?? null,
+  ...askedProcessor(input.processedBy),
 })
 
 async function assertLocation(tenantId: string, locationId: string): Promise<void> {

@@ -6,6 +6,7 @@ import { toSgd } from '../../shared/money'
 import { disputeOpen, refundInFlight } from './balance'
 import { isGift } from './gift-sale'
 import { partRefundedCents } from './part-refunds'
+import type { SaleRef } from './sale-processor'
 import { heldPaymentsFor, isSaleKind, lessParts, SALE_KINDS } from './refunds'
 
 /**
@@ -47,6 +48,8 @@ export interface MemberPaymentView {
   dispute: 'open' | 'lost' | null
   /** The Refund of the sale it paid for, offered here only when it can be issued from nowhere else. */
   saleRefund: SaleRefund | null
+  /** The sale it paid for, by the row that says who processed it. Null until there is one: an open or abandoned Purchase sold nothing. */
+  sale: SaleRef | null
   createdAt: Date
   /** Merch staff gave free (`giftedMerch`): nothing was paid, and `status` is `refunded` once taken back. */
   gift: boolean
@@ -143,6 +146,7 @@ export async function listMemberPayments(
     partRefundedSgd: r.partRefunds.length > 0 ? toSgd(partRefundedCents(r.partRefunds)) : null,
     dispute: disputeOpen(r.disputeStatus) ? 'open' : r.disputeStatus === 'lost' ? 'lost' : null,
     saleRefund: saleRefundOf(r),
+    sale: ['paid', 'refunded'].includes(r.purchaseStatus) ? { of: 'purchase', id: r.purchaseId } : null,
     createdAt: r.createdAt,
     gift: false,
   }))
@@ -184,6 +188,7 @@ async function giftedMerch(tenantId: string, clientId: string): Promise<MemberPa
       r.status === 'paid'
         ? { purchaseId: r.id, purchaseKind: 'merch', amountSgd: '0.00', paymentCount: 0, byHand: false }
         : null,
+    sale: { of: 'purchase', id: r.id },
     createdAt: r.createdAt,
     gift: true,
   }))

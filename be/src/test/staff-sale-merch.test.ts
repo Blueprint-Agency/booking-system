@@ -63,6 +63,7 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
       price_sgd: '45.00',
       total_sgd: over.price_sgd ?? '45.00',
       payment_method: 'card',
+      processed_by: 'customer',
       ...over,
     })
   const GIFT = { price_sgd: '0', payment_method: 'gift', note: 'Prize winner' }
@@ -327,7 +328,7 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
       .insert(schema.classPackages)
       .values({ tenantId: one.id, name: `${NAME} bundle`, kind: 'credit_bundle', credits: 5, validityDays: 30, priceSgd: '45.00' })
       .returning({ id: schema.classPackages.id })
-    const sale = { price_sgd: '45.00', total_sgd: '45.00', payment_method: 'card' }
+    const sale = { price_sgd: '45.00', total_sgd: '45.00', payment_method: 'card', processed_by: 'customer' }
     const sellPackage = (clientId: string, request_id: string) =>
       call(admin.headers, 'POST', `/portal/admin/clients/${clientId}/packages`, {
         ...sale,
@@ -506,6 +507,7 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
         clientId: buyer.id,
         merchId: mat.id,
         totalSgd: how.priceSgd,
+        processedBy: n === 0 ? staff.id : 'customer',
         actedByStaffId: staff.id,
         ...how,
       })
@@ -515,11 +517,11 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
     const read = async () =>
       (await finance.getFinance(copy, {})).rows
         .filter(r => r.kind === 'merch')
-        .map(r => [r.method_label, r.list_price_sgd, r.paid_sgd, r.complimentary, r.refunded])
+        .map(r => [r.method_label, r.list_price_sgd, r.paid_sgd, r.complimentary, r.refunded, r.processed_by!.name])
         .sort()
     assert.deepEqual(await read(), [
-      ['Gift', 45, 0, true, false],
-      ['PayNow', 45, 45, false, false],
+      ['Gift', 45, 0, true, false, 'Copied 1'],
+      ['PayNow', 45, 45, false, false, 'Seller'],
     ])
 
     const [seller] = await harness.db.select().from(schema.staffUsers).where(eq(schema.staffUsers.tenantId, copy))
@@ -536,8 +538,8 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
       assert.equal(back.complete, true)
     }
     assert.deepEqual(await read(), [
-      ['Gift', 45, 0, true, true],
-      ['PayNow', 45, 45, false, true],
+      ['Gift', 45, 0, true, true, 'Copied 1'],
+      ['PayNow', 45, 45, false, true, 'Seller'],
     ])
     const standing = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.tenantId, source))
     assert.deepEqual(standing.map(p => p.status), ['paid', 'paid'], 'the source is untouched')

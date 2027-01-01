@@ -60,6 +60,8 @@ import { CancelBookingDialog } from "@/components/bookings/cancel-booking-dialog
 import type { StaffCancelPreview } from "@/lib/staff-cancel";
 import { sourceBadge, type BookingSource } from "@/lib/class-seats";
 import { creditKept, type StaffCancellation } from "@/lib/cancellations";
+import { ProcessedByValue } from "@/components/sales/processed-by";
+import type { ProcessedBy } from "@/lib/processed-by";
 import { ChangeEmailDialog } from "@/components/clients/change-email-dialog";
 import { EditProfileDialog } from "@/components/clients/edit-profile-dialog";
 import { banEnd, BookingBanDialog } from "@/components/clients/booking-ban-dialog";
@@ -167,6 +169,8 @@ interface ApiPackage {
    */
   paid_online: boolean;
   voided: boolean;
+  /** Who processed the sale. Optional, here and below: a server not yet redeployed does not send it. */
+  processed_by?: ProcessedBy | null;
 }
 
 type PackageStanding = "running" | "dormant" | "expired" | "used_up" | "ended";
@@ -245,6 +249,8 @@ interface ApiPayment extends PaymentStanding {
   refunded_at: string | null;
   /** Its Refund, where no package or booking on this page offers one. Optional: a server not yet redeployed does not send it. */
   sale_refund?: ApiSaleRefund | null;
+  /** Null while nothing is sold yet. */
+  processed_by?: ProcessedBy | null;
   created_at: string;
 }
 
@@ -283,6 +289,26 @@ interface ApiWorkshopPurchase {
   paid_elsewhere?: boolean;
   /** Given free by the studio: the Refund button takes it back. Absent from a server not yet redeployed. */
   gift?: boolean;
+  processed_by?: ProcessedBy | null;
+}
+
+/** What the lists below need to say who processed each sale, and to change it. */
+interface Processing {
+  customerName: string;
+  /** Left out for a read-only viewer. */
+  onChanged?: () => void;
+}
+
+/** One quiet line under what was sold. */
+function ProcessedByLine({ value, what, processing }: { value?: ProcessedBy | null; what: string; processing: Processing }) {
+  return (
+    value && (
+      <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1 text-xs text-muted">
+        Processed by
+        <ProcessedByValue value={value} what={what} {...processing} />
+      </div>
+    )
+  );
 }
 
 /**
@@ -614,6 +640,10 @@ export default function ClientProfilePage({
   }
 
   const blocked = Boolean(profile?.deleted_at);
+  const processing: Processing = {
+    customerName: profile?.name ?? "Customer",
+    onChanged: canEdit ? () => void load() : undefined,
+  };
 
   return (
     <div>
@@ -833,6 +863,7 @@ export default function ClientProfilePage({
                 ) : (
                   <PackageList
                     list={profile.packages}
+                    processing={processing}
                     canEdit={canEdit}
                     onAction={onPackageAction}
                     onHistory={openCreditHistory}
@@ -862,6 +893,7 @@ export default function ClientProfilePage({
                       <div className="border-t border-border">
                         <PackageList
                           list={profile.past_packages}
+                          processing={processing}
                           canEdit={canEdit}
                           onAction={onPackageAction}
                           onHistory={openCreditHistory}
@@ -906,6 +938,7 @@ export default function ClientProfilePage({
                 <div {...tabPanelProps("activity", "payments")} hidden={tab !== "payments"}>
                   <PaymentsPanel
                     payments={profile.payments}
+                    processing={processing}
                     wanted={wanted}
                     onRefund={
                       canEdit
@@ -931,6 +964,7 @@ export default function ClientProfilePage({
                 <Section title="Workshop purchases" count={profile.workshop_purchases.length}>
                   <WorkshopPurchaseList
                     purchases={profile.workshop_purchases}
+                    processing={processing}
                     canEdit={canEdit}
                     onRefund={setWorkshopRefundFor}
                     wanted={wanted}
@@ -1053,6 +1087,7 @@ export default function ClientProfilePage({
       {canEdit && crossLocationFor && (
         <CrossLocationDialog
           packageName={crossLocationFor.package_name}
+          memberName={profile?.name ?? "Customer"}
           currentPaidSgd={crossLocationFor.cross_location_paid_sgd}
           onSave={(payload) =>
             runEdit(
@@ -1496,6 +1531,7 @@ function DetailsCard({ profile }: { profile: ApiProfile }) {
 
 function PackageList({
   list,
+  processing,
   canEdit,
   onAction,
   onHistory,
@@ -1503,6 +1539,7 @@ function PackageList({
   noun,
 }: {
   list: ApiPackage[];
+  processing: Processing;
   canEdit: boolean;
   onAction: (action: PackageAction, p: ApiPackage) => void;
   onHistory: (p: ApiPackage) => void;
@@ -1531,6 +1568,7 @@ function PackageList({
           <PackageRow
             key={p.id}
             p={p}
+            processing={processing}
             canEdit={canEdit}
             onAction={onAction}
             onHistory={onHistory}
@@ -1573,12 +1611,14 @@ function PackageField({ label, children }: { label: string; children: ReactNode 
 
 function PackageRow({
   p,
+  processing,
   canEdit,
   onAction,
   onHistory,
   wanted,
 }: {
   p: ApiPackage;
+  processing: Processing;
   canEdit: boolean;
   onAction: (action: PackageAction, p: ApiPackage) => void;
   onHistory: (p: ApiPackage) => void;
@@ -1621,6 +1661,7 @@ function PackageRow({
           {p.payment_disputed && <Badge tone="warning">{PAYMENT_DISPUTED_LABEL}</Badge>}
         </div>
         {about && <div className="mt-0.5 break-words text-xs text-muted">{about}</div>}
+        <ProcessedByLine value={p.processed_by} what={p.package_name} processing={processing} />
       </div>
 
       {/* Steps aside in columns, so each field is a cell of the row. */}
@@ -1755,11 +1796,13 @@ function OpenPurchaseList({
 
 function WorkshopPurchaseList({
   purchases,
+  processing,
   canEdit,
   onRefund,
   wanted,
 }: {
   purchases: ApiWorkshopPurchase[];
+  processing: Processing;
   canEdit: boolean;
   onRefund: (w: ApiWorkshopPurchase) => void;
   wanted: string | null;
@@ -1798,6 +1841,7 @@ function WorkshopPurchaseList({
                   </span>
                 )}
               </div>
+              <ProcessedByLine value={w.processed_by} what={w.workshop_name} processing={processing} />
               {/* Same notice-not-gate treatment as the package rows (§14). */}
               {w.refundable && w.refund_notice && (
                 <div className="mt-1 flex items-start gap-1 text-xs text-warning-ink">
@@ -2278,10 +2322,12 @@ function BookingsPanel({
  */
 function PaymentsPanel({
   payments,
+  processing,
   wanted,
   onRefund,
 }: {
   payments: ApiPayment[];
+  processing: Processing;
   wanted: string | null;
   /** Null for staff who may not refund. */
   onRefund: ((p: ApiPayment) => void) | null;
@@ -2326,6 +2372,7 @@ function PaymentsPanel({
                       {!p.refunded_at && p.part_refunded_sgd && (
                         <div className="text-xs text-muted">S${p.part_refunded_sgd} went back to them</div>
                       )}
+                      <ProcessedByLine value={p.processed_by} what={p.item_name} processing={processing} />
                     </div>
                   </div>
                   <div className="flex w-full flex-wrap items-center justify-end gap-x-3 gap-y-1 @lg:w-auto @lg:shrink-0">

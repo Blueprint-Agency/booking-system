@@ -462,7 +462,7 @@ export async function bookSettledPlace(
   args: Pick<
     BookWorkshopInput,
     'clientId' | 'workshopId' | 'workshopTierId' | 'listPriceSgd' | 'appliedPromotionId' | 'appliedPromoCodeId'
-  > & { sale: Pick<OpenPurchaseInput, 'id' | 'metadata' | 'lines' | 'billTo'> },
+  > & { sale: Pick<OpenPurchaseInput, 'id' | 'metadata' | 'lines' | 'billTo' | 'processor'> },
 ): Promise<{ bookingId: string; qrToken: string; code: string }> {
   const { sale, ...place } = args
   const booked = await db.transaction(async () => {

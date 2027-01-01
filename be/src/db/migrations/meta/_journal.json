@@ -1177,6 +1177,13 @@
       "when": 1798796305489,
       "tag": "0167_booking_status_changes",
       "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1798815236776,
+      "tag": "0168_sale_processor",
+      "breakpoints": true
     }
   ]
 }

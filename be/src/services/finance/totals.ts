@@ -24,6 +24,7 @@ import {
   type MoneyEventKind,
   type MoneyEventType,
 } from './events'
+import type { ProcessedByView } from '../billing/sale-processor'
 import { methodLabel, type MethodCategory } from './methods'
 
 /** One way a Money Event was paid, as the endpoints serialize it. */
@@ -76,6 +77,8 @@ export interface FinanceLine {
   methods: FinanceMethod[]
   /** The methods as one cell — "Visa ··4242", "Visa ··4242 + PayNow". Null when there are none. */
   method_label: string | null
+  /** Who Processed the sale, and the row an edit of it changes. Null on instructor pay. */
+  processed_by: ProcessedByView | null
   instructor_id: string | null
   instructor_name: string | null
   pay_sgd: number | null
@@ -167,6 +170,7 @@ function serialize(e: MoneyEvent): FinanceLine {
       label: m.label,
     })),
     method_label: methodLabel(e.methods ?? []),
+    processed_by: e.processedBy ?? null,
     instructor_id: e.instructorId,
     instructor_name: e.instructorName,
     pay_sgd: num(e.paySgd),

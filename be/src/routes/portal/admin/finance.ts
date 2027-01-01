@@ -24,6 +24,17 @@ import {
   payrollSaveStatus,
   type PayrollSaveFailure,
 } from '../../../services/payroll/save-reasons'
+import {
+  CUSTOMER,
+  NOT_SET,
+  processedByView,
+  processorChoices,
+  SALE_ROWS,
+  saleDetails,
+  setSaleProcessor,
+} from '../../../services/billing/sale-processor'
+import { explainInvalid } from '../../explain-invalid'
+import { processedByField } from './processed-by'
 import { tenantId } from '../../../middleware/tenant'
 import { csvFile } from '../../../shared/csv'
 import { dateTime } from '../../../shared/date-time'
@@ -34,9 +45,10 @@ import { dateTime } from '../../../shared/date-time'
 // See docs/md/spec-finance.md and be/docs/adr/0002-finance-replaces-payroll.md.
 //
 // Read/write for admins (gated in routes/portal/admin/index.ts).
-// Only Instructor Pay and Manual Entries are writable — there is deliberately no
-// endpoint that edits a purchase or a Refund, because those are the payment
-// provider's record and not ours to restate.
+// Of the money, only Instructor Pay and Manual Entries are writable — there is
+// deliberately no endpoint that edits a purchase's or a Refund's amount, because
+// those are the payment provider's record and not ours to restate. Who processed
+// a sale is the studio's own note, and may be corrected.
 //
 // A save that didn't happen answers with its reason; the status comes from
 // `payrollSaveStatus` and the sentence from `payrollSaveMessage` — this file
@@ -66,6 +78,8 @@ const listQuery = z.object({
   needs_pay: z.enum(['true', 'false']).optional(),
   /** How it was paid, by category. Money out is never paid any way, so it drops out. */
   method: z.enum(METHOD_CATEGORIES).optional(),
+  /** Who processed the sale: the customer, a staff id, or nobody recorded. A Refund goes with its sale; money out drops out. */
+  processed_by: z.union([z.enum([CUSTOMER, NOT_SET]), z.string().uuid().toLowerCase()]).optional(),
   from: dateTime('A from time').optional(),
   to: dateTime('A to time').optional(),
 })
@@ -110,6 +124,10 @@ const createManualBody = z.object({
 
 const manualParam = z.object({ id: z.string().uuid() })
 
+// A sale, by the row that says who processed it: a ledger row's `processed_by.sale`.
+const saleParam = z.object({ of: z.enum(SALE_ROWS), id: z.string().uuid() })
+const processedByBody = z.object({ processed_by: processedByField })
+
 /** The failure response for a pay write — one shape for both handlers. */
 const saveFailure = (c: Context, kind: PayrollKind, failure: PayrollSaveFailure) =>
   c.json(
@@ -131,6 +149,7 @@ const filterFrom = (q: z.infer<typeof listQuery>): LedgerFilter => ({
   entity: q.entity,
   needsPayOnly: q.needs_pay === 'true',
   methods: q.method ? [q.method] : undefined,
+  processedBy: q.processed_by,
   from: q.from ? new Date(q.from) : undefined,
   to: q.to ? new Date(q.to) : undefined,
 })
@@ -168,6 +187,34 @@ const app = new Hono()
       'Content-Disposition': 'attachment; filename="finance.csv"',
     })
   })
+  // Who a sale may be processed by, and whom the filter offers.
+  .get('/processors', async c => {
+    const staff = await processorChoices(tenantId(c))
+    return c.json({ staff: staff.map(s => ({ id: s.id, name: s.name, left: s.left, has_sales: s.hasSales })) })
+  })
+  // What a sale's details say beside its row: who added it, and who confirmed its PayNow.
+  .get('/sales/:of/:id', zValidator('param', saleParam), async c => {
+    const { addedBy, paynowConfirmedBy } = await saleDetails(tenantId(c), c.req.valid('param'))
+    return c.json({ added_by: addedBy, paynow_confirmed_by: paynowConfirmedBy })
+  })
+  // Say or correct who processed any sale, its own customer's included. The one
+  // thing about a sale that is the studio's to write: no money moves with it.
+  .put(
+    '/sales/:of/:id/processed-by',
+    zValidator('param', saleParam),
+    zValidator('json', processedByBody, explainInvalid('That change is not valid.')),
+    async c => {
+      const { target, from, to, sale, now } = await setSaleProcessor(
+        tenantId(c),
+        c.req.valid('param'),
+        c.req.valid('json').processed_by,
+      )
+      c.set('auditTarget', target)
+      c.set('auditDetail', { processed_by: { from, to } })
+      // A customer is not named here: whoever asked has their name.
+      return c.json({ processed_by: processedByView(sale, now, null) })
+    },
+  )
   // Create a Manual Entry — money owed an instructor that no session accounts
   // for. entry_date defaults to now.
   .post('/manual', zValidator('json', createManualBody), async c => {

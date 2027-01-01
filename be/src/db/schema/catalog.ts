@@ -14,7 +14,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { tenantIdColumn } from './tenancy'
 import { clients, staffUsers } from './identity'
-import { classDifficultyEnum, instructorPermissionEnum } from '../enums'
+import { classDifficultyEnum, instructorPermissionEnum, saleProcessorEnum } from '../enums'
 
 export const locations = pgTable(
   'locations',
@@ -149,9 +149,23 @@ export const merchOrders = pgTable(
     title: text('title').notNull(),
     amountSgd: numeric('amount_sgd', { precision: 10, scale: 2 }).notNull(),
     stripePaymentIntentId: text('stripe_payment_intent_id'),
+    /**
+     * Who **Processed** the sale, on a free item a member ordered: nothing names
+     * its Purchase from here. On any other order, `purchases` says it.
+     */
+    processedBy: saleProcessorEnum('processed_by'),
+    processedByStaffId: uuid('processed_by_staff_id').references(() => staffUsers.id, { onDelete: 'restrict' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   table => ({
+    processedByStaffIdFkIdx: index('merch_orders_processed_by_staff_id_fk_idx')
+      .on(table.processedByStaffId)
+      .where(sql`${table.processedByStaffId} IS NOT NULL`),
+    // A staff member is named exactly when one processed it.
+    processedByShape: check(
+      'merch_orders_processed_by_shape',
+      sql`(${table.processedBy} IS NOT DISTINCT FROM 'staff') = (${table.processedByStaffId} IS NOT NULL)`,
+    ),
     clientIdFkIdx: index('merch_orders_client_id_fk_idx').on(table.clientId),
     merchIdFkIdx: index('merch_orders_merch_id_fk_idx').on(table.merchId),
     clientCreatedIdx: index('merch_orders_client_created_idx').on(table.tenantId, table.clientId, table.createdAt),

@@ -13,6 +13,7 @@ import {
   bookingSeatEnum,
   bookingSourceEnum,
   refundOutcomeEnum,
+  saleProcessorEnum,
   checkinStateEnum,
   cancellationKindEnum,
   cancellationSourceEnum,
@@ -89,6 +90,12 @@ export const bookings = pgTable(
     purchaseId: uuid('purchase_id').references((): AnyPgColumn => purchases.id, {
       onDelete: 'restrict',
     }),
+    /**
+     * Who **Processed** the sale, on a workshop place with no Purchase (imported, or from
+     * before every sale had one). With one, `purchases` says it.
+     */
+    processedBy: saleProcessorEnum('processed_by'),
+    processedByStaffId: uuid('processed_by_staff_id').references(() => staffUsers.id, { onDelete: 'restrict' }),
     bookedAt: timestamp('booked_at', { withTimezone: true }).notNull().defaultNow(),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     // When the studio last changed the start time of the class under this
@@ -123,6 +130,14 @@ export const bookings = pgTable(
     purchaseIdFkIdx: index('bookings_purchase_id_fk_idx')
       .on(table.purchaseId)
       .where(sql`${table.purchaseId} IS NOT NULL`),
+    processedByStaffIdFkIdx: index('bookings_processed_by_staff_id_fk_idx')
+      .on(table.processedByStaffId)
+      .where(sql`${table.processedByStaffId} IS NOT NULL`),
+    // A staff member is named exactly when one processed it.
+    processedByShape: check(
+      'bookings_processed_by_shape',
+      sql`(${table.processedBy} IS NOT DISTINCT FROM 'staff') = (${table.processedByStaffId} IS NOT NULL)`,
+    ),
     workshopIdFkIdx: index('bookings_workshop_id_fk_idx')
       .on(table.workshopId)
       .where(sql`${table.workshopId} IS NOT NULL`),

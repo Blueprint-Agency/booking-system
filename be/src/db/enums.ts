@@ -297,6 +297,12 @@ export const offlinePaymentMethodEnum = pgEnum('offline_payment_method', [
 ])
 
 /**
+ * Who **Processed** a sale: the customer it was sold to, or a staff member, whom
+ * the row beside it names (be/CONTEXT.md § Money). Null is nobody said.
+ */
+export const saleProcessorEnum = pgEnum('sale_processor', ['customer', 'staff'])
+
+/**
  * Who took a payment. `stripe` is the studio's own Stripe account. `paynow` is
  * the studio itself: the member paid its PayNow QR, and staff confirmed the
  * money arrived. `manual` is the studio too: staff took the money themselves (the

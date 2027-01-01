@@ -718,6 +718,9 @@ async function openImportedPurchase(args: {
       status: 'paid',
       settledAt: pkg.purchasedAt,
       createdAt: pkg.purchasedAt,
+      // Said here from now on, as of any sale with a Purchase.
+      processedBy: pkg.processedBy,
+      processedByStaffId: pkg.processedByStaffId,
       sourceSaleId: pkg.id,
       metadata: { item_name: named?.name ?? 'Package' },
     })
@@ -748,6 +751,8 @@ async function openImportedPlacePurchase(tenantId: string, bookingId: string): P
       status: 'paid',
       settledAt: place.bookedAt,
       createdAt: place.bookedAt,
+      processedBy: place.processedBy,
+      processedByStaffId: place.processedByStaffId,
       sourceSaleId: place.id,
       metadata: { item_name: workshop?.name ?? 'Workshop' },
     })
