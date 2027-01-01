@@ -65,13 +65,13 @@ export interface AttendanceSession {
  */
 const COLUMNS: Record<StaffRole, string> = {
   admin: cn(
-    "grid-cols-[minmax(0,1fr)_124px_44px]",
+    "grid-cols-[minmax(0,1fr)_116px_44px]",
     "@[600px]:grid-cols-[22px_minmax(0,1fr)_40px_44px_100px_minmax(0,1.15fr)_128px]",
     "@[900px]:grid-cols-[22px_minmax(0,1.15fr)_80px_40px_40px_98px_minmax(0,1fr)_88px_68px_128px]",
     "@[1120px]:grid-cols-[22px_minmax(0,1.15fr)_86px_38px_36px_96px_minmax(0,1fr)_96px_70px_118px_90px_minmax(0,1.05fr)]",
   ),
   instructor: cn(
-    "grid-cols-[minmax(0,1fr)_124px_44px]",
+    "grid-cols-[minmax(0,1fr)_116px_44px]",
     "@[600px]:grid-cols-[22px_minmax(0,1fr)_44px_minmax(0,1.15fr)_128px]",
     "@[900px]:grid-cols-[22px_minmax(0,1.15fr)_80px_44px_minmax(0,1fr)_88px_68px_128px]",
     "@[960px]:grid-cols-[22px_minmax(0,1.15fr)_86px_38px_minmax(0,1fr)_96px_70px_118px_90px_minmax(0,1.05fr)]",
