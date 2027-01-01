@@ -18,6 +18,9 @@ import {
   cancellationSourceEnum,
   checkinMethodEnum,
   waitlistStatusEnum,
+  bookingStatusEnum,
+  bookingChangeMethodEnum,
+  bookingChangeActorEnum,
 } from '../enums'
 
 export const bookings = pgTable(
@@ -201,6 +204,11 @@ export const cancellations = pgTable(
     wasWithinWindow: boolean('was_within_window').notNull(),
     wasWithinCap: boolean('was_within_cap').notNull(),
     refundFired: boolean('refund_fired').notNull(),
+    // Whether the cancel stands as a Late cancel: the credit was kept, or, with
+    // none spent, the member cancelled late or staff recorded it as one. Staff
+    // returning the credit clears it. Null on a row written before it existed,
+    // which is read from the outcome instead (`services/bookings/status.ts`).
+    lateCancel: boolean('late_cancel'),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }).notNull(),
   },
   table => ({
@@ -229,6 +237,47 @@ export const checkIns = pgTable(
     checkedInByStaffIdFkIdx: index('check_ins_checked_in_by_staff_id_fk_idx').on(table.checkedInByStaffId),
     tenantIdFkIdx: index('check_ins_tenant_id_fk_idx').on(table.tenantId),
     bookingUnique: uniqueIndex('check_ins_booking_unique').on(table.bookingId),
+  }),
+)
+
+/**
+ * A class or private session booking's **Status history**: every change of its
+ * status, whoever or whatever made it, in the order they happened. `check_ins`
+ * loses a mark that is taken back and `audit_log` says only which route was
+ * called, so neither can answer "who changed this, from what?".
+ *
+ * `services/bookings/status-history.ts` is the only writer, in the same
+ * transaction as the change, and rows are never edited. A booking made before
+ * the table existed has no first row; the read then says what the booking's
+ * other rows still show, and nothing more.
+ */
+export const bookingStatusChanges = pgTable(
+  'booking_status_changes',
+  {
+    tenantId: tenantIdColumn(),
+    id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
+    // Cascade, unlike `check_ins`: the history is the booking's own and goes
+    // with it, and a build rolled back to before this table still deletes a
+    // member's bookings without knowing to clear it.
+    bookingId: uuid('booking_id')
+      .notNull()
+      .references(() => bookings.id, { onDelete: 'cascade' }),
+    /** Null on the row that made the booking. */
+    fromStatus: bookingStatusEnum('from_status'),
+    toStatus: bookingStatusEnum('to_status').notNull(),
+    method: bookingChangeMethodEnum('method').notNull(),
+    actor: bookingChangeActorEnum('actor').notNull(),
+    /** Who, when `actor` is `staff` and the change knew them. */
+    actedByStaffId: uuid('acted_by_staff_id').references(() => staffUsers.id, { onDelete: 'restrict' }),
+    // The statement's time, as `credit_movements` keeps it: one transaction can
+    // write two changes to one booking, and the history orders them by this.
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  },
+  table => ({
+    // Serves the foreign key and the read of one booking's, or a roster's, history.
+    bookingCreatedIdx: index('booking_status_changes_booking_created_idx').on(table.bookingId, table.createdAt),
+    actedByStaffIdFkIdx: index('booking_status_changes_acted_by_staff_id_fk_idx').on(table.actedByStaffId),
+    tenantIdFkIdx: index('booking_status_changes_tenant_id_fk_idx').on(table.tenantId),
   }),
 )
 

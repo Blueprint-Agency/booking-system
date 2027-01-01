@@ -8,6 +8,7 @@ import { activeAdminIds, recordUpdate, staffNameFor, studioWhen } from '../atten
 import { lockMemberAndEvaluateCancellation, staffCancelInTime, type EvaluateResult } from '../policy/evaluate-cancellation'
 import { actorOfSource, keepCredit, refundCredits, type Tx } from '../packages/ledger'
 import { reverseActivationOnCancel } from '../packages/activation'
+import { byCancelSource, recordStatusChange } from '../bookings/status-history'
 import { ptSessionCost } from './cost'
 import { cancelManualSessionInTx } from './manual'
 import { refuseOnceStarted } from './started'
@@ -485,6 +486,7 @@ async function cancelPtRequestInTx(
 
   // Cancel every booking still on the session. The requester's booking carries
   // the refund outcome; co-clients (2on1 partner) only lose their seat (`n_a`).
+  await recordStatusChange(tx, tenantId, sessionBookings.map(b => b.id), 'cancelled', byCancelSource(source, resolvedByStaffId))
   for (const bk of sessionBookings) {
     await tx
       .update(bookings)

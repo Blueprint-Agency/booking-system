@@ -26,7 +26,7 @@
  */
 import { and, eq } from 'drizzle-orm'
 import { afterCommit, retryingTransaction } from '../../db'
-import { bookings, cancellations } from '../../db/schema/bookings'
+import { bookings, cancellations, checkIns } from '../../db/schema/bookings'
 import { classes, ptRequests, ptSessions } from '../../db/schema/schedule'
 import { actorOfSource, keepCredit, refundCredits } from '../packages/ledger'
 import { reverseActivationOnCancel } from '../packages/activation'
@@ -39,6 +39,8 @@ import {
   type StaffCancelSource,
   type StaffCredit,
 } from './refund-outcome'
+import { creditReturnRefusal } from './status'
+import { byCancelSource, byStaff, recordStatusChange } from './status-history'
 import { lockMemberAndEvaluateCancellation, staffCancelInTime } from '../policy/evaluate-cancellation'
 import { lockPromotionHead, promoteFromWaitlist, sendPromotionEmails, type Promotion } from '../waitlist/promote'
 import { assertMayWorkClass } from '../waitlist/staff'
@@ -73,6 +75,14 @@ interface CancelBase {
    * member's cancellations.
    */
   studioReason?: 'package_rule_changed'
+  /**
+   * Staff changed an Attended or No-show booking straight to a cancel
+   * (`./change-status.ts`), and were asked first. Its mark is taken back in the
+   * same step, as unticking the roster and then cancelling would. Left out, a
+   * marked booking is refused: nobody is refunded for a class they were marked at
+   * by a cancel that never said so.
+   */
+  undoMark?: boolean
 }
 
 export type CancelInput =
@@ -128,7 +138,15 @@ export async function cancelBooking(
   // A promotion locks the head of the line's time and packages, and an Admin
   // act already holding the canceller's package can reach the same head
   // further on: Postgres aborts one of the two, and it runs again.
-  const { result, promotions, forfeit } = await retryingTransaction('booking cancel', tx => cancelBookingInTx(tx, tenantId, input))
+  const cancelled = await retryingTransaction('booking cancel', tx => cancelBookingInTx(tx, tenantId, input))
+  sendCancelEmails(tenantId, input, cancelled)
+  return cancelled.result
+}
+
+type Cancelled = { result: CancelResult; promotions: Promotion[]; forfeit: ForfeitNotice | null }
+
+/** The emails a single-booking cancel owes, each sent once the request's transaction has committed. */
+export function sendCancelEmails(tenantId: string, input: CancelInput, { result, promotions, forfeit }: Cancelled): void {
   // Once the request's transaction has committed (`afterCommit`), never inside it.
   if (promotions.length) afterCommit(() => sendPromotionEmails(tenantId, promotions))
   // NTF-09: a member who cancelled in time is told what came back. Never throws.
@@ -141,7 +159,6 @@ export async function cancelBooking(
   if (input.source === 'admin' || input.source === 'instructor') {
     afterCommit(() => sendStudioCancelledBookingEmail(tenantId, { bookingId: input.bookingId, refundOutcome: result.refundOutcome }))
   }
-  return result
 }
 
 /**
@@ -153,8 +170,8 @@ export async function cancelBookingInTx(
   tx: Tx,
   tenantId: string,
   input: CancelInput,
-): Promise<{ result: CancelResult; promotions: Promotion[]; forfeit: ForfeitNotice | null }> {
-  const { bookingId, source, packageVoided, studioReason } = input
+): Promise<Cancelled> {
+  const { bookingId, source, packageVoided, studioReason, undoMark = false } = input
   const clientId = input.source === 'client' ? input.clientId : undefined
   const actorStaffId = 'actorStaffId' in input ? input.actorStaffId : undefined
   const credit = 'credit' in input ? input.credit : undefined
@@ -198,12 +215,12 @@ export async function cancelBookingInTx(
   if (source === 'instructor' && bk.kind !== 'class') {
     throw new ForbiddenError('not_your_session', { message: 'This booking is for a session you are not teaching.' })
   }
-  if (bk.state !== 'confirmed') throw new ConflictError('not_cancellable')
+  if (bk.state !== 'confirmed' && !(undoMark && bk.state === 'no_show')) throw new ConflictError('not_cancellable')
   if (bk.kind === 'workshop') throw new BadRequestError('workshop_cancel_unsupported')
   // Attendance keeps state='confirmed', so the check above lets an admin refund
   // someone who was demonstrably in the room. Untick the roster first if the
   // attendance was a mistake — then this cancel is allowed.
-  if (bk.checkInState === 'attended') throw new ConflictError('booking_attended')
+  if (bk.checkInState === 'attended' && !undoMark) throw new ConflictError('booking_attended')
 
   const cancelKind: 'class' | 'pt' = bk.kind === 'class' ? 'class' : 'pt'
 
@@ -326,10 +343,31 @@ export async function cancelBookingInTx(
     })
   }
 
+  // Whether it stands as a Late cancel: its credit was kept, or there was none to
+  // keep and the member was late or staff said to record it as one. Classes
+  // only, and never a ClassPass booking, which spent no credit here.
+  const lateCancel =
+    bk.kind === 'class' &&
+    bk.bookedVia !== 'classpass' &&
+    (source === 'client'
+      ? refundOutcome === 'forfeited' || (!wasWithinWindow && bk.classMovedAt === null)
+      : credit === 'keep')
+
   // 5. Record the cancellation. Only `source='client'` rows count toward the
   // member's cap, whatever the refund outcome, and not those of a moved class; a
   // staff row never does.
   const cancelledByStaffId = source === 'admin' || source === 'instructor' ? (actorStaffId ?? null) : null
+  // Before the booking changes, and before its check-in goes: see status-history.ts.
+  await recordStatusChange(
+    tx,
+    tenantId,
+    [bk.id],
+    lateCancel ? 'late_cancel' : 'cancelled',
+    byCancelSource(source, cancelledByStaffId),
+  )
+  if (undoMark) {
+    await tx.delete(checkIns).where(and(eq(checkIns.tenantId, tenantId), eq(checkIns.bookingId, bk.id)))
+  }
   await tx.insert(cancellations).values({
     tenantId,
     bookingId: bk.id,
@@ -340,6 +378,7 @@ export async function cancelBookingInTx(
     wasWithinWindow,
     wasWithinCap: evaluation?.wasWithinCap ?? true,
     refundFired,
+    lateCancel,
     cancelledAt: now,
   })
 
@@ -385,6 +424,82 @@ export async function cancelBookingInTx(
       : null
 
   return { result: { refundOutcome, refundFired, ...(packageEnded ? { packageEnded } : {}) }, promotions, forfeit }
+}
+
+const NOT_RETURNABLE = {
+  no_package: {
+    code: 'credit_not_returnable',
+    message: 'This booking has no package recorded, so there is nowhere to return the credit. It stays a late cancel.',
+  },
+  package_refunded: {
+    code: 'package_voided',
+    message: "The package that paid was refunded, so the credit can't be returned. It stays a late cancel.",
+  },
+  package_ended: {
+    code: 'package_expired',
+    message:
+      "The package that paid has ended, so the credit couldn't be used. Extend the package first, then return it. It stays a late cancel.",
+  },
+} as const
+
+/**
+ * Staff return the credit a Late cancel kept, in the caller's transaction with
+ * the booking held and read as a Late cancel: it is a Cancelled booking from
+ * here on. The place was given up when it was cancelled and is not taken again,
+ * and who cancelled it, when and whether it counts toward the Cancellation Cap
+ * stay as they were.
+ *
+ * The credit goes back through the ledger, once: the booking is held, so a
+ * second staff member finds it Cancelled already. One that can't go back is
+ * refused with the reason (`creditReturnRefusal`), judged once the ledger holds
+ * the package, so a Refund at the same moment is seen. A booking that spent
+ * nothing has nothing to return, and only its status changes.
+ */
+export async function returnLateCancelCredit(
+  tx: Tx,
+  tenantId: string,
+  bk: { id: string; clientId: string; clientPackageId: string | null; creditsUsed: number },
+  actorStaffId: string,
+): Promise<void> {
+  const refuse = (reason: keyof typeof NOT_RETURNABLE): never => {
+    const { code, message } = NOT_RETURNABLE[reason]
+    throw new ConflictError(code, { message })
+  }
+  const returns = bk.creditsUsed > 0
+  await recordStatusChange(tx, tenantId, [bk.id], 'cancelled', byStaff(actorStaffId))
+  if (returns) {
+    if (!bk.clientPackageId) return refuse('no_package')
+    const { landed } = await refundCredits(tx, {
+      tenantId,
+      clientId: bk.clientId,
+      clientPackageId: bk.clientPackageId,
+      amount: bk.creditsUsed,
+      reason: 'late_cancel_credit_returned',
+      cause: 'returned',
+      bookingId: bk.id,
+      actor: 'staff',
+      actedByStaffId: actorStaffId,
+    })
+    const [pkg] = await tx
+      .select({ expiresAt: clientPackages.expiresAt })
+      .from(clientPackages)
+      .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, bk.clientPackageId)))
+      .limit(1)
+    const refusal = creditReturnRefusal(
+      { creditsUsed: bk.creditsUsed, package: { voided: !landed, expiresAt: pkg?.expiresAt ?? null } },
+      clockNow(),
+    )
+    // Thrown after the ledger wrote: the caller's transaction takes it all back.
+    if (refusal) return refuse(refusal.reason)
+  }
+  await tx
+    .update(cancellations)
+    .set({ lateCancel: false, refundFired: returns })
+    .where(and(eq(cancellations.tenantId, tenantId), eq(cancellations.bookingId, bk.id)))
+  await tx
+    .update(bookings)
+    .set({ refundOutcome: returns ? 'credit_returned' : 'n_a' })
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bk.id)))
 }
 
 type LockedParent =

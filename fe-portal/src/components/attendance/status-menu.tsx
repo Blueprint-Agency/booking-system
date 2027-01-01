@@ -1,0 +1,114 @@
+"use client";
+// A booking's Status: the dropdown that changes it, and the question asked
+// before a change that gives a place up or calls a member absent.
+
+import { Loader2 } from "lucide-react";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { Button, Dialog, DialogFooter, SelectMenu } from "@/components/ui";
+import {
+  confirmCopy,
+  STATUS_LABEL,
+  statusMenuOptions,
+  type AttendanceRow,
+  type StatusChoice,
+  type Unit,
+} from "@/lib/attendance-table";
+
+/**
+ * The status, and under it only what it may be changed to now. A booking with
+ * nothing to change it to, as on a cancelled class, is the word alone.
+ */
+export function StatusMenu({
+  row,
+  unit,
+  busy,
+  locked,
+  onChoose,
+}: {
+  row: AttendanceRow;
+  unit: Unit;
+  /** This row's change is being saved. */
+  busy: boolean;
+  /** Some row's is. */
+  locked: boolean;
+  onChoose: (choice: StatusChoice) => void;
+}) {
+  const timezone = useStudioZone();
+  const label = STATUS_LABEL[row.status];
+  const options = statusMenuOptions(row, unit, timezone);
+  if (options.length === 0) return <span className="inline-flex min-h-[34px] items-center font-semibold text-ink">{label}</span>;
+  return (
+    <SelectMenu
+      // What it says now comes first, so it can be asked for by the word on it.
+      ariaLabel={`${label}, status for ${row.name}`}
+      value=""
+      options={options}
+      disabled={locked}
+      search={false}
+      typeToPick={false}
+      onChange={(to) => {
+        const choice = row.choices.find((c) => c.to === to);
+        if (choice) onChoose(choice);
+      }}
+      triggerContent={
+        <span className="flex items-center gap-1.5 whitespace-nowrap font-semibold text-ink">
+          {label}
+          {busy && <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin text-muted" />}
+        </span>
+      }
+      triggerClassName="min-h-[34px] rounded-md px-2.5 py-1 text-[14px] max-md:text-[14px]"
+    />
+  );
+}
+
+export interface PendingChange {
+  row: AttendanceRow;
+  choice: StatusChoice;
+}
+
+/** "Mark {name} as a no-show?", and what happens to the credit and the place. */
+export function StatusDialog({
+  pending,
+  unit,
+  busy,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  /** The dialog is open while this is set. */
+  pending: PendingChange | null;
+  unit: Unit;
+  busy: boolean;
+  error: string | null;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  if (!pending) return null;
+  const copy = confirmCopy(pending.row, pending.choice, unit);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={copy.title} busy={busy}>
+      <p className="text-sm text-ink">{copy.body}</p>
+      {error && (
+        <p role="alert" className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-sm text-error">
+          {error}
+        </p>
+      )}
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
+          {copy.keep}
+        </Button>
+        <Button
+          type="button"
+          // Returning a credit takes nothing away.
+          variant={pending.row.status === "late_cancel" ? "primary" : "danger"}
+          onClick={onConfirm}
+          disabled={busy}
+          data-testid="status-confirm"
+        >
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          {copy.confirm}
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}

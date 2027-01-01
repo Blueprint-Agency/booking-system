@@ -13,18 +13,25 @@
 import { and, eq } from 'drizzle-orm'
 import { db } from '../../db'
 import { now as clockNow } from '../../lib/clock'
-import { bookings } from '../../db/schema/bookings'
+import { bookings, checkIns } from '../../db/schema/bookings'
 import { classes, ptSessions } from '../../db/schema/schedule'
 import { AppError, BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { recordMovement } from '../packages/ledger'
 import { assertMayWorkClass } from '../waitlist/staff'
 import type { CheckInSource } from './check-in'
+import { byStaff, recordStatusChange } from './status-history'
 
 export interface MarkNoShowInput {
   bookingId: string
   actorStaffId: string
   /** Who is acting. Defaults to `admin`, as `markAttendance` does. */
   source?: CheckInSource
+  /**
+   * Staff changed an Attended booking straight to No-show (`./change-status.ts`),
+   * and were asked first: the attended mark is taken back in the same step. Left
+   * out, an attended booking is refused.
+   */
+  undoMark?: boolean
 }
 
 export async function markNoShow(tenantId: string, input: MarkNoShowInput): Promise<void> {
@@ -81,11 +88,15 @@ export async function markNoShow(tenantId: string, input: MarkNoShowInput): Prom
     // who was checked in be marked absent too, their check-in left standing
     // beside the no-show. Untick the roster first if the check-in was the
     // mistake: the same rule a cancel of an attended booking keeps (cancel.ts).
-    if (bk.checkInState === 'attended') throw new ConflictError('booking_attended')
+    if (bk.checkInState === 'attended' && !input.undoMark) throw new ConflictError('booking_attended')
 
     // A no-show is only meaningful once the session has actually started.
     if (clockNow() < startsAt) throw new AppError(422, 'session_not_started')
 
+    await recordStatusChange(tx, tenantId, [bk.id], 'no_show', byStaff(input.actorStaffId))
+    if (input.undoMark) {
+      await tx.delete(checkIns).where(and(eq(checkIns.tenantId, tenantId), eq(checkIns.bookingId, bk.id)))
+    }
     await tx
       .update(bookings)
       .set({ state: 'no_show', checkInState: 'no_show', refundOutcome: 'forfeited' })

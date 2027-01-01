@@ -39,7 +39,7 @@ const searchQuery = z.object({ q: z.string().trim().min(1).max(100) })
 const app = new Hono()
   .get('/sessions/class/:id/roster', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')
-    const d = await getOwnClassDetail(tenantId(c), id, c.get('staffUserId'))
+    const d = await getOwnClassDetail(tenantId(c), id, c.get('staffUserId'), c.get('staffPermissions').has('manage_rosters'))
     return c.json(classDetailJson(d, { admin: false }))
   })
   .get('/sessions/pt/:id/roster', zValidator('param', idParam), async c => {

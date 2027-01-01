@@ -36,6 +36,7 @@ export type Studio = {
     lateCancelClassType: string
     portalClassType: string
     checkInClassType: string
+    attendanceClassType: string
     waitlistClassType: string
     staffWaitlistClassType: string
     myBookingsClassType: string
@@ -60,6 +61,7 @@ export type Studio = {
     cancel: { id: string; startsAt: string }
     lateCancel: { id: string; startsAt: string }
     checkIn: { id: string; startsAt: string }
+    attendance: { id: string; startsAt: string }
     waitlist: { id: string; startsAt: string }
     staffWaitlist: { id: string; startsAt: string }
     myBookings: { id: string; startsAt: string }
