@@ -84,7 +84,7 @@ test("ADM-29 a phone has four sizes of text, and a desktop its own", () => {
   assert.match(theme, /--text-\*: initial;/, "Tailwind's own sizes are cleared");
 
   const desktop = scale(theme);
-  assert.deepEqual(desktop, { title: [22, 28], base: [16, 24], sm: [13, 18], xs: [12, 16], label: [12, 16] });
+  assert.deepEqual(desktop, { title: [22, 28], base: [16, 24], sm: [14, 20], xs: [12, 16], label: [12, 16] });
   assert.deepEqual({ ...desktop, ...scale(phone) }, { title: [22, 28], base: [16, 24], sm: [16, 24], xs: [14, 20], label: [12, 16] });
   assert.match(phone, /--spacing: calc\(4rem \/ 14\.4\);/, "and its spacing steps by 4px");
 });

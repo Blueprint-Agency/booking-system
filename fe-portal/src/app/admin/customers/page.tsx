@@ -402,23 +402,23 @@ function CustomersList() {
               <table className="w-full min-w-[720px]">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted">
-                    <th className="px-3 py-3 lg:px-5 font-medium">Customer</th>
-                    <th className="px-3 py-3 lg:px-5 font-medium">Phone</th>
-                    <th className="px-3 py-3 lg:px-5 font-medium">
+                    <th className="px-3 py-3 xl:px-5 font-medium">Customer</th>
+                    <th className="px-3 py-3 xl:px-5 font-medium">Phone</th>
+                    <th className="px-3 py-3 xl:px-5 font-medium">
                       {showTrials ? "Trial started" : "Joined"}
                     </th>
-                    {showTrials && <th className="px-3 py-3 lg:px-5 font-medium">Attended</th>}
-                    <th className="px-3 py-3 lg:px-5 font-medium">Status</th>
-                    {isAdmin && <th className="px-3 py-3 lg:px-5 font-medium" />}
+                    {showTrials && <th className="px-3 py-3 xl:px-5 font-medium">Attended</th>}
+                    <th className="px-3 py-3 xl:px-5 font-medium">Status</th>
+                    {isAdmin && <th className="px-3 py-3 xl:px-5 font-medium" />}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {rows.map((c) => (
                     <tr key={c.id} className="hover:bg-paper">
-                      <td className="px-3 py-3 lg:px-5">
+                      <td className="px-3 py-3 xl:px-5">
                         <Link
                           href={`/admin/customers/${c.id}`}
-                          className="pointer-coarse:min-h-tap flex min-w-0 max-w-[22rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="pointer-coarse:min-h-tap flex min-w-0 max-w-[22rem] max-xl:max-w-[18rem] items-center gap-3 2xl:max-w-[36rem] rounded-md hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           <Avatar name={c.name} src={c.photo_url} size={32} />
                           <div className="min-w-0">
@@ -429,26 +429,26 @@ function CustomersList() {
                           </div>
                         </Link>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 lg:px-5 text-sm tabular-nums text-muted">
+                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-sm tabular-nums text-muted">
                         {c.phone || "—"}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-3 lg:px-5 text-sm text-muted">
+                      <td className="whitespace-nowrap px-3 py-3 xl:px-5 text-sm text-muted">
                         {showTrials ? trialStarted(timezone, c) : formatDate(timezone, c.joined_at, "d MMM yyyy")}
                       </td>
                       {showTrials && (
                         <td
-                          className={`px-3 py-3 lg:px-5 text-sm tabular-nums ${
+                          className={`px-3 py-3 xl:px-5 text-sm tabular-nums ${
                             c.attended === 0 ? "text-warning-ink" : "text-ink"
                           }`}
                         >
                           {c.attended}
                         </td>
                       )}
-                      <td className="px-3 py-3 lg:px-5">
+                      <td className="px-3 py-3 xl:px-5">
                         <StatusCell client={c} showTrials={showTrials} />
                       </td>
                       {isAdmin && (
-                        <td className="px-3 py-3 lg:px-5 text-right">
+                        <td className="px-3 py-3 xl:px-5 text-right">
                           {!c.deleted_at && (
                             <Button
                               variant="secondary"

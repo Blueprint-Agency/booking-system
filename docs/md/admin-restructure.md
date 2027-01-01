@@ -75,7 +75,7 @@ Every staff page looks and measures the same, from a phone to a wide monitor:
   |---|---|---|---|
   | `text-title` | The page's name, one a page; the figure a card is there for | 22/28 | 22/28 |
   | `text-base` | What leads: a section's or a dialog's heading | 16/24 | 16/24 |
-  | `text-sm` | The body: names, cells, fields, buttons, tabs, values | 16/24 | 13/18 |
+  | `text-sm` | The body: names, table cells, fields, buttons, tabs, values | 16/24 | 14/20 |
   | `text-xs` | What supports it: second lines, field labels, pills, heads of columns | 14/20 | 12/16 |
   | `text-label` | Badges, counts, initials, the calendar's grid, the tab bar | 12/16 | 12/16 |
 

@@ -137,10 +137,10 @@ test("ADM-13 white reads on the fills that carry it", () => {
   assertReadable(colour("white"), hovered, "white on a hovered danger button");
 });
 
-test("ADM-13 the small text sizes are 12px and 13px under the scaled root", () => {
+test("ADM-13 the small text sizes are 12px and 14px under the scaled root", () => {
   assert.equal(textPx("text-label").toFixed(2), "12.00");
   assert.equal(textPx("text-xs").toFixed(2), "12.00");
-  assert.equal(textPx("text-sm").toFixed(2), "13.00");
+  assert.equal(textPx("text-sm").toFixed(2), "14.00");
 });
 
 test("ADM-13 no source file sets text under 12px", () => {

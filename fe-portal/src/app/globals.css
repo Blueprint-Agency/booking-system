@@ -17,15 +17,15 @@
        text-xs     what supports it: second lines, field labels, pills, heads of columns
        text-label  badges, counts, initials, the calendar's grid, the tab bar
 
-     Set against the 90% root (14.4px), so here they are 22, 16, 13, 12 and
+     Set against the 90% root (14.4px), so here they are 22, 16, 14, 12 and
      12px. The root stays at 90% because the spacing scale hangs off it. */
   --text-*: initial;
   --text-title: calc(22rem / 14.4);
   --text-title--line-height: calc(28 / 22);
   --text-base: calc(16rem / 14.4);
   --text-base--line-height: calc(24 / 16);
-  --text-sm: calc(13rem / 14.4);
-  --text-sm--line-height: calc(18 / 13);
+  --text-sm: calc(14rem / 14.4);
+  --text-sm--line-height: calc(20 / 14);
   --text-xs: calc(12rem / 14.4);
   --text-xs--line-height: calc(16 / 12);
   --text-label: calc(12rem / 14.4);
