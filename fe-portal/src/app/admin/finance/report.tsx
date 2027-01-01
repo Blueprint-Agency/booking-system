@@ -1,0 +1,645 @@
+"use client";
+
+/**
+ * Finance's second tab: every sale, refund and session's pay in the period, in
+ * one table. A row opens to the rest of it underneath.
+ *
+ * Two things it must never do, both easy to do by accident:
+ *
+ *   1. Total anything. The figures over the list come from the backend and cover
+ *      every filtered row; the list is paged, and a page's total would quietly
+ *      answer a different question than the one asked.
+ *   2. Decide which rows are editable. `row.editable` says so. A purchase or a
+ *      refund is the payment provider's record, and is only ever read here.
+ *
+ * Nor does it order the rows: the backend does, so the export is in the order
+ * on screen.
+ */
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { ChevronRight, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { ProcessedByValue, useProcessors } from "@/components/sales/processed-by";
+import {
+  Cell,
+  ColumnHead,
+  DataTable,
+  DEFAULT_PAGE_SIZE,
+  FilterBar,
+  FilterSelect,
+  ListCount,
+  LoadFailure,
+  NARROW,
+  Pagination,
+  SearchField,
+  TableCard,
+  TableHead,
+  TableRow,
+} from "@/components/ui";
+import { Link } from "@/components/ui/link";
+import { fetchActiveLocations, type CatalogLocation } from "@/lib/catalog";
+import type { DateRange } from "@/lib/date-range";
+import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
+import {
+  deleteManualEntry,
+  fetchFinance,
+  financeErrorMessage,
+  financeNeedsReload,
+  NO_ENTITY_LABEL,
+  UNATTRIBUTED,
+  type FinanceResponse,
+  type FinanceRow,
+  type LedgerSort,
+  type LedgerSortKey,
+} from "@/lib/finance";
+import {
+  conductedByOptions,
+  narrowedBy,
+  NEEDS_AMOUNT,
+  NO_FILTER,
+  PAID_OPTIONS,
+  SHOW_OPTIONS,
+  toLedger,
+  TYPE_OPTIONS,
+  unsetCount,
+  type ReportFilter,
+} from "@/lib/finance-report";
+import {
+  amountOf,
+  cameBack,
+  conductedBy,
+  inPlace,
+  paidThroughText,
+  pastMonthNotice,
+  plural,
+  rowKey,
+  signedSgd,
+  typeOf,
+  whatFor,
+  whenOf,
+} from "@/lib/finance-view";
+import { localDay } from "@/lib/local-day";
+import { fetchSaleDetails, type SaleDetails } from "@/lib/processed-by";
+import { useRead } from "@/lib/use-read";
+import { cn } from "@/lib/utils";
+import { useWorkspace } from "@/lib/workspace-context";
+import { LINK, PayAmount, PayHistory, type PayDrafts } from "./pay-amount";
+import { needsAmount } from "./summary";
+
+/** Date, customer, item, who conducted it and the amount; the type and how it was paid have columns where there is room. */
+const COLUMNS = cn(
+  "@[640px]:grid-cols-[4.5rem_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1fr)_9rem]",
+  "@[940px]:grid-cols-[4.5rem_minmax(0,1.2fr)_minmax(0,1.5fr)_6.5rem_7.5rem_minmax(0,1fr)_9rem]",
+  "@[1100px]:grid-cols-[4.5rem_minmax(0,1.2fr)_minmax(0,1.4fr)_8rem_9rem_minmax(0,1fr)_9rem]",
+);
+/** A cell with a column of its own only where there are all of them. */
+const ROOMY = "hidden @[940px]:block";
+const COLUMN = "hidden @[640px]:block";
+/** Beside a box 36px high, a line of text stands at its middle; and a figure ends where the box's do. */
+const TEXT = "@[640px]:pt-2 @[640px]:pointer-coarse:pt-3";
+
+const NEWEST: LedgerSort = { by: "date", down: true };
+/** Figures and dates start at the most; words at A. */
+const startsDown = (by: LedgerSortKey) => by === "date" || by === "amount";
+
+export function Report({
+  active,
+  range,
+  entity,
+  filter,
+  onFilter,
+  sort,
+  onSort,
+  unset,
+  focusFirst,
+  onFocused,
+  reloadKey,
+  nameOf,
+  onChanged,
+  onReady,
+}: {
+  /** Whether this tab is the one shown. It stays mounted, so what is typed outlives a look at another, and reads only while it is. */
+  active: boolean;
+  range: DateRange;
+  entity: string;
+  filter: ReportFilter;
+  onFilter: Dispatch<SetStateAction<ReportFilter>>;
+  sort: LedgerSort;
+  onSort: (sort: LedgerSort) => void;
+  /** How many sessions in the period need an amount, whatever the filter; undefined while the summary has not said. */
+  unset: number | undefined;
+  /** Somebody came here to fill in amounts: the first box takes the cursor, once. */
+  focusFirst: boolean;
+  onFocused: () => void;
+  /** Bumped when an entry was added. */
+  reloadKey: number;
+  /** An instructor's name, for a filter on one who is in no list of staff. */
+  nameOf: (staffId: string) => string | undefined;
+  /** An amount was stored or an entry deleted, so the summary's figures have moved. */
+  onChanged: () => void;
+  /** Whether the list answers the filter, and has rows: what Export would give. */
+  onReady: (ready: boolean) => void;
+}) {
+  const { api } = useWorkspace();
+  const timezone = useStudioZone();
+  const today = localDay(timezone);
+  // A row's date has its year only where the period, which is over the list, is of more than one.
+  const year = range && range.from.slice(0, 4) === range.to.slice(0, 4) ? range.to : today;
+
+  const { read: locations, retry: retryLocations } = useRead<CatalogLocation[]>("finance-locations", fetchActiveLocations, {
+    scope: "finance-lists",
+  });
+  const { read: processors, retry: retryProcessors } = useProcessors();
+
+  // What a reading answers. Another period or Entity starts over; another
+  // filter or order leaves the last list up, dimmed, until the new one is in.
+  const period = `${JSON.stringify(range)}|${entity}`;
+  const asked = `${period}|${JSON.stringify(filter)}|${sort.by}|${sort.down}`;
+  const [loaded, setLoaded] = useState<{ period: string; asked: string; answer: FinanceResponse } | null>(null);
+  const [error, setError] = useState<LoadError | null>(null);
+  // Set when a reading behind the list failed: the rows still show, and say so.
+  const [stale, setStale] = useState(false);
+  const data = loaded?.period === period ? loaded.answer : null;
+  const current = loaded?.asked === asked;
+  /**
+   * Rows given an amount while only those without are shown: they stay, to be
+   * seen and undone. A ref, read when an answer lands: amounts are typed faster
+   * than they save, and each save must keep the ones before it.
+   */
+  const justSet = useRef<ReadonlySet<string>>(new Set());
+  const [drafts] = useState<PayDrafts>(() => new Map());
+
+  // Only the newest read may land: a slow answer for the filters just left must
+  // not be drawn under the ones now shown.
+  const latest = useRef(0);
+  /** What the list on screen answers; null while there is none, a first read that failed included. */
+  const have = useRef<string | null>(null);
+  const load = useCallback(
+    async ({ fresh = false }: { fresh?: boolean } = {}) => {
+      // The same question again is read behind the rows, and leaves each where it is.
+      const same = !fresh && have.current === asked;
+      if (!api) return;
+      const seq = ++latest.current;
+      setStale(false);
+      setError(null);
+      try {
+        const answer = await fetchFinance(api, timezone, { ...toLedger(filter), sort, range, entity });
+        if (seq !== latest.current) return;
+        setLoaded((was) => ({
+          period,
+          asked,
+          answer: same && was?.asked === asked ? { ...answer, rows: inPlace(was.answer.rows, answer.rows, justSet.current) } : answer,
+        }));
+        have.current = asked;
+      } catch (err) {
+        // A `401` or maintenance is answered by the sign-in and the maintenance screen.
+        if (seq !== latest.current || answeredElsewhere(err)) return;
+        if (same) return setStale(true);
+        have.current = null;
+        setError(loadError(err));
+      }
+    },
+    [api, timezone, filter, sort, range, entity, period, asked],
+  );
+  // Read on coming to the tab, too. A row just added takes its own place in the order.
+  const added = useRef(reloadKey);
+  useEffect(() => {
+    if (!active) return;
+    void load({ fresh: added.current !== reloadKey });
+    added.current = reloadKey;
+  }, [active, load, reloadKey]);
+  // Text that is no amount was refused on the way out of its box, and nobody is left looking at it.
+  const wasActive = useRef(active);
+  useEffect(() => {
+    if (wasActive.current && !active && drafts.size > 0) {
+      toast.warning(`${plural(drafts.size, "pay amount")} not saved. ${drafts.size === 1 ? "It is" : "They are"} still in Report.`, { duration: 12000 });
+    }
+    wasActive.current = active;
+  }, [active, drafts]);
+  // A save may answer after the filter moved on: it reads again for the one now shown.
+  const reload = useRef(load);
+  useEffect(() => {
+    reload.current = load;
+  }, [load]);
+
+  const ready = current && !error && (data?.rows.length ?? 0) > 0;
+  useEffect(() => onReady(ready), [onReady, ready]);
+
+  // The page remembers what it was chosen for: any other list reads from page one.
+  const [paged, setPaged] = useState({ asked, page: 1 });
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const rows = data?.rows ?? [];
+  const page = Math.min(paged.asked === asked ? paged.page : 1, Math.max(1, Math.ceil(rows.length / pageSize)));
+  const visible = rows.slice((page - 1) * pageSize, page * pageSize);
+
+  const [opened, setOpened] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusFirst || !active || !current) return;
+    onFocused();
+    const box = list.current?.querySelector<HTMLElement>('[data-unset="true"] input');
+    box?.focus({ preventScroll: true });
+    box?.scrollIntoView({ block: "center" });
+  }, [focusFirst, active, current, onFocused]);
+
+  function narrow(patch: Partial<ReportFilter>) {
+    justSet.current = new Set();
+    onFilter((f) => ({ ...f, ...patch }));
+  }
+  const search = useCallback((q: string) => onFilter((f) => (f.q === q ? f : { ...f, q })), [onFilter]);
+
+  function stored(row: FinanceRow, amount: number | null) {
+    const key = rowKey(row);
+    justSet.current = new Set(justSet.current).add(key);
+    const now = { pay_sgd: amount, unpriced: amount === null && row.pay_kind !== "manual" };
+    setLoaded((l) => l && { ...l, answer: { ...l.answer, rows: l.answer.rows.map((r) => (rowKey(r) === key ? { ...r, ...now } : r)) } });
+    void reload.current();
+    onChanged();
+  }
+
+  function gone(why: string) {
+    toast.error(why);
+    void reload.current();
+    onChanged();
+  }
+
+  async function remove(row: FinanceRow) {
+    if (!api || !window.confirm("Delete this entry? This cannot be undone.")) return;
+    try {
+      await deleteManualEntry(api, row.id);
+      toast.success("Entry deleted");
+    } catch (err) {
+      toast.error(financeErrorMessage(err, "Couldn't delete"));
+      if (!financeNeedsReload(err)) return;
+    }
+    // One changed a moment ago is kept on the list, but not once it is gone.
+    justSet.current = new Set([...justSet.current].filter((key) => key !== rowKey(row)));
+    await reload.current();
+    onChanged();
+  }
+
+  const onlyUnset = filter.show === NEEDS_AMOUNT;
+  const selects = [filter.show, filter.type, filter.paid, filter.by, filter.location].filter(Boolean).length;
+  const narrowed = narrowedBy(filter) > 0;
+  const toSet = unsetCount(unset, filter, current ? data?.unpriced_count : undefined);
+  const edited = new Set((data?.edited_pay ?? []).map((e) => `${e.pay_kind}:${e.id}:${e.instructor_id}`));
+  const pastMonth = rows.some((r) => r.editable) ? pastMonthNotice(range, today) : null;
+  const head = (by: LedgerSortKey, label: string, className?: string, end?: boolean) => (
+    <ColumnHead
+      className={className}
+      end={end}
+      sorted={sort.by === by ? (sort.down ? "descending" : "ascending") : "none"}
+      onSort={() => onSort({ by, down: sort.by === by ? !sort.down : startsDown(by) })}
+    >
+      {label}
+    </ColumnHead>
+  );
+
+  return (
+    <div className="space-y-3">
+      {((toSet ?? 0) > 0 || onlyUnset) && (
+        <p className="flex items-center justify-between gap-x-4 rounded-lg bg-warning/15 px-3.5 py-2.5 text-sm font-medium text-warning-ink">
+          <span className="min-w-0">{toSet ? `${needsAmount(toSet)}. Not in the totals yet.` : toSet === 0 ? "Every session has an amount." : "Only sessions that need an amount."}</span>
+          <button
+            type="button"
+            onClick={() => narrow(onlyUnset ? { show: "" } : { ...NO_FILTER, show: NEEDS_AMOUNT })}
+            className="shrink-0 rounded font-semibold underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            {onlyUnset ? "Show everything" : "Show them"}
+          </button>
+        </p>
+      )}
+
+      <FilterBar
+        on={selects}
+        search={<SearchField label="Search the report" placeholder="Search customer, instructor or item" value={filter.q} onSearch={search} />}
+      >
+        <FilterSelect label="Show" value={filter.show} onChange={(show) => narrow({ show })} options={SHOW_OPTIONS} />
+        <FilterSelect label="Type" value={filter.type} onChange={(type) => narrow({ type })} options={TYPE_OPTIONS} />
+        {/* A sale paid two ways is under both, and only its own part is counted in each. */}
+        <FilterSelect label="Paid with" value={filter.paid} onChange={(paid) => narrow({ paid })} options={PAID_OPTIONS} />
+        {/* A refund goes with the sale it returned, and instructor pay with the instructor. */}
+        <FilterSelect
+          label="Conducted by"
+          value={filter.by}
+          onChange={(by) => narrow({ by })}
+          options={conductedByOptions(processors.status === "loaded" ? processors.data : [], filter.by, nameOf)}
+        />
+        <FilterSelect
+          label="Location"
+          value={filter.location}
+          onChange={(location) => narrow({ location })}
+          options={[
+            { value: "", label: "Any location" },
+            ...(locations.status === "loaded" ? locations.data.map((l) => ({ value: l.id, label: l.name })) : []),
+            // Not a null hole: most purchases record no Location at all.
+            { value: UNATTRIBUTED, label: "No location" },
+          ]}
+        />
+      </FilterBar>
+      {processors.status === "failed" && (
+        <LoadFailure what="your staff" variant="inline" detail="The Conducted by filter is incomplete." onRetry={retryProcessors} />
+      )}
+      {locations.status === "failed" && (
+        <LoadFailure what="the locations" variant="inline" detail="The Location filter is incomplete." onRetry={retryLocations} />
+      )}
+      {stale && <LoadFailure what="the latest amounts" variant="inline" onRetry={() => load()} />}
+
+      <div>
+        <ListCount onClear={narrowed ? () => narrow(NO_FILTER) : undefined}>
+          {data && !error && <Totals data={data} count={rows.length} narrowed={narrowed} />}
+        </ListCount>
+        {pastMonth && <p className="text-xs text-muted">{pastMonth}</p>}
+      </div>
+
+      {/* A list that failed to load is never drawn as "Nothing in this period". */}
+      {error ? (
+        <TableCard>
+          <LoadFailure what="the report" detail={error.detail} onRetry={() => load()} />
+        </TableCard>
+      ) : !data ? (
+        <div className="flex justify-center py-16 text-muted">
+          <Loader2 aria-label="Loading" className="h-5 w-5 animate-spin" />
+        </div>
+      ) : (
+        <div ref={list} aria-busy={!current} className={cn("transition-opacity", !current && "opacity-60")}>
+          <TableCard>
+            {rows.length === 0 ? (
+              <p className="px-4 py-10 text-center text-sm text-muted">
+                {onlyUnset && narrowedBy(filter) === 1 ? "Every session has an amount" : narrowed ? "Nothing matches these filters" : "Nothing in this period"}
+              </p>
+            ) : (
+              <>
+                <DataTable label="Report">
+                  <TableHead columns={COLUMNS}>
+                    {head("date", "Date")}
+                    {head("customer", "Customer")}
+                    {head("item", "Item")}
+                    {head("type", "Type", "@max-[940px]:hidden")}
+                    {head("method", "Paid with", "@max-[940px]:hidden")}
+                    {head("conducted_by", "Conducted by")}
+                    {head("amount", "Amount", "pr-3", true)}
+                  </TableHead>
+                  <div role="rowgroup">
+                    {visible.map((r) => {
+                      const key = rowKey(r);
+                      return (
+                        <ReportRow
+                          key={key}
+                          row={r}
+                          year={year}
+                          open={opened === key}
+                          onToggle={() => setOpened((o) => (o === key ? null : key))}
+                          edited={edited.has(`${r.pay_kind}:${r.id}:${r.instructor_id}`)}
+                          pay={{ drafts, onlyUnset, onStored: stored, onGone: gone }}
+                          onDelete={() => remove(r)}
+                          onProcessedBy={() => {
+                            // The list, its figures and who the filter offers follow.
+                            void load();
+                            retryProcessors();
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </DataTable>
+                <Pagination
+                  page={page}
+                  pageSize={pageSize}
+                  total={rows.length}
+                  onPageChange={(n) => {
+                    setPaged({ asked, page: n });
+                    list.current?.scrollIntoView({ block: "nearest" });
+                  }}
+                  onPageSizeChange={(n) => {
+                    setPageSize(n);
+                    setPaged({ asked, page: 1 });
+                  }}
+                  noun="transactions"
+                />
+              </>
+            )}
+          </TableCard>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export { NEWEST };
+
+/**
+ * The summary's own figures under the same names, over what is listed. Profit is
+ * the whole studio's, so a narrowed list has none, and says only what it holds.
+ */
+function Totals({ data, count, narrowed }: { data: FinanceResponse; count: number; narrowed: boolean }) {
+  const some = (of: (r: FinanceRow) => boolean) => !narrowed || data.rows.some(of);
+  return (
+    <>
+      <span>{plural(count, "transaction")}</span>
+      {some((r) => r.pay_kind === null && r.kind !== "fee") && <Figure label="Revenue" sgd={data.revenue_sgd} />}
+      {some((r) => r.pay_kind !== null) && <Figure label="Instructor pay" sgd={data.instructor_pay_sgd} />}
+      {(!narrowed || data.stripe_fees_sgd > 0) && <Figure label="Stripe fees" sgd={data.stripe_fees_sgd} />}
+      {!narrowed && <Figure label="Profit" sgd={data.profit_sgd} />}
+    </>
+  );
+}
+
+const Figure = ({ label, sgd }: { label: string; sgd: number }) => (
+  <span>
+    {label} <span className="font-semibold tabular-nums text-ink">{signedSgd(sgd)}</span>
+  </span>
+);
+
+/* ----------------------------------- Rows ---------------------------------- */
+
+/** A refund is red while the money is gone; one that came back is not. */
+const isGone = (row: FinanceRow) => row.kind === "refund" && !cameBack(row);
+
+function ReportRow({
+  row,
+  year,
+  open,
+  onToggle,
+  edited,
+  pay,
+  onDelete,
+  onProcessedBy,
+}: {
+  row: FinanceRow;
+  /** A day of the year that goes without saying. */
+  year: string;
+  open: boolean;
+  onToggle: () => void;
+  edited: boolean;
+  pay: Pick<React.ComponentProps<typeof PayAmount>, "drafts" | "onlyUnset" | "onStored" | "onGone">;
+  onDelete: () => void;
+  onProcessedBy: () => void;
+}) {
+  const timezone = useStudioZone();
+  const when = whenOf(timezone, row, year);
+  const isPay = row.pay_kind !== null;
+  const item = whatFor(row);
+  const type = typeOf(row);
+  const by = conductedBy(row);
+  const amount = amountOf(row);
+  const off = row.discount_sgd ?? 0;
+  const name = row.user_name ?? (row.kind === "fee" ? "Stripe" : "No name");
+  const muted = row.processed_by?.by === "not_set";
+  return (
+    <>
+      <TableRow
+        columns={COLUMNS}
+        data-unset={row.unpriced}
+        className={cn("relative", row.unpriced ? "bg-warning/[0.06]" : open ? "bg-paper" : "hover:bg-paper/60")}
+      >
+        <Cell className={cn(COLUMN, TEXT, "text-muted")}>{when.day}</Cell>
+        <Cell className={TEXT}>
+          <button
+            type="button"
+            data-compact
+            aria-expanded={open}
+            aria-label={isPay ? `${name}, ${item ?? type}, ${when.day}` : undefined}
+            onClick={onToggle}
+            // Pressed anywhere on the row but on what acts by itself.
+            className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+          >
+            <ChevronRight
+              aria-hidden
+              className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-90")}
+            />
+            {/* An instructor is no customer: where there are columns, their name is under Conducted by. */}
+            <span className={cn("min-w-0 break-words", isPay && NARROW)}>{name}</span>
+            {isPay && <span className={cn(COLUMN, "font-normal text-muted")}>–</span>}
+          </button>
+          <span className={cn(NARROW, "block pl-[22px] text-xs text-muted")}>
+            <span className="block break-words">{[item, type === item ? null : type].filter(Boolean).join(", ")}</span>
+            <span className="block break-words">{[when.day, row.method_label ?? row.location_name].filter(Boolean).join(", ")}</span>
+            {!isPay && by && <span className="block break-words">Conducted by {by}</span>}
+          </span>
+        </Cell>
+        <Cell className={cn(COLUMN, TEXT)}>
+          {item ?? type}
+          <span className="block text-xs text-muted @[940px]:hidden">{[item && type, row.method_label].filter(Boolean).join(", ")}</span>
+        </Cell>
+        <Cell className={cn(ROOMY, TEXT, "text-muted")}>{type}</Cell>
+        <Cell className={cn(ROOMY, TEXT, "text-muted")}>{row.method_label ?? "–"}</Cell>
+        <Cell className={cn(COLUMN, TEXT, muted && "text-muted")}>{by ?? "–"}</Cell>
+        {/* Over the row's own press. */}
+        <Cell end className={cn(row.editable && "relative z-10")}>
+          {row.editable ? (
+            <PayAmount {...pay} row={row} what={`${item ?? type}, ${name}, ${when.day}`} />
+          ) : (
+            <div className={cn(TEXT, "@[640px]:pr-3")}>
+              <span className={cn("whitespace-nowrap font-semibold", isGone(row) && "text-error")}>
+                {amount === null ? "–" : signedSgd(amount)}
+              </span>
+              {row.kind !== "refund" && row.refunded ? (
+                <span className="block text-xs text-error">Refunded</span>
+              ) : row.complimentary ? (
+                // Given, never sold: said so, or a real price against S$0 reads as a sale discounted to nothing.
+                <span className="block text-xs text-muted">Free</span>
+              ) : off > 0 ? (
+                <span className="block whitespace-nowrap text-xs text-muted">{signedSgd(off)} off</span>
+              ) : null}
+            </div>
+          )}
+        </Cell>
+      </TableRow>
+      {open && (
+        <div role="row">
+          <div role="cell" className="bg-paper px-4 pb-4 pl-[38px] pt-1 @[640px]:px-6 @[640px]:pl-[7.9rem]">
+            <Details row={row} edited={edited} time={when.time} onDelete={onDelete} onProcessedBy={onProcessedBy} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Details({
+  row,
+  edited,
+  time,
+  onDelete,
+  onProcessedBy,
+}: {
+  row: FinanceRow;
+  edited: boolean;
+  time: string | null;
+  onDelete: () => void;
+  onProcessedBy: () => void;
+}) {
+  const processed = row.processed_by;
+  // A refund says whose sale it returned; who added that sale is on the sale.
+  const ownSale = processed && row.kind !== "refund" && row.kind !== "fee" ? processed : null;
+  const { read: details, retry } = useRead<SaleDetails>(`sale-details:${ownSale?.sale.id}`, (api) => fetchSaleDetails(api, ownSale!), {
+    enabled: ownSale !== null,
+    scope: "finance-sale-details",
+  });
+  const known = details.status === "loaded" ? details.data : null;
+  const isPay = row.pay_kind !== null;
+  const through = paidThroughText(row);
+  const fee = row.stripe_fee_sgd ?? null;
+  const facts: [string, React.ReactNode][] = [
+    ["Type", typeOf(row)],
+    ["Time", time],
+    ["Location", row.unattributed ? "No location" : row.location_name],
+    ["Entity", row.entity_name ?? NO_ENTITY_LABEL],
+    [
+      "Receipt",
+      row.receipt && (
+        <Link href={`/admin/receipts/${row.receipt.id}`} className={LINK}>
+          {row.receipt.number}
+        </Link>
+      ),
+    ],
+    ["Paid with", row.method_label],
+    ["Paid through", through],
+    ["List price", row.list_price_sgd !== null && signedSgd(row.list_price_sgd)],
+    ["Discount", row.discount_sgd ? signedSgd(0 - row.discount_sgd) : null],
+    ["Promo code", row.promo_code],
+    ["Stripe fee", fee !== null ? signedSgd(fee) : row.stripe_fees_missing ? "Not recorded" : null],
+    ["You receive", fee !== null && through === "Through Stripe" && !row.stripe_fees_missing && (row.paid_sgd ?? 0) > 0 && signedSgd((Math.round(row.paid_sgd! * 100) - Math.round(fee * 100)) / 100)],
+    [
+      "Conducted by",
+      processed ? (
+        <ProcessedByValue
+          value={processed}
+          what={row.variant ?? typeOf(row)}
+          customerName={row.user_name ?? "Customer"}
+          onChanged={ownSale ? onProcessedBy : undefined}
+        />
+      ) : (
+        row.instructor_name
+      ),
+    ],
+    ["Added by", known?.added_by],
+    ["PayNow confirmed by", known?.paynow_confirmed_by],
+    ["Changes to this amount", isPay && edited && <PayHistory row={row} />],
+  ];
+  return (
+    <div className="space-y-3 text-sm">
+      {cameBack(row) && <p className="text-muted">Back with you from this day, so it comes off your refunds.</p>}
+      {row.complimentary && <p className="text-muted">Given free, and counted in no total.</p>}
+      {row.kind === "fee" && <p className="text-muted">Stripe kept this on a payment that went back before the sale was finished.</p>}
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-3 min-[340px]:grid-cols-2 @[940px]:grid-cols-4">
+        {facts.map(
+          ([label, value]) =>
+            value && (
+              <div key={label} className="min-w-0">
+                <dt className="text-xs text-muted">{label}</dt>
+                <dd className="break-words font-medium tabular-nums text-ink">{value}</dd>
+              </div>
+            ),
+        )}
+      </dl>
+      {details.status === "failed" && <LoadFailure what="who added this sale" variant="inline" onRetry={retry} />}
+      {row.pay_kind === "manual" && row.editable && (
+        <button type="button" onClick={onDelete} className="min-h-9 rounded font-semibold text-error hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-error">
+          Delete this entry
+        </button>
+      )}
+    </div>
+  );
+}

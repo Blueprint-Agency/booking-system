@@ -304,7 +304,7 @@ The property that makes a purchase refundable without a warning: no class it pai
 _Avoid_: unused, unconsumed, clean, fresh, pristine
 
 **Staff Sale**:
-A catalogue package, a Merch item, or a place in an upcoming workshop, an admin adds from the member's page, at the price they type and paid the way they say: by card on the studio's own machine, by PayNow, or as a **Gift**. The studio has already taken the money, so nothing is charged and the payment is recorded as taken by hand. It is a sale like any other: a Purchase, a Receipt in the member's account, a line in Finance, a package that lands Dormant and obeys the one-trial rule. The catalogue price stays its List Price, so a lower price reads as a discount; a higher one becomes the List Price, so money off is never negative. The admin also says who **Processed** it. A price that is not the catalogue's needs a note, and the note, the prices, the method, who processed it and the admin are kept in the audit log. A Refund of one is given back by hand, as a PayNow Payment's is. One added by mistake and taken back unused does not count as the member's trial, in the one-trial rule or in the **Trial Funnel**; a class that ran, marked or not, or a credit a late cancel kept is use. Merch is sold one item at a time, as a Merch Order. A workshop place is sold by tier and booked at once, under the rules of the member's own purchase: on sale, room left, one place each. Its catalogue price is the one in force at that moment, early bird or Promotion included. Staff may sell one over a time clash once warned, and to a member under a **Booking ban**, and never past the workshop's capacity.
+A catalogue package, a Merch item, or a place in an upcoming workshop, an admin adds from the member's page, at the price they type and paid the way they say: by card on the studio's own machine, by PayNow, in cash, or as a **Gift**. The studio has already taken the money, so nothing is charged and the payment is recorded as taken by hand. It is a sale like any other: a Purchase, a Receipt in the member's account, a line in Finance, a package that lands Dormant and obeys the one-trial rule. The catalogue price stays its List Price, so a lower price reads as a discount; a higher one becomes the List Price, so money off is never negative. The admin also says who **Conducted** it. A price that is not the catalogue's needs a note, and the note, the prices, the method, who conducted it and the admin are kept in the audit log. A Refund of one is given back by hand, as a PayNow Payment's is. One added by mistake and taken back unused does not count as the member's trial, in the one-trial rule or in the **Trial Funnel**; a class that ran, marked or not, or a credit a late cancel kept is use. Merch is sold one item at a time, as a Merch Order. A workshop place is sold by tier and booked at once, under the rules of the member's own purchase: on sale, room left, one place each. Its catalogue price is the one in force at that moment, early bird or Promotion included. Staff may sell one over a time clash once warned, and to a member under a **Booking ban**, and never past the workshop's capacity.
 _Avoid_: manual package, manual sale, offline purchase, issued package
 
 **Gift**:
@@ -369,6 +369,10 @@ _Avoid_: API keys, Stripe keys, secrets, tokens
 The Payment Account a particular payment was taken on, recorded on the payment itself and never afterwards changed. It answers a different question from "which account does this studio sell on?" — the same answer until a studio is moved, and a different one forever after, because no provider will hand a payment intent from one account to another. A studio that moves therefore keeps its history on the account it sold on before, readable and reportable here indefinitely, and a single Purchase can hold payments with two different Accounts of Record — one card before the move, one after. Every provider call about an existing payment — a Refund above all — is made against its Account of Record, not against the studio's current credentials. A payment whose Account of Record is the platform operator's former account (recorded as none) cannot be returned through the app — the app holds no key for it — and is refunded from the Stripe dashboard instead (`payment_on_platform_account`); nor can one whose Account of Record the studio has since replaced (`payment_on_replaced_account`). Either refuses the whole Refund before any payment goes back.
 _Avoid_: original account, old account, source account, charge account
 
+**Stripe Fee**:
+What Stripe kept of one payment that went through it, tax on the fee included, as Stripe's own balance transaction states it: read, never worked out from a rate. It is there up to an hour after the payment, and a payment without one is "not recorded", which is not the same as a fee of S$0.00. Some never get one: a payment on an account the studio no longer supplies, or one Stripe settled in another currency. Stripe keeps it when the payment is refunded, so a Refund leaves it as it is. Money that did not go through Stripe has none, and what Stripe charges for a Dispute is not part of it.
+_Avoid_: processing fee, transaction fee, commission, platform fee
+
 **Saved Card**:
 A card a member chose to keep while paying, so a later Purchase — or the second instalment of a Part Payment — is picked from a list instead of typed out again. Kept by the payment provider, never by this platform, which holds only a brand, the last four digits and an expiry so a member can tell their own cards apart. Saved only when the member ticks the box: a card is never kept because somebody did not notice one. It is always picked by the member on the provider's own page, with them watching; nothing here can charge one on its own, so it is not a card on file, a stored payment method for billing, or anything that could produce a charge the member did not start. Removing one stops it being offered again and touches no payment already made with it.
 _Avoid_: card on file, stored card, payment method on file, token, vaulted card
@@ -389,9 +393,9 @@ _Avoid_: category, product type, kind
 The one person a Money Event is with — the member who paid, or the instructor being paid. One per event, never both: which side of the studio they stand on is what Type says, so the two never need their own columns. Called `party` on the event, `user_name` on the wire, and shown as **User**.
 _Avoid_: client, customer, payee, recipient, both parties
 
-**Processed by**:
-Who a sale is credited to: the customer, or one staff member. A sale the customer made themselves (by card, by PayNow in the app, or a free item) is theirs without anybody saying so. Staff adding a **Staff Sale** must choose, and nothing is chosen for them. A sale staff added before they were asked, or one imported, is **Not set**, which means nobody recorded it, not that nobody did it. An admin may correct any of them, to its customer or to anyone who works or has worked at the studio, and never back to Not set; each change is in the audit log. A Refund goes by its sale; instructor pay has nobody. It is not who typed the sale in, which the audit log keeps and a sale's details show as **Added by**, nor who confirmed a PayNow Payment.
-_Avoid_: seller, sold by, cashier, added by, handled by
+**Conducted by**:
+Called `processed_by` in the code, the API and the database, which keep the older name. Who a sale is credited to: the customer, or one staff member. A sale the customer made themselves (by card, by PayNow in the app, or a free item) is theirs without anybody saying so. Staff adding a **Staff Sale** must choose, and nothing is chosen for them. A sale staff added before they were asked, or one imported, is **Not set**, which means nobody recorded it, not that nobody did it. An admin may correct any of them, to its customer or to anyone who works or has worked at the studio, and never back to Not set; each change is in the audit log. A Refund goes by its sale; on an instructor pay row it is the instructor. It is not who typed the sale in, which the audit log keeps and a sale's details show as **Added by**, nor who confirmed a PayNow Payment.
+_Avoid_: processed by, seller, sold by, cashier, added by, handled by
 
 **Variant**:
 Which one of the Type — "Bundle of 10", the workshop's name, the merch item's title, the class's name. Null where the Type is the whole story: a Refund (which names what it returned apart, `refund_of`), a Cross-Location Add-On.
@@ -400,10 +404,6 @@ _Avoid_: description, label, item, product name, SKU
 **Sale Category**:
 What the studio sells, grouped as an owner groups it: Classes, Personal training, Workshops, Corporate, Merch. Coarser than Type on purpose — Credit, Unlimited, Trial and the Add-On are four products and one question. Only money-in events have one.
 _Avoid_: revenue stream, segment, product line, bucket
-
-**Active Member**:
-A member holding a live entitlement — an active, unexpired package — **today**. A stock, not a flow: unlike every other overview figure, a longer period does not make it bigger, and it does not move with the period at all. A Dormant Unlimited Plan counts; its clock has not started, but the member holds it. Read for one Entity, it counts members holding a live package of that Entity, so a member holding Yoga and Pilates packages counts under each, and once for the whole studio. Not datable to a past instant: `client_packages.active` carries no history, so "Active Members at the end of June" is a figure this schema cannot produce — see ADR 0003.
-_Avoid_: subscriber, current member, paying member, retained member
 
 **Instructor Pay**:
 What one instructor is owed for one session they taught, main or supporting. It belongs to the session's date, not to the date the studio hands over the money — the platform does not know when that happens. An Admin can change who taught a class after it has started or ended, the one part of a started class that can still be edited, and what is owed is then owed to the new person: at the amount sent with them, else Unpriced.
@@ -425,13 +425,17 @@ _Avoid_: unknown, other, global, studio-wide, n/a
 The sum of List Price across every purchase in a period, before any Promotion or Promo Code. What the studio would have taken at catalogue prices.
 _Avoid_: revenue, sales, turnover, top line
 
+**Revenue**:
+What the studio kept of its sales in a period: Gross, less the money taken off by Promotions and Promo Codes, less Refunds. Less Instructor Pay it is Net. The same figure is split by what was sold, and by whether the money went **through Stripe** or not, which is who took the payment and not the name of the method: PayNow can be either.
+_Avoid_: income, takings, turnover, collected
+
 **Net**:
 Gross, less the money taken off by Promotions and Promo Codes, less Refunds, less Instructor Pay. It is not profit — it excludes rent, wages other than instructors', and what the payment provider keeps.
 _Avoid_: profit, margin, bottom line, earnings, take-home
 
-**Class Popularity**:
-How many people turned up to each Class Type over a period — check-ins, never bookings, because a booked no-show is not popularity. Carries one comparison: the same count over the equally-long window immediately before, which is absent (not zero) when the period has no start.
-_Avoid_: attendance rate, demand, bookings, utilisation, trend line
+**Profit**:
+Revenue less Expenses, which are Instructor Pay and Stripe Fees: every cost the platform knows, and never rent, salaries or anything else the studio pays. The word staff read, always with a line saying what is not in it. Net is the same before Stripe Fees.
+_Avoid_: earnings, margin, take-home, bottom line
 
 ### The trial funnel
 

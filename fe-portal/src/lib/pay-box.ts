@@ -60,8 +60,15 @@ export const typeInto = (text: string): PayBox => ({ text, status: "idle" });
 export function shownAmount(box: PayBox, stored: number | null): string {
   if (box.text !== null) return box.text;
   if (stored === null) return "";
-  return Number.isInteger(stored) ? String(stored) : stored.toFixed(2);
+  return stored.toFixed(2);
 }
+
+/**
+ * What stands before the amount in its box. Pay is money going out, so it has a
+ * minus like any other, and never reads as a sale. A deduction has a minus of
+ * its own in the box, and brings money back, so it is only said to be pay.
+ */
+export const payPrefix = (shown: string): string => (shown.trim().startsWith("-") ? "Pay S$" : "−S$");
 
 /**
  * The box is left, Enter is pressed (`again`), or Try again is: what it becomes,

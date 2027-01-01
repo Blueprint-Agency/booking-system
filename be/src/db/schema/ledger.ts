@@ -399,6 +399,16 @@ export const stripePayments = pgTable(
     cardLast4: text('card_last4'),
     /** For a card that came through a wallet: which one (`apple_pay`, `google_pay`). */
     wallet: text('wallet'),
+    /**
+     * What Stripe kept of this payment, read off its balance transaction
+     * (`services/billing/stripe-fees.ts`). Null is "not read", never nothing:
+     * it is not there yet right after a payment, and may never be readable for
+     * one taken on an account since disconnected. Stripe keeps it on a Refund,
+     * so it stays. Always null on money that did not go through Stripe.
+     */
+    feeSgd: numeric('fee_sgd', { precision: 10, scale: 2 }),
+    /** When to ask Stripe for the fee again. Null on one not asked for yet. */
+    feeNextTryAt: timestamp('fee_next_try_at', { withTimezone: true }),
     refundedAt: timestamp('refunded_at', { withTimezone: true }),
     /**
      * When the portal asked the provider to return this payment.
@@ -454,6 +464,10 @@ export const stripePayments = pgTable(
     refundIdx: index('stripe_payments_refund_idx')
       .on(table.tenantId, table.purchaseId)
       .where(sql`${table.status} = 'refunded' OR ${table.refundRequestedAt} IS NOT NULL`),
+    // The payments still without a fee: what the sweep asks for, few once it has caught up.
+    feeMissingIdx: index('stripe_payments_fee_missing_idx')
+      .on(table.tenantId, table.createdAt)
+      .where(sql`${table.provider} = 'stripe' AND ${table.feeSgd} IS NULL`),
   }),
 )
 

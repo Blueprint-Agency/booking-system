@@ -14,7 +14,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '../../shared/erro
 import { sgdText, toCents, toSgd } from '../../shared/money'
 import type { LineReduction } from './purchase-lines'
 
-export const STAFF_SALE_METHODS = ['card', 'paynow', 'gift'] as const
+export const STAFF_SALE_METHODS = ['card', 'paynow', 'cash', 'gift'] as const
 export type StaffSaleMethod = (typeof STAFF_SALE_METHODS)[number]
 
 /**

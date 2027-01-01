@@ -38,6 +38,8 @@ export type MemberTable = {
   columns: string[]
   /** The parent table this one is reached through, when `columns` is empty. */
   via?: string
+  /** Columns of those rows that are the studio's business and not the member's: left out of their export. */
+  studioOnly?: readonly string[]
   /** The rows in `table` that belong to the member. The caller adds the Tenant. */
   where: (member: MemberKey) => SQL
   /**
@@ -179,9 +181,13 @@ export const MEMBER_TABLES: readonly MemberTable[] = [
   // The booking the payment was for is deleted; the receipt link opens a page
   // that shows who paid. The payment intent stays, which is how the studio
   // matches this row to the payment provider's own record.
-  byClientId('stripe_payments', [
-    { keptBecause: ACCOUNTS, set: sql`client_id = NULL, booking_id = NULL, receipt_url = NULL`, where: clientIdIs },
-  ]),
+  {
+    ...byClientId('stripe_payments', [
+      { keptBecause: ACCOUNTS, set: sql`client_id = NULL, booking_id = NULL, receipt_url = NULL`, where: clientIdIs },
+    ]),
+    // What Stripe charged the studio for taking it, and when we ask again.
+    studioOnly: ['fee_sgd', 'fee_next_try_at'],
+  },
   // Who the member is at the payment provider, and so the cards they kept.
   // **Deleted, not emptied** — the one row in this neighbourhood that
   // is, and deliberately: a payment is the studio's accounts, but this is the

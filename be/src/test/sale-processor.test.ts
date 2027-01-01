@@ -13,7 +13,7 @@ import { memberFixtures, type Staff, type Tenant } from './member-fixtures'
  * Over HTTP, as staff press it. A member's own purchases are written as the
  * checkout leaves them: a settled Purchase and the payment that settled it.
  */
-describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
+describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
   const run = Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36)
   const NAME = `processed-${run}`
   const DAY = 86_400_000
@@ -224,19 +224,19 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
     await harness.close()
   })
 
-  test('FIN-117 no sale is added until staff say who processed it: every form is refused without it, and records nothing', async () => {
+  test('FIN-117 no sale is added until staff say who conducted it: every form is refused without it, and records nothing', async () => {
     for (const what of sales()) {
       const who = await member()
       for (const missing of [{}, { processed_by: null }]) {
         const { body } = await refused(sell(who, what, missing), 400, 'processed_by_required')
-        assert.match(body.message, /^Choose who processed this sale\..* reload the page/, what[0])
+        assert.equal(body.message, 'Choose who conducted this sale. If the form does not ask, reload the page and try again.', what[0])
       }
       const recorded = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.clientId, who.clientId))
       assert.deepEqual(recorded, [], what[0])
     }
   })
 
-  test('FIN-117 a sale is processed by its own customer or by somebody on this studio’s staff now, and by nobody else', async () => {
+  test('FIN-117 a sale is conducted by its own customer or by somebody on this studio’s staff now, and by nobody else', async () => {
     const who = await member()
     const another = await member()
     const past = await fixtures.staffAt(one, fixtures.at('past'), 'admin')
@@ -350,10 +350,11 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
       const csv = await call(admin.headers, 'GET', `/portal/admin/finance/export?${new URLSearchParams(query)}`)
       assert.equal(csv.status, 200, csv.text)
       const [header, ...lines] = csv.text.replace(/^\uFEFF/, '').split('\r\n')
-      const column = header!.split(',').indexOf('processed_by')
+      const column = header!.split(',').indexOf('Conducted by')
+      assert.ok(column > 0, header)
       assert.deepEqual(
         lines.map(l => l.split(',')[column]),
-        rows.map((r: any) => r.processed_by?.name ?? ''),
+        rows.map((r: any) => r.processed_by?.name ?? r.instructor_name ?? ''),
         'the CSV has the same rows, saying the same',
       )
       return { count: rows.length, in: in_sgd, out: out_sgd, pay: totals.instructor_pay_sgd }
@@ -362,6 +363,8 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.deepEqual(await figures('customer'), { count: 4, in: 350, out: 70, pay: 0 })
     assert.deepEqual(await figures(seller.row.id), { count: 3, in: 360, out: 180, pay: 0 })
     assert.deepEqual(await figures('not_set'), { count: 1, in: 60, out: 0, pay: 0 })
+    // Instructor pay is the instructor's (owner, January 2027): their one entry, and no sale.
+    assert.deepEqual(await figures(instructor.row.id), { count: 1, in: 0, out: 25, pay: 25 })
     assert.deepEqual(await figures(admin.row.id), { count: 0, in: 0, out: 0, pay: 0 }, 'who typed it in did not process it')
     assert.deepEqual(await figures(adminAtTwo.row.id), { count: 0, in: 0, out: 0, pay: 0 })
     // With the other filters, as well as alone.
@@ -369,7 +372,7 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal((await call(admin.headers, 'GET', '/portal/admin/finance?processed_by=anyone')).status, 400)
   })
 
-  test('FIN-120 who processed any sale can be corrected, however it was made, and the filter, the audit log and a later Refund follow', async () => {
+  test('FIN-120, FIN-142 who conducted any sale can be corrected, however it was made, and the filter, the audit log and a later Refund follow', async () => {
     const month = aMonth()
     const who = await member()
     const own = await bought(who, month.on(1), '100.00', 'stripe')
@@ -398,6 +401,10 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
       // To somebody who has since left, as an old sale may have been.
       const answer = await ok(setProcessor(before.sale, leaver.row.id))
       assert.deepEqual(answer.processed_by, { by: 'staff', staff_id: leaver.row.id, name: `Leaver ${run}`, sale: before.sale }, what)
+      // And in the next export, read afresh.
+      const file = await call(admin.headers, 'GET', `/portal/admin/finance/export?${new URLSearchParams({ ...month.period, processed_by: leaver.row.id })}`)
+      assert.equal(file.text.split('\r\n').length, 2, `FIN-142 ${what}`)
+      assert.ok(file.text.includes(`,Leaver ${run},`), what)
       const after = (await lineOf(month, rowId)).processed_by
       assert.deepEqual([after.by, after.staff_id, after.name], ['staff', leaver.row.id, `Leaver ${run}`], what)
       // And to the customer.
@@ -435,7 +442,7 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.deepEqual(rows.map((r: any) => r.type).sort(), ['credit', 'merch', 'merch', 'workshop'])
   })
 
-  test('FIN-121 only the studio’s own Admins may read or change who processed a sale', async () => {
+  test('FIN-121 only the studio’s own Admins may read or change who conducted a sale', async () => {
     const who = await member()
     const { purchaseId } = await bought(who, aMonth().on(1), '100.00', 'stripe')
     const sale = { of: 'purchase', id: purchaseId }
@@ -469,7 +476,7 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
     }
   })
 
-  test('FIN-122 a sale’s details say who added it and who confirmed its PayNow, apart from who processed it', async () => {
+  test('FIN-122 a sale’s details say who added it and who confirmed its PayNow, apart from who conducted it', async () => {
     const month = aMonth()
     const who = await member()
     for (const what of sales()) {
@@ -507,7 +514,7 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal((await ledger({ ...month.period, processed_by: going.row.id })).rows.length, 1)
   })
 
-  test('FIN-123 the customer’s page says who processed each package, workshop place and payment, and a change there is the one Finance reads', async () => {
+  test('FIN-123 the customer’s page says who conducted each package, workshop place and payment, and a change there is the one Finance reads', async () => {
     const month = aMonth()
     const who = await member()
     const own = await bought(who, month.on(1), '100.00', 'stripe')
@@ -650,7 +657,7 @@ describe('Who processed a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal(payments.length, 52)
   })
 
-  test('FIN-128 saving whoever already processed a sale changes nothing and files nothing, and changes made at once are each filed from what they replaced', async () => {
+  test('FIN-128 saving whoever already conducted a sale changes nothing and files nothing, and changes made at once are each filed from what they replaced', async () => {
     const month = aMonth()
     const who = await member()
     const own = { of: 'purchase', id: (await bought(who, month.on(1), '100.00', 'stripe')).purchaseId }

@@ -1,0 +1,38 @@
+/**
+ * A ledger row in the words staff read: what the export writes, and what the
+ * list is sorted by. The portal's own labels (`fe-portal/src/lib/finance.ts`)
+ * say the same.
+ */
+import type { MoneyEventType } from './events'
+import type { FinanceLine } from './totals'
+
+const TYPE: Record<MoneyEventType, string> = {
+  credit: 'Credit',
+  unlimited: 'Unlimited',
+  trial: 'Trial',
+  pt_package: 'PT Package',
+  addon: 'Add-on',
+  workshop: 'Workshop',
+  corporate: 'Corporate',
+  merch: 'Merch',
+  refund: 'Refund',
+  stripe_fee: 'Stripe fee',
+  class: 'Class pay',
+  pt_session: 'PT session pay',
+  manual: 'Extra pay',
+}
+
+/** A Workshop is a ticket sold and an instructor paid, and an entry below zero takes pay back. */
+export function typeLabel(r: Pick<FinanceLine, 'type' | 'pay_kind' | 'pay_sgd'>): string {
+  if (r.pay_kind === 'workshop') return 'Workshop pay'
+  if (r.pay_kind === 'manual' && (r.pay_sgd ?? 0) < 0) return 'Deduction'
+  return TYPE[r.type]
+}
+
+/** What was sold or taught; on a Refund, what it gave back. */
+export const itemOf = (r: Pick<FinanceLine, 'variant' | 'refund_of'>): string | null =>
+  [r.variant, r.refund_of].filter(Boolean).join(', ') || null
+
+/** Who conducted it: the sale's own, and on Instructor Pay the instructor. */
+export const conductedBy = (r: Pick<FinanceLine, 'processed_by' | 'instructor_name'>): string | null =>
+  r.processed_by?.name ?? r.instructor_name

@@ -4,8 +4,8 @@
  *
  * It is a sale like any other: a Purchase, a Receipt emailed to the member, a
  * line in Finance, and a package granted by the same `grantPackage`. What
- * differs is who took the money. By card (the studio's own card machine) or by
- * PayNow, the studio did, so the payment is recorded as `manual`: nothing
+ * differs is who took the money. By card (the studio's own card machine), by
+ * PayNow or in cash, the studio did, so the payment is recorded as `manual`: nothing
  * charges it through the provider, and a Refund is given back by hand.
  *
  * A **gift** is a sale at S$0, and a sale at S$0 is a gift. It carries the
@@ -52,7 +52,8 @@ import {
 import { classPackageTerms, ptPackageTerms, soldTermsMetadata, type SoldTerms } from './sold-terms'
 import type { PackageKind } from './validity'
 
-const METHOD_NAME: Record<Exclude<StaffSaleMethod, 'gift'>, string> = { card: 'card', paynow: 'PayNow' }
+/** How it was paid, as the package's history says it: "Package added, paid in cash, S$180.00". */
+const HOW_PAID: Record<Exclude<StaffSaleMethod, 'gift'>, string> = { card: 'by card', paynow: 'by PayNow', cash: 'in cash' }
 
 export interface StaffSaleInput {
   /**
@@ -194,7 +195,7 @@ export function addPackageByStaff(tenantId: string, input: StaffSaleInput): Prom
     // Invariant: the one payment is the whole price, so the sale settled and granted.
     if (!clientPackageId) throw new Error(`staff sale ${sale.id} was recorded but granted no package`)
 
-    const how = input.method === 'gift' ? ' as a gift' : `, paid by ${METHOD_NAME[input.method]}, ${sgdText(totalCents)}`
+    const how = input.method === 'gift' ? ' as a gift' : `, paid ${HOW_PAID[input.method]}, ${sgdText(totalCents)}`
     await recordAdjustment(db, {
       tenantId,
       clientId: input.clientId,

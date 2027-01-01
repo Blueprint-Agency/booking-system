@@ -62,7 +62,7 @@ Two flows a human settles outside the app — typically via WhatsApp, with money
 1. **Membership cancellation / pause.** "Contact Sales Team" CTA on the client side → admin inbox → handled in WhatsApp → admin marks resolved.
 2. **Instructor pay.** The system records what each instructor is owed per session and totals it per period on the Finance report (§8); the admin hands the money over externally. No pay *rate* field and no payout run — the platform never records when an instructor was actually paid, which is why every figure it reports is accrual, not cash. See `be/docs/adr/0002-finance-replaces-payroll.md`.
 
-**Refunds are not one of these.** They were first planned as an out-of-app inbox with no Refund button. What was built instead: an admin refunds a purchase from the member's page. Card money goes back through Stripe; money the studio took itself (PayNow, its own card machine, or before it came to the platform) the admin gives back, and the app records it. Either way the package ends and what was booked on it is cancelled. See `backend-architecture.md` § Purchase Refunds.
+**Refunds are not one of these.** They were first planned as an out-of-app inbox with no Refund button. What was built instead: an admin refunds a purchase from the member's page. Card money goes back through Stripe; money the studio took itself (PayNow, cash, its own card machine, or before it came to the platform) the admin gives back, and the app records it. Either way the package ends and what was booked on it is cancelled. See `backend-architecture.md` § Purchase Refunds.
 
 Anywhere the PRD specifies an "inbox" surface, this is the underlying pattern: a queue with state machine + admin notes + audit, **never** an in-app financial action.
 
@@ -344,7 +344,7 @@ Super-admin does not see (without impersonating): a "Refund" button, a credit-ad
    - **Today's classes** card — sees next 4 hours of scheduled classes, capacity vs booked, instructor, location.
    - **Needs attention** feed — private-session requests within 6h of SLA, refunds that need finishing, disputed payments, cancellation inbox open count, lapsing memberships in the next 7 days, expired waivers awaiting next booking.
 2. Walks to **Today** for the next class starting → confirms instructor is on site, scans incoming clients' QR codes, marks any walk-ins (added to roster on the spot, charged via the manual grant flow if needed).
-3. Refunds a client who asked for it on WhatsApp: opens their page, chooses **Refund purchase…** on the package, reads what it undoes and types the reason. Card money goes back through Stripe; for PayNow or the studio's own card machine the admin sends it back themselves.
+3. Refunds a client who asked for it on WhatsApp: opens their page, chooses **Refund purchase…** on the package, reads what it undoes and types the reason. Card money goes back through Stripe; for PayNow, cash or the studio's own card machine the admin sends it back themselves.
 4. Triages **Membership-cancellation inbox** new rows: opens each, replies to the client on WhatsApp (out-of-app), then marks **Resolved** or **Declined** with notes.
 5. Triages **Private-session inbox** rows that have escalated (instructor unresponsive < 6h to SLA): takes over → confirms availability with instructor on WhatsApp → approves on behalf of instructor (audit records "on behalf of").
 

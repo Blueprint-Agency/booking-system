@@ -7,7 +7,7 @@ import { signInStaff, studio } from '../src/studio'
  * Each test makes one API call fail the way the server would (a `500`) and
  * asserts what an admin can see: the screen says what could not be loaded and
  * offers Try again, none of the false things a failure could be drawn as ("No
- * active admins yet", "Nothing has gone quiet", "No members match.", an empty
+ * active admins yet", "No partial payments", "No members match.", an empty
  * week, no bubble on the bell), and after the read recovers Try again brings
  * the real screen in. One more test fails a read with a `401` and checks that
  * the session ends and the admin is sent to sign in. The pure rules are the
@@ -176,24 +176,25 @@ test('ADM-05 when the schedule cannot be read, the admin timetable says so with 
   }
 })
 
-test('ADM-06 when the partial payments cannot be read, the page says so with Try again and never says "Nothing has gone quiet", and Try again brings the real page in', async ({
+test('ADM-06 when the partial payments cannot be read, the page says so with Try again and never says "No partial payments", and Try again brings the real page in', async ({
   browser,
 }) => {
   const page = await adminPage(browser)
   try {
-    const failing = await failRead(page, '/portal/admin/purchases/silent')
+    const failing = await failRead(page, '/portal/admin/purchases')
     await page.goto(portalUrl('/admin/purchases'))
 
     await expect(page.getByRole('alert').filter({ hasText: "Couldn't load the partial payments." })).toBeVisible()
-    await expect(page.getByText('Nothing has gone quiet')).toHaveCount(0)
-    await expect(page.getByText(/Holding S\$/)).toHaveCount(0)
+    await expect(page.getByText('No partial payments.')).toHaveCount(0)
+    await expect(page.getByText('Holding', { exact: true })).toHaveCount(0)
+    await expect(page.getByText(/S\$\d/)).toHaveCount(0)
     expect(failing.served(), 'the journey served the 500 to the partial payments read').toBeGreaterThan(0)
 
     await failing.stop()
     await tryAgain(page, 'the partial payments').click()
     await expect(page.getByText("Couldn't load the partial payments.")).toHaveCount(0)
     // Either the studio holds partial payments or it has none; both are answers.
-    await expect(page.getByText(/Nothing has gone quiet|Holding S\$/).first()).toBeVisible()
+    await expect(page.getByText(/^(No partial payments\.|Holding)$/).first()).toBeVisible()
   } finally {
     await page.close()
   }

@@ -23,7 +23,7 @@
  * There is no finance_events table and there should not be one: these rows ARE
  * the ledger, and a copy of them would be a second thing to keep true.
  */
-import { and, asc, eq, gte, inArray, isNotNull, isNull, like, lte, ne, notExists, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, lte, ne, notExists, notInArray, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { anyOf } from '../../db/any-of'
 import { clientPackages, classPackages, ptPackages, promoCodes } from '../../db/schema/packages'
@@ -54,6 +54,7 @@ import type { MoneyEvent, MoneyEventType } from './events'
 import { locationNames, planSoldAt, saleLocations } from './location'
 import { GIFT, offlineMethod, providerMethod, type MethodCategory, type PaymentMethod } from './methods'
 import { saleNames } from './names'
+import { feeOf, inOneShare, NO_FEE, NOT_RECORDED, shareOut, type Paid, type StripeFee, type Tender } from './paid-through'
 
 /**
  * The Location filter. A Location id narrows to that studio; the literal
@@ -89,8 +90,8 @@ export interface FinanceFilter {
    */
   methods?: readonly MethodCategory[]
   /**
-   * Narrow to what one person **Processed**: CUSTOMER, a staff id, or NOT_SET. A
-   * Refund goes with its sale, and money out, which nobody processed, drops out.
+   * Narrow to what one person **Conducted**: CUSTOMER, a staff id, or NOT_SET. A
+   * Refund goes with its sale, and Instructor Pay with the instructor.
    */
   processedBy?: string
 }
@@ -303,6 +304,40 @@ async function reversedRefundRows(tenantId: string, filter: FinanceFilter) {
       }),
     )
     .filter(r => inWindow(r.at, filter))
+}
+
+/**
+ * What Stripe kept of payments that went back before their sale settled: one
+ * card of a part payment refunded, a Purchase abandoned. They are in no sale and
+ * no Refund (`refundOfRevenue`), and Stripe keeps its fee all the same, so each
+ * is a row of its own on the day it was paid: with its fee, or saying that it is
+ * not recorded. One Stripe charged nothing for is no row.
+ */
+async function feesWithNoSale(tenantId: string, filter: FinanceFilter) {
+  return db
+    .select({
+      id: stripePayments.id,
+      purchaseId: stripePayments.purchaseId,
+      createdAt: stripePayments.createdAt,
+      feeSgd: stripePayments.feeSgd,
+      clientName: clients.name,
+    })
+    .from(stripePayments)
+    .leftJoin(clients, eq(clients.id, stripePayments.clientId))
+    .innerJoin(purchases, eq(purchases.id, stripePayments.purchaseId))
+    .where(
+      and(
+        eq(stripePayments.tenantId, tenantId),
+        eq(stripePayments.provider, 'stripe'),
+        sql`${stripePayments.status} = 'refunded'`,
+        or(isNull(stripePayments.feeSgd), gt(stripePayments.feeSgd, '0')),
+        or(
+          inArray(purchases.status, ['open', 'abandoned']),
+          and(isNotNull(purchases.settledAt), lt(stripePayments.refundedAt, purchases.settledAt)),
+        ),
+        ...within(stripePayments.createdAt, filter),
+      ),
+    )
 }
 
 interface AddOnSale {
@@ -695,6 +730,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     )
 
   const partRows = await partRefundRows(tenantId, filter)
+  const loneFees = await feesWithNoSale(tenantId, filter)
   const reversedRows = await reversedRefundRows(tenantId, filter)
 
   // A Refund of a sale that reached no payment provider: one made before the
@@ -771,9 +807,11 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       ...partRows.map(r => r.purchaseId),
       ...reversedRows.map(r => r.purchaseId),
       ...migratedRefundRows.map(r => r.id),
+      ...merchRows.map(r => r.purchaseId),
     ],
     // A Merch Order names its payment, and no Purchase.
     intents: merchRows.map(r => r.paymentIntentId),
+    countsToTheSale: p => p.status !== 'refunded' || refundedIntents.has(p.intent),
   })
   /** A free package's, workshop place's or Merch's method: Gift where staff added it as a sale, none on one from before that, or imported. */
   const givenWith = (purchaseId: string | null) => (purchaseId == null ? [] : [GIFT])
@@ -786,6 +824,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     ...freeCorporate.map(r => r.id),
     ...returns.map(r => r.purchaseId),
     ...migratedRefundRows.map(r => r.id),
+    ...loneFees.map(r => r.purchaseId),
   ]
   const filedUnder = await purchaseEntities(
     tenantId,
@@ -825,6 +864,16 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
 
   for (const r of packageRows) {
     const entityId = r.entityId ?? null
+    // Bought with the plan, an Add-On is part of the plan's sale: its date, its
+    // Refund, how it was paid. One given with a comped plan was given too, at $0.
+    // Off the plan since, `soldAddOnSgd` says what it was sold at: staff removing
+    // it changes what the plan covers, not what was sold. At what staff corrected
+    // it to, until the plan is refunded: then what was charged, which went back.
+    const onThePlan = r.crossLocationPaidSgd != null && addOnIsThePlans(r.id)
+    const recorded = r.soldAddOnSgd ?? (onThePlan ? r.crossLocationPaidSgd : null)
+    const withThePlan = recorded != null && r.saleStatus === 'refunded' ? (r.chargedAddOnSgd ?? recorded) : recorded
+    // One sale, so one set of payments paid for both.
+    const [paidForPlan, paidForAddOn] = paidWith.shareOf(r.purchaseId, [r.amountPaidSgd, ...(withThePlan == null ? [] : [withThePlan])])
     // Read for its Add-On alone when only that sale is in the window.
     if (inWindow(r.purchasedAt, filter)) events.push({
       ...base,
@@ -844,6 +893,8 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       refunded: purchaseRefunded(r.purchaseId),
       complimentary: r.complimentary,
       methods: r.complimentary ? givenWith(r.purchaseId) : paidWith.forPurchase(r.purchaseId),
+      paidThrough: paidForPlan!.shares,
+      stripeFee: paidForPlan!.fee,
       processedBy: processedBy(soldAs.package(r), r.clientName),
     })
     // The Add-Ons' own lines. An Add-On is not part of the plan's List Price,
@@ -855,15 +906,8 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       purchaseId: string | null
       locationId: string | null
       complimentary: boolean
+      paid: Paid
     }[] = []
-    // Bought with the plan, it is part of the plan's sale: its date, its Refund,
-    // how it was paid. One given with a comped plan was given too, at $0. Off the
-    // plan since, `soldAddOnSgd` says what it was sold at: staff removing it
-    // changes what the plan covers, not what was sold. At what staff corrected it
-    // to, until the plan is refunded: then what was charged, which went back.
-    const onThePlan = r.crossLocationPaidSgd != null && addOnIsThePlans(r.id)
-    const recorded = r.soldAddOnSgd ?? (onThePlan ? r.crossLocationPaidSgd : null)
-    const withThePlan = recorded != null && r.saleStatus === 'refunded' ? (r.chargedAddOnSgd ?? recorded) : recorded
     if (withThePlan != null) {
       addOns.push({
         soldAt: r.purchasedAt,
@@ -872,6 +916,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
         locationId: r.locationId,
         // Nobody paid for one given with a gift. One with a price on it was paid for.
         complimentary: r.complimentary && withThePlan === '0.00',
+        paid: paidForAddOn!,
       })
     }
     // Sold on its own, it is a sale of its own: on that sale's date, and
@@ -882,12 +927,14 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
     const own = addOnSales.get(r.id) ?? []
     const onceCorrected = own.length === 1 && !onThePlan ? r.crossLocationPaidSgd : null
     for (const s of own) {
+      const amountSgd = (s.refundedAt ? null : s.correctedSgd) ?? onceCorrected ?? s.totalSgd
       addOns.push({
         soldAt: s.soldAt,
-        amountSgd: (s.refundedAt ? null : s.correctedSgd) ?? onceCorrected ?? s.totalSgd,
+        amountSgd,
         purchaseId: s.purchaseId,
         locationId: s.soldLocationId ?? r.homeLocationId,
         complimentary: false,
+        paid: paidWith.shareOf(s.purchaseId, [amountSgd])[0]!,
       })
     }
     for (const [i, a] of addOns.entries()) {
@@ -908,12 +955,15 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
         refunded: purchaseRefunded(a.purchaseId),
         complimentary: a.complimentary,
         methods: a.complimentary ? givenWith(a.purchaseId) : paidWith.forPurchase(a.purchaseId),
+        paidThrough: a.paid.shares,
+        stripeFee: a.paid.fee,
         processedBy: processedBy(soldAs.package({ id: r.id, purchaseId: a.purchaseId }), r.clientName),
       })
     }
   }
 
   for (const r of [...workshopRows, ...keptTickets]) {
+    const [paid] = paidWith.shareOf(r.purchaseId, [r.amountPaidSgd ?? '0.00'])
     events.push({
       ...base,
       kind: 'workshop_ticket',
@@ -930,6 +980,8 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       refunded: purchaseRefunded(r.purchaseId),
       complimentary: r.gift,
       methods: r.gift ? givenWith(r.purchaseId) : paidWith.forPurchase(r.purchaseId),
+      paidThrough: paid!.shares,
+      stripeFee: paid!.fee,
       processedBy: processedBy(soldAs.place(r), r.clientName),
     })
   }
@@ -948,6 +1000,8 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paidSgd: r.amountSgd,
       refunded: isRefunded(r.paymentIntentId),
       methods: paidWith.forPayment(r.id),
+      paidThrough: inOneShare(r.amountSgd, paidWith.tenderOf(r.id)),
+      stripeFee: paidWith.feeOfPayment(r.id),
       processedBy: processedBy(soldAs.purchase(r.purchaseId), r.clientName),
     })
   }
@@ -970,6 +1024,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
   }
 
   for (const r of merchRows) {
+    const [paid] = paidWith.shareOf(r.purchaseId, [r.amountSgd])
     events.push({
       ...base,
       kind: 'merch',
@@ -986,6 +1041,8 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       complimentary: r.gift,
       // A free item never reached the provider, and has no intent to look up.
       methods: r.gift ? givenWith(r.staffSaleId) : paidWith.forIntent(r.paymentIntentId),
+      paidThrough: paid!.shares,
+      stripeFee: paid!.fee,
       processedBy: processedBy(soldAs.order(r), r.clientName),
     })
   }
@@ -1010,6 +1067,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       refunded: true,
       // Where the money went back: the payment it returned.
       methods: paidWith.forPayment(r.id),
+      paidThrough: inOneShare(`-${left}`, paidWith.tenderOf(r.id)),
       processedBy: processedBy(soldAs.purchase(r.purchaseId), r.clientName),
     })
   }
@@ -1031,6 +1089,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paidSgd: `-${r.amountSgd}`,
       refunded: true,
       methods: paidWith.forPayment(r.paymentId),
+      paidThrough: inOneShare(`-${r.amountSgd}`, paidWith.tenderOf(r.paymentId)),
       processedBy: processedBy(soldAs.purchase(r.purchaseId), r.clientName),
     })
   }
@@ -1050,7 +1109,22 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paidSgd: r.paidSgd,
       refunded: r.gone,
       methods: paidWith.forPayment(r.paymentId),
+      paidThrough: inOneShare(r.paidSgd, paidWith.tenderOf(r.paymentId)),
       processedBy: processedBy(soldAs.purchase(r.purchaseId), r.clientName),
+    })
+  }
+
+  for (const r of loneFees) {
+    events.push({
+      ...base,
+      kind: 'fee',
+      type: 'stripe_fee',
+      id: r.id,
+      entityId: filedUnder.ofPurchase(r.purchaseId),
+      occurredAt: r.createdAt,
+      variant: nameOf(r.purchaseId),
+      party: r.clientName,
+      stripeFee: feeOf({ through: 'stripe', method: null, feeSgd: r.feeSgd }),
     })
   }
 
@@ -1069,6 +1143,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       paidSgd: `-${r.totalSgd}`,
       refunded: true,
       methods: paidWith.forPurchase(r.id),
+      paidThrough: inOneShare(`-${r.totalSgd}`, paidWith.offlineTenderOf(r.id)),
       processedBy: processedBy(soldAs.purchase(r.id), r.clientName),
     })
   }
@@ -1089,7 +1164,12 @@ const MOST_SALES_NAMED = 3_000
  */
 async function paymentMethods(
   tenantId: string,
-  paid: { purchaseIds: readonly (string | null)[]; intents: readonly (string | null)[] },
+  paid: {
+    purchaseIds: readonly (string | null)[]
+    intents: readonly (string | null)[]
+    /** False for a payment given back before its sale settled, which was no part of the sale. */
+    countsToTheSale: (payment: { status: string; intent: string }) => boolean
+  },
 ) {
   const known = (ids: readonly (string | null)[]) => [...new Set(ids.filter(id => id != null))]
   const purchaseIds = known(paid.purchaseIds)
@@ -1106,6 +1186,10 @@ async function paymentMethods(
       cardBrand: stripePayments.cardBrand,
       cardLast4: stripePayments.cardLast4,
       wallet: stripePayments.wallet,
+      provider: stripePayments.provider,
+      status: stripePayments.status,
+      amountSgd: stripePayments.amountSgd,
+      feeSgd: stripePayments.feeSgd,
     })
     .from(stripePayments)
     .where(
@@ -1113,7 +1197,6 @@ async function paymentMethods(
         eq(stripePayments.tenantId, tenantId),
         // Money that was taken; a refunded payment was taken first.
         inArray(stripePayments.status, ['succeeded', 'refunded']),
-        isNotNull(stripePayments.method),
         few ? or(anyOf(stripePayments.purchaseId, purchaseIds), anyOf(stripePayments.paymentIntentId, intents)) : undefined,
       ),
     )
@@ -1135,8 +1218,24 @@ async function paymentMethods(
   const byPurchase = new Map<string, PaymentMethod[]>()
   const byPayment = new Map<string, PaymentMethod>()
   const byIntent = new Map<string, PaymentMethod>()
+  type Payment = Tender & { amountSgd: string; feeSgd: string | null }
+  const tenders = new Map<string, Payment>()
+  const saleTenders = new Map<string, Payment[]>()
   for (const p of payments) {
     const m = providerMethod(p)
+    // Who took it, never what the method is called: Stripe takes PayNow too.
+    const payment: Payment = {
+      ...(p.provider === 'stripe'
+        ? { through: 'stripe', method: m?.category ?? null }
+        : { through: 'not_stripe', method: m?.category ?? (p.provider === 'paynow' ? 'paynow' : null) }),
+      amountSgd: p.amountSgd,
+      feeSgd: p.feeSgd,
+    }
+    tenders.set(p.id, payment)
+    if (paid.countsToTheSale(p)) {
+      saleTenders.set(p.purchaseId, [...(saleTenders.get(p.purchaseId) ?? []), payment])
+    }
+    // A method never read is not one to show.
     if (!m) continue
     byPurchase.set(p.purchaseId, [...(byPurchase.get(p.purchaseId) ?? []), m])
     byPayment.set(p.id, m)
@@ -1153,8 +1252,26 @@ async function paymentMethods(
   const forPurchase = (purchaseId: string | null): PaymentMethod[] =>
     purchaseId == null ? [] : (byPurchase.get(purchaseId) ?? one(offlineByPurchase.get(purchaseId)))
 
+  const offlineTenderOf = (purchaseId: string | null): Tender => {
+    const m = purchaseId == null ? undefined : offlineByPurchase.get(purchaseId)
+    return m ? { through: 'not_stripe', method: m.category } : NOT_RECORDED
+  }
+  /** One sale's rows, each with its shares of what paid for it and of what Stripe kept. */
+  const shareOf = (purchaseId: string | null, amounts: readonly string[]): Paid[] =>
+    shareOut(amounts, (purchaseId == null ? undefined : saleTenders.get(purchaseId)) ?? [{ ...offlineTenderOf(purchaseId), amountSgd: '0.00' }])
+
   return {
     forPurchase,
+    shareOf,
+    offlineTenderOf,
+    tenderOf: (paymentId: string): Tender => {
+      const p = tenders.get(paymentId)
+      return p ? { through: p.through, method: p.method } : NOT_RECORDED
+    },
+    feeOfPayment: (paymentId: string): StripeFee => {
+      const p = tenders.get(paymentId)
+      return p ? feeOf(p) : NO_FEE
+    },
     forPayment: (id: string) => one(byPayment.get(id)),
     forIntent: (intent: string | null) => (intent == null ? [] : one(byIntent.get(intent))),
   }
@@ -1221,7 +1338,7 @@ export async function getFinance(
   }
 
   if (filter.processedBy) {
-    events = events.filter(({ processedBy: p }) => p && (p.by === 'staff' ? p.staff_id : p.by) === filter.processedBy)
+    events = events.filter(({ processedBy: p, instructorId }) => (p ? (p.by === 'staff' ? p.staff_id : p.by) : instructorId) === filter.processedBy)
   }
 
   // "Needs pay" is the backlog of sessions priced before pay was required.

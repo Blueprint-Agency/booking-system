@@ -314,9 +314,17 @@ test('FIN-115 on a phone a transaction still says its type and where it was, and
 
   await page.goto(`${urls.portal}/admin/finance?tab=transactions`)
   await expect(
-    page.getByRole('tabpanel').getByRole('button', { name: catalogue.workshopName }).getByText(`Workshop · ${site.locationName}`),
-  ).toBeVisible()
+    page.getByRole('tabpanel').getByRole('row').filter({ hasText: catalogue.workshopName }).getByText(new RegExp(`Workshop$|${site.locationName}$`)).filter({ visible: true }),
+  ).toHaveCount(2)
 
   await page.goto(`${urls.portal}/admin/receipts`)
-  await expect(page.getByRole('link', { name: /^R-/ }).filter({ hasText: members.holder.email }).first()).toBeVisible()
+  const receipt = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('link', { name: /^R-/ }) })
+    .filter({ hasText: members.holder.email })
+    .first()
+  await expect(receipt.getByText(members.holder.email)).toBeVisible()
+  // All of the row opens it, not only its number.
+  await receipt.getByText(members.holder.email).tap({ force: true })
+  await page.waitForURL(/\/admin\/receipts\/[0-9a-f-]+$/)
 })

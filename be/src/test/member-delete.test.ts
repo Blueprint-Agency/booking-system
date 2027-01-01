@@ -171,6 +171,8 @@ describe('member delete', { skip: integrationTestsEnabled ? false : SKIP_REASON 
     )
     assert.ok(memberTrail.length >= 6, `the member has an audit trail to keep: ${JSON.stringify(memberTrail)}`)
 
+    await harness.db.execute(sql`UPDATE stripe_payments SET fee_sgd = '4.57' WHERE id = ${memberRows.get('stripe_payments')!.id}`)
+
     receiptsMade = receiptFixtures(harness)
     // Billed to the member's own Billing details: her name and her home.
     memberReceipt = await receiptsMade.issueFor(one.id, member.clientId, { billTo: ADA_BILL_TO })
@@ -297,6 +299,13 @@ describe('member delete', { skip: integrationTestsEnabled ? false : SKIP_REASON 
         sql`SELECT receipt_url, booking_id FROM stripe_payments WHERE id = ${memberRows.get('stripe_payments')!.id}`,
       )
       assert.deepEqual(payment, { receipt_url: null, booking_id: null })
+    })
+
+    test('FIN-139 the Stripe Fee stays on their payment, which names nobody any more', async () => {
+      const [payment] = await harness.db.execute<Row>(
+        sql`SELECT fee_sgd, client_id FROM stripe_payments WHERE id = ${memberRows.get('stripe_payments')!.id}`,
+      )
+      assert.deepEqual(payment, { fee_sgd: '4.57', client_id: null })
     })
 
     test('INV-12 their Receipt stays the studio’s, with its number, lines and amounts, and no longer names who it was issued to', async () => {

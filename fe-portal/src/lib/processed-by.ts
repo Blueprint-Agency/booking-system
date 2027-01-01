@@ -1,5 +1,5 @@
 /**
- * Who processed a sale: the customer, or somebody on the staff. What the pickers
+ * Who conducted a sale: the customer, or somebody on the staff. What the pickers
  * and Finance's filter offer, and the calls that read and change it. The backend
  * decides who may be chosen and what a sale nobody was chosen for reads as
  * (be/src/services/billing/sale-processor.ts).
@@ -53,7 +53,7 @@ export async function saveProcessedBy(api: Api, p: ProcessedBy, chosen: string, 
 /** Why a change did not save, in the server's words where it has some. */
 export function processedByFailure(err: unknown): string {
   const body = err instanceof ApiError ? (err.body as { message?: unknown } | null) : null;
-  return typeof body?.message === "string" ? body.message : "Couldn’t save who processed this sale. Try again.";
+  return typeof body?.message === "string" ? body.message : "Couldn’t save who conducted this sale. Try again.";
 }
 
 /** The picker's value for what is recorded now: empty while nothing is. */
@@ -65,7 +65,7 @@ const inGroup = (group: string, staff: readonly Processor[]): SelectMenuOption[]
 const LEFT = "No longer on staff";
 
 /**
- * Whom a sale may be processed by: its customer first, then the staff. Somebody
+ * Whom a sale may be conducted by: its customer first, then the staff. Somebody
  * who has left is offered only for a sale already made, which may be from their time.
  */
 export function processorOptions(

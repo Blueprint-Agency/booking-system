@@ -1,22 +1,43 @@
 "use client";
 import { useState } from "react";
 import { Link } from "@/components/ui/link";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAttention } from "@/components/attention/attention-provider";
-import { Button, Dialog, DialogFooter, Label, Textarea } from "@/components/ui";
-import { formatRelative } from "@/lib/formatters";
-import { confirmPaynowPayment, rejectPaynowPayment, type PaynowPayment } from "@/lib/paynow";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { ConfirmArrived } from "@/components/paynow/confirm-arrived";
+import {
+  Button,
+  Cell,
+  ColumnHead,
+  DataTable,
+  Dialog,
+  DialogFooter,
+  Label,
+  NARROW,
+  TableCard,
+  TableHead,
+  TableRow,
+  Textarea,
+  WIDE,
+} from "@/components/ui";
+import { formatSgd } from "@/lib/formatters";
+import { confirmPaynowPayment, rejectPaynowPayment, saidPaidAt, type PaynowPayment } from "@/lib/paynow";
 import { refusalMessage } from "@/lib/refusal-message";
 import { useBusy } from "@/lib/use-busy";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_6rem_9rem] @[900px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1fr)_7rem_19rem]";
+const COLUMNS_OF_ONE_CUSTOMER =
+  "@[640px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6rem_9rem] @[900px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_7rem_19rem]";
+
 /**
  * PayNow payments members say they made, each with the two things an admin can
  * decide: the money arrived, or it did not. On the PayNow page for the whole
- * studio, and on a customer's own page for theirs. Both decisions go through a
- * dialog: confirming grants what was bought and issues its receipt.
+ * studio, and on a customer's own page for theirs. Neither is one press:
+ * confirming asks again in the row, and not received asks for its reason.
  */
 export function PendingPaynowPayments({
   payments,
@@ -33,14 +54,13 @@ export function PendingPaynowPayments({
 }) {
   const { api } = useWorkspace();
   const attention = useAttention();
-  const [confirming, setConfirming] = useState<PaynowPayment | null>(null);
   const [rejecting, setRejecting] = useState<PaynowPayment | null>(null);
+  const columns = showCustomer ? COLUMNS : COLUMNS_OF_ONE_CUSTOMER;
 
   async function decide(work: () => Promise<unknown>, done: string) {
     try {
       await work();
       toast.success(done);
-      setConfirming(null);
       setRejecting(null);
     } catch (err) {
       toast.error(refusalMessage(err, "That didn’t work. Check your connection and try again."), { duration: 12000 });
@@ -52,60 +72,34 @@ export function PendingPaynowPayments({
 
   return (
     <>
-      <ul className="space-y-3">
-        {payments.map((p) => (
-          <li
-            key={p.id}
-            id={`payment-${p.id}`}
-            className={cn(
-              "rounded-xl border border-warning/40 bg-warning/5 px-4 py-4 shadow-soft sm:px-5",
-              p.id === highlightId && "ring-2 ring-accent",
-            )}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-              <div className="min-w-0 flex-1">
-                <p className="break-words text-sm font-medium text-ink">{p.item_name}</p>
-                <p className="mt-1 text-xs text-muted">
-                  {showCustomer && (
-                    <>
-                      <Link
-                        href={`/admin/customers/${p.client_id}`}
-                        className="tap-area underline underline-offset-2 hover:text-ink"
-                      >
-                        {p.client_name}
-                      </Link>
-                      {p.client_phone ? ` · ${p.client_phone}` : ""} ·{" "}
-                    </>
-                  )}
-                  says they paid {p.submitted_at ? formatRelative(p.submitted_at) : ""}
-                </p>
-              </div>
-              <p className="shrink-0 text-base font-semibold tabular-nums text-ink">S${p.amount_sgd}</p>
-            </div>
-            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setRejecting(p)}>
-                Not received
-              </Button>
-              <Button size="sm" onClick={() => setConfirming(p)}>
-                Confirm payment
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
+      <p className="mb-2.5 text-sm text-muted">Check your bank account first. A screenshot isn’t proof.</p>
+      <TableCard>
+        <DataTable label="PayNow payments to confirm">
+          <TableHead columns={columns}>
+            {showCustomer && <ColumnHead>Customer</ColumnHead>}
+            <ColumnHead>Item</ColumnHead>
+            <ColumnHead>Says they paid</ColumnHead>
+            <ColumnHead end>Amount</ColumnHead>
+            <ColumnHead>
+              <span className="sr-only">Decide</span>
+            </ColumnHead>
+          </TableHead>
+          {payments.map((p) => (
+            <PendingRow
+              key={p.id}
+              payment={p}
+              columns={columns}
+              showCustomer={showCustomer}
+              highlighted={p.id === highlightId}
+              onConfirm={() =>
+                decide(() => confirmPaynowPayment(api!, p.id), `Payment confirmed. ${p.client_name} has ${p.item_name}.`)
+              }
+              onReject={() => setRejecting(p)}
+            />
+          ))}
+        </DataTable>
+      </TableCard>
 
-      {confirming && (
-        <ConfirmDialog
-          payment={confirming}
-          onConfirm={() =>
-            decide(
-              () => confirmPaynowPayment(api!, confirming.id),
-              `Payment confirmed. ${confirming.client_name} has ${confirming.item_name}.`,
-            )
-          }
-          onClose={() => setConfirming(null)}
-        />
-      )}
       {rejecting && (
         <RejectDialog
           payment={rejecting}
@@ -119,48 +113,66 @@ export function PendingPaynowPayments({
   );
 }
 
-function ConfirmDialog({
-  payment,
+function PendingRow({
+  payment: p,
+  columns,
+  showCustomer,
+  highlighted,
   onConfirm,
-  onClose,
+  onReject,
 }: {
   payment: PaynowPayment;
+  columns: string;
+  showCustomer: boolean;
+  highlighted: boolean;
   onConfirm: () => Promise<void>;
-  onClose: () => void;
+  onReject: () => void;
 }) {
-  const [busy, run] = useBusy();
+  const timezone = useStudioZone();
+  const [asking, setAsking] = useState(false);
+  const amount = formatSgd(Number(p.amount_sgd), { cents: true });
+  const said = p.submitted_at ? saidPaidAt(timezone, p.submitted_at) : "–";
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Confirm this payment?" busy={busy}>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
-        <dt className="text-muted">Customer</dt>
-        <dd className="break-words font-medium text-ink">{payment.client_name}</dd>
-        <dt className="text-muted">Bought</dt>
-        <dd className="break-words font-medium text-ink">{payment.item_name}</dd>
-        <dt className="text-muted">Amount</dt>
-        <dd className="font-medium tabular-nums text-ink">S${payment.amount_sgd}</dd>
-      </dl>
-      <div className="mt-4 flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-sm text-ink">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-ink" />
-        <p>
-          Check that S${payment.amount_sgd} is in the studio’s bank account first. A screenshot from the customer isn’t
-          proof.
-        </p>
-      </div>
-      <p className="mt-3 text-sm text-muted">Confirming adds the purchase to their account.</p>
-      <DialogFooter>
-        <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
-          Cancel
-        </Button>
-        <Button
-          type="button"
-          disabled={busy}
-          onClick={() => void run(onConfirm)}
-        >
-          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-          Yes, the money has arrived
-        </Button>
-      </DialogFooter>
-    </Dialog>
+    <TableRow
+      columns={columns}
+      id={`payment-${p.id}`}
+      className={cn("items-start", highlighted && "ring-2 ring-inset ring-accent")}
+    >
+      {showCustomer && (
+        <Cell>
+          <Link href={`/admin/customers/${p.client_id}`} className="tap-area font-semibold hover:text-accent hover:underline">
+            {p.client_name}
+          </Link>
+          {p.client_phone && <p className="text-xs text-muted">{p.client_phone}</p>}
+          <div className={cn(NARROW, "text-xs text-muted")}>
+            <p>{p.item_name}</p>
+            <p>{said}</p>
+          </div>
+        </Cell>
+      )}
+      <Cell className={showCustomer ? WIDE : undefined}>
+        <span className={showCustomer ? undefined : "font-semibold"}>{p.item_name}</span>
+        {!showCustomer && <p className={cn(NARROW, "text-xs text-muted")}>{said}</p>}
+      </Cell>
+      <Cell className={cn(WIDE, "text-muted")}>{said}</Cell>
+      <Cell end className="font-semibold">
+        {amount}
+      </Cell>
+      <Cell className="col-span-full mt-2.5 @[640px]:col-span-1 @[640px]:-my-1.5">
+        <div className="flex flex-wrap gap-2 @[640px]:justify-end">
+          <ConfirmArrived payment={p} label="Confirm" asking={asking} onAsking={setAsking} onConfirm={onConfirm}>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={onReject}
+              aria-label={`Not received: ${amount} from ${p.client_name}, ${p.item_name}`}
+            >
+              Not received
+            </Button>
+          </ConfirmArrived>
+        </div>
+      </Cell>
+    </TableRow>
   );
 }
 

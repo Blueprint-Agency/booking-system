@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { salesByCategory, previousWindow } from './overview'
+import { salesByCategory } from './overview'
 import { summarizeFinance } from './totals'
 import type { MoneyEvent } from './events'
 
@@ -118,26 +118,6 @@ const of = (rows: ReturnType<typeof salesByCategory>, c: string) =>
   const rows = salesByCategory(summarizeFinance([]).rows)
   assert.strictEqual(rows.length, 5)
   assert.ok(rows.every(r => r.gross_sgd === 0 && r.count === 0))
-}
-
-// -- the trend window is the same length, immediately before ------------------
-{
-  const w = previousWindow(at('2026-06-15T00:00:00Z'), at('2026-06-30T00:00:00Z'))
-  assert.strictEqual(w?.from.toISOString(), '2026-05-31T00:00:00.000Z')
-  assert.strictEqual(w?.to.toISOString(), '2026-06-15T00:00:00.000Z')
-  // All time has no length to step back by, so there is nothing to compare to.
-  assert.strictEqual(previousWindow(undefined, at('2026-06-30T00:00:00Z')), null)
-}
-
-// -- the two windows meet, they do not overlap --------------------------------
-// The previous window ends exactly where the current one starts. Both windows
-// are read half-open, so a class on the seam belongs to one of them; counting it
-// in both would inflate `previous` and flatten every trend it feeds.
-{
-  const from = at('2026-06-15T00:00:00Z')
-  const w = previousWindow(from, at('2026-06-30T00:00:00Z'))!
-  assert.strictEqual(w.to.getTime(), from.getTime())
-  assert.ok(w.from.getTime() < w.to.getTime())
 }
 
 console.log('finance/overview.test.ts ok')

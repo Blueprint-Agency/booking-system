@@ -26,6 +26,7 @@ import {
 } from './events'
 import type { ProcessedByView } from '../billing/sale-processor'
 import { methodLabel, type MethodCategory } from './methods'
+import { inOneShare, type Share } from './paid-through'
 
 /** One way a Money Event was paid, as the endpoints serialize it. */
 export interface FinanceMethod {
@@ -77,6 +78,12 @@ export interface FinanceLine {
   methods: FinanceMethod[]
   /** The methods as one cell — "Visa ··4242", "Visa ··4242 + PayNow". Null when there are none. */
   method_label: string | null
+  /** How much of `paid_sgd` went through Stripe and how much did not, by method. Adds up to it; empty on money out and on a comp. */
+  paid_through: readonly Share[]
+  /** What Stripe kept of it; null where none of it went through Stripe, or no fee was recorded. */
+  stripe_fee_sgd: number | null
+  /** Its payments through Stripe whose fee is not recorded. */
+  stripe_fees_missing: number
   /** Who Processed the sale, and the row an edit of it changes. Null on instructor pay. */
   processed_by: ProcessedByView | null
   instructor_id: string | null
@@ -170,6 +177,9 @@ function serialize(e: MoneyEvent): FinanceLine {
       label: m.label,
     })),
     method_label: methodLabel(e.methods ?? []),
+    paid_through: e.complimentary || !paid ? [] : (e.paidThrough ?? inOneShare(e.paidSgd!)),
+    stripe_fee_sgd: e.complimentary ? null : (e.stripeFee?.sgd ?? null),
+    stripe_fees_missing: e.complimentary ? 0 : (e.stripeFee?.missing ?? 0),
     processed_by: e.processedBy ?? null,
     instructor_id: e.instructorId,
     instructor_name: e.instructorName,
@@ -229,6 +239,9 @@ export function summarizeLines(rows: FinanceLine[]): FinanceSummary {
       continue
     }
 
+    // Its fee is counted with every other's (`moneyFlow`), and it is nobody's pay.
+    if (r.kind === 'fee') continue
+
     // -- money out: Instructor Pay and Manual Entries -------------------------
     if (r.unpriced) {
       unpricedCount += 1
@@ -270,14 +283,72 @@ export function summarizeLines(rows: FinanceLine[]): FinanceSummary {
   }
 }
 
-/**
- * What the rows brought in and sent out: in is what sales took, out is Refunds
- * and Instructor Pay. A Refund that came back is money that never went, not a
- * sale, so it comes off out, which is below zero where nothing else went.
- */
-export function moneyFlow({ totals }: Pick<FinanceSummary, 'totals'>): { in_sgd: number; out_sgd: number } {
+/** The figures over a list, and the statement on the summary: the same names and the same arithmetic on both. */
+export interface MoneyFlow {
+  /** What sales took. */
+  in_sgd: number
+  /** Refunds, and Instructor Pay. A Refund that came back is money that never went, so it comes off. */
+  out_sgd: number
+  /** In less out, before Stripe's fees. */
+  net_sgd: number
+  /** What sales took, less Refunds. */
+  revenue_sgd: number
+  instructor_pay_sgd: number
+  stripe_fees_sgd: number
+  /** Payments through Stripe whose fee is not recorded, so not in `stripe_fees_sgd`. */
+  stripe_fees_missing: number
+  /** Instructor Pay and Stripe's fees: every cost the platform knows. */
+  expenses_sgd: number
+  /** Revenue less Expenses. */
+  profit_sgd: number
+}
+
+function flow(
+  cents: { sales: number; refunds: number; pay: number },
+  rows: readonly Pick<FinanceLine, 'stripe_fee_sgd' | 'stripe_fees_missing'>[],
+): MoneyFlow {
+  const fees = rows.reduce((sum, r) => sum + toCents(r.stripe_fee_sgd ?? 0), 0)
+  const revenue = cents.sales - cents.refunds
   return {
-    in_sgd: fromCents(toCents(totals.gross_sgd) - toCents(totals.discounts_sgd)),
-    out_sgd: fromCents(toCents(totals.refunds_sgd) + toCents(totals.instructor_pay_sgd)),
+    in_sgd: fromCents(cents.sales),
+    out_sgd: fromCents(cents.refunds + cents.pay),
+    net_sgd: fromCents(revenue - cents.pay),
+    revenue_sgd: fromCents(revenue),
+    instructor_pay_sgd: fromCents(cents.pay),
+    stripe_fees_sgd: fromCents(fees),
+    stripe_fees_missing: rows.reduce((n, r) => n + r.stripe_fees_missing, 0),
+    expenses_sgd: fromCents(cents.pay + fees),
+    profit_sgd: fromCents(revenue - cents.pay - fees),
   }
+}
+
+export const moneyFlow = ({ totals, rows }: Pick<FinanceSummary, 'totals' | 'rows'>): MoneyFlow =>
+  flow(
+    {
+      sales: toCents(totals.gross_sgd) - toCents(totals.discounts_sgd),
+      refunds: toCents(totals.refunds_sgd),
+      pay: toCents(totals.instructor_pay_sgd),
+    },
+    rows,
+  )
+
+/**
+ * The same for rows narrowed to how they were paid: only the part of each that
+ * was paid that way counts, so a sale paid half by Stripe is half in each. The
+ * fee is Stripe's, so it is none of what did not go through it.
+ */
+export function flowOfShares(
+  rows: readonly FinanceLine[],
+  sharesOf: (r: FinanceLine) => readonly Share[],
+  ofStripe: boolean,
+): MoneyFlow {
+  let sales = 0
+  let refunds = 0
+  for (const r of rows) {
+    if (r.complimentary) continue
+    const cents = sharesOf(r).reduce((sum, s) => sum + toCents(s.amount_sgd), 0)
+    if (isMoneyIn(r.kind)) sales += cents
+    else refunds -= cents
+  }
+  return flow({ sales, refunds, pay: 0 }, ofStripe ? rows : [])
 }

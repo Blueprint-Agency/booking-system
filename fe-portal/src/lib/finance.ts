@@ -17,8 +17,8 @@ import { rangeToParams, type DateRange } from "@/lib/date-range";
 import { ERROR_CODES } from "@/lib/error-codes";
 import { atLocalTime } from "@/lib/local-day";
 import { downloadFile } from "@/lib/download";
-import { ALL_ENTITIES } from "@/lib/entities";
 import type { ProcessedBy } from "@/lib/processed-by";
+import { namedOptions, type SelectMenuOption } from "@/lib/select-menu";
 
 export {
   payrollErrorMessage as financeErrorMessage,
@@ -33,6 +33,8 @@ export type MoneyEventKind =
   | "corporate"
   | "merch"
   | "refund"
+  /** What Stripe kept of a payment that went back before it bought anything. */
+  | "fee"
   | "instructor_pay"
   | "manual";
 
@@ -51,18 +53,12 @@ export type FinanceType =
   | "corporate"
   | "merch"
   | "refund"
+  | "stripe_fee"
   | "class"
   | "pt_session"
   | "manual";
 
-/**
- * Display names for the type column and the type filter — one source, so a
- * filter option can never read differently from the rows it selects.
- *
- * Insertion order IS the filter's order: what the studio sells first, then what
- * it pays for, then Refunds. The dropdown maps over this rather than keeping a
- * second list of the same twelve in a different order.
- */
+/** Display names for the Type column and its filter. The export says the same (be/src/services/finance/labels.ts). */
 export const FINANCE_TYPE_LABEL: Record<FinanceType, string> = {
   credit: "Credit",
   unlimited: "Unlimited",
@@ -72,13 +68,12 @@ export const FINANCE_TYPE_LABEL: Record<FinanceType, string> = {
   workshop: "Workshop",
   corporate: "Corporate",
   merch: "Merch",
-  class: "Class",
-  pt_session: "PT Session",
-  manual: "Manual",
+  class: "Class pay",
+  pt_session: "PT session pay",
+  manual: "Extra pay",
   refund: "Refund",
+  stripe_fee: "Stripe fee",
 };
-
-export const FINANCE_TYPES = Object.keys(FINANCE_TYPE_LABEL) as FinanceType[];
 
 /**
  * How a row was paid, by category. Mirrors `METHOD_CATEGORIES` in
@@ -109,39 +104,41 @@ export interface FinanceMethod {
   label: string | null;
 }
 
+/**
+ * Through Stripe, or taken by the studio itself: PayNow staff confirmed, cash, a
+ * transfer. `not_recorded` is the second with no method written down. Mirrors
+ * `PAID_THROUGH` in be/src/services/finance/paid-through.ts.
+ */
+export type PaidThrough = "stripe" | "not_stripe" | "not_recorded";
+
+/** Part of a row's amount and how that part was paid. A row's shares add up to it. */
+export interface PaymentShare {
+  through: "stripe" | "not_stripe";
+  /** Null where no method was recorded. */
+  method: MethodCategory | null;
+  amount_sgd: number;
+}
+
 /** The Location filter value for rows that record no Location at all. */
 export const UNATTRIBUTED = "unattributed";
 
 /**
- * The Entity filter value for rows filed under no Entity: workshops, merch and
- * manual entries, and sales whose package names none. A value, not the absence
- * of a filter, like UNATTRIBUTED.
+ * The Entity filter value for rows filed under no Entity: workshops, merch,
+ * extra pay, and sales whose package names none. A value, not the absence of a
+ * filter, like UNATTRIBUTED.
  */
 export const NO_ENTITY = "none";
-
-/** What a row says in the Entity column when it is filed under none. */
 export const NO_ENTITY_LABEL = "No entity";
 
 /**
- * The Entity filter's options: each live Entity, then "No entity" for the rows
- * filed under none (workshops, merch, manual entries). Shown only for a studio
- * with two or more Entities (`showEntityFilter`): with one the filter would
- * narrow nothing.
+ * The Entity filter's options after "All entities": each live Entity, then
+ * the rows filed under none. Shown only for a studio with two or more
+ * (`showEntityFilter`): with one it would narrow nothing.
  */
-export function entityFilterOptions(entities: readonly { id: string; name: string }[]): { val: string; label: string }[] {
-  return [...entities.map((e) => ({ val: e.id, label: e.name })), { val: NO_ENTITY, label: NO_ENTITY_LABEL }];
-}
-
-/**
- * Who the figures are about when an Entity is chosen, for the tiles that say so:
- * null with no filter. An id that is no longer in the list (an archived Entity
- * opened from a link) still reads as an entity rather than as the whole studio.
- */
-export function entityScopeName(value: string, entities: readonly { id: string; name: string }[]): string | null {
-  if (value === ALL_ENTITIES) return null;
-  if (value === NO_ENTITY) return NO_ENTITY_LABEL;
-  return entities.find((e) => e.id === value)?.name ?? "this entity";
-}
+export const entityFilterOptions = (entities: readonly { id: string; name: string }[]): SelectMenuOption[] => [
+  ...namedOptions(entities),
+  { value: NO_ENTITY, label: NO_ENTITY_LABEL },
+];
 
 export interface FinanceRow {
   kind: MoneyEventKind;
@@ -190,7 +187,15 @@ export interface FinanceRow {
    * PayNow" — so the table and the CSV say the same thing. Null when none.
    */
   method_label?: string | null;
-  /** Who processed the sale; a Refund's is its sale's. Null on instructor pay, and absent from a backend not deployed yet. */
+  /** How much of it went through Stripe and how much did not. Empty on money out and on a gift; absent from a backend not deployed yet. */
+  paid_through?: PaymentShare[];
+  /** What Stripe kept of it. Null where none of it went through Stripe, or the fee is not recorded. */
+  stripe_fee_sgd?: number | null;
+  /** Its payments through Stripe whose fee is not recorded. */
+  stripe_fees_missing?: number;
+  /** The Receipt of the sale; a Refund's is its sale's. */
+  receipt?: { id: string; number: string } | null;
+  /** Who conducted the sale; a Refund's is its sale's. Null on instructor pay, which is the instructor's. */
   processed_by?: ProcessedBy | null;
   instructor_id: string | null;
   instructor_name: string | null;
@@ -226,34 +231,55 @@ export interface FinanceInstructorTotal {
   session_count: number;
 }
 
-export interface FinanceResponse {
+/** The same figures, by the same names, over the list and on the summary. Mirrors `MoneyFlow` in be/src/services/finance/totals.ts. */
+export interface MoneyFlow {
+  in_sgd: number;
+  out_sgd: number;
+  net_sgd: number;
+  /** What sales took, less Refunds. */
+  revenue_sgd: number;
+  instructor_pay_sgd: number;
+  stripe_fees_sgd: number;
+  /** Payments through Stripe whose fee is not recorded, so not in `stripe_fees_sgd`. */
+  stripe_fees_missing: number;
+  /** Instructor pay and Stripe's fees. */
+  expenses_sgd: number;
+  /** Revenue less expenses. */
+  profit_sgd: number;
+}
+
+/** Every filtered row, and the figures over all of them: never the visible page's. */
+export interface FinanceResponse extends MoneyFlow {
   rows: FinanceRow[];
-  /** Over the WHOLE filtered range — never the visible page. */
   totals: FinanceTotals;
   instructor_totals: FinanceInstructorTotal[];
   /** Sessions with no pay set. Counted, excluded from every total. */
   unpriced_count: number;
-  /**
-   * What the filtered rows brought in (sales) and sent out (refunds and pay).
-   * Absent, like `edited_pay`, from a backend that has not been deployed yet.
-   */
-  in_sgd?: number;
-  out_sgd?: number;
-  /** On the `pay` side: the rows whose amount was changed, so have a history to open. */
+  /** The rows whose pay was changed, so have a history to open. */
   edited_pay?: { pay_kind: string; id: string; instructor_id: string | null }[];
 }
 
 /**
  * One side of the money. Mirrors `LEDGER_SIDES` in
- * be/src/services/finance/ledger.ts: `discounted` is the sales money came off.
+ * be/src/services/finance/ledger.ts: `discounted` is the sales money came off, and
+ * `customers` every row but instructor pay.
  */
-export type LedgerSide = "sales" | "discounted" | "refunds" | "pay";
+export type LedgerSide = "customers" | "sales" | "discounted" | "refunds" | "pay";
+
+/** What the rows can be put in the order of: a heading of the list. Mirrors `LEDGER_SORTS`. */
+export type LedgerSortKey = "date" | "customer" | "item" | "type" | "method" | "conducted_by" | "amount";
+export interface LedgerSort {
+  by: LedgerSortKey;
+  down: boolean;
+}
 
 export interface FinanceFilters {
   /** One side of the money, or empty for all of it. */
   side?: LedgerSide | "";
   /** One transaction type, or empty for every type. */
   type?: string;
+  /** What was sold, as the summary groups it. */
+  category?: SaleCategory;
   /** Free text over the member's or the instructor's name, and what the row was for. */
   q?: string;
   /** A Location id, or UNATTRIBUTED. Empty means every Location. */
@@ -261,10 +287,13 @@ export interface FinanceFilters {
   /** An Entity id, or NO_ENTITY. Empty means every Entity. Narrows the overview too. */
   entity?: string;
   needsPay?: boolean;
-  /** One method category, or empty for any. Money out is never paid any way, so it drops out. */
+  /** One method category, or empty for any. Instructor pay drops out. */
   method?: string;
-  /** `customer`, a staff id or `not_set` (`lib/processed-by.ts`), or empty for anyone. Instructor pay drops out. */
+  /** Through Stripe or not, or empty for either. Instructor pay drops out. */
+  through?: PaidThrough | "";
+  /** `customer`, a staff id or `not_set` (`lib/processed-by.ts`), or empty for anyone. An instructor's pay is theirs. */
   processedBy?: string;
+  sort?: LedgerSort;
   range: DateRange;
 }
 
@@ -272,64 +301,60 @@ export interface FinanceFilters {
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/**
- * What the address bar carries of the screen: the Needs-pay filter and the
- * period, as `?needs_pay=1&from=&to=` (plain local days). A staff bell link
- * opens Finance already on them. A bare URL is today's screen: `fallback`
- * period, every row. An empty `from` and `to` is All time.
- */
-export function parseFinanceSearch(
-  search: string,
-  fallback: DateRange,
-): { needsPay: boolean; range: DateRange } {
+/** The period an address names, as `?from=&to=` (plain local days). Both empty is All time; neither is `fallback`. */
+export function parseFinancePeriod(search: string, fallback: DateRange): DateRange {
   const p = new URLSearchParams(search);
-  const needsPay = p.get("needs_pay") === "1";
-  if (!p.has("from") && !p.has("to")) return { needsPay, range: fallback };
+  if (!p.has("from") && !p.has("to")) return fallback;
   const from = p.get("from") ?? "";
   const to = p.get("to") ?? "";
-  if (from === "" && to === "") return { needsPay, range: null };
-  if (DAY.test(from) && DAY.test(to)) return { needsPay, range: { from, to } };
-  return { needsPay, range: fallback };
+  if (from === "" && to === "") return null;
+  return DAY.test(from) && DAY.test(to) ? { from, to } : fallback;
 }
 
-/** The page's tabs, in order. Each reads the same period and Entity. */
-export const FINANCE_TABS = ["summary", "pay", "transactions"] as const;
+/** The page's tabs, in order. Both read the same period and Entity. */
+export const FINANCE_TABS = ["summary", "report"] as const;
 export type FinanceTab = (typeof FINANCE_TABS)[number];
 
-/** The tab an address opens on. A bell link names none: Needs pay is on Instructor pay. */
+/**
+ * The tab an address opens on. Report took the place of two older tabs, and the
+ * staff bell's link names none: each still opens what it was for
+ * (`parseReportFilter`).
+ */
 export function parseFinanceTab(search: string): FinanceTab {
   const p = new URLSearchParams(search);
-  if (p.get("needs_pay") === "1") return "pay";
-  return FINANCE_TABS.find((t) => t === p.get("tab")) ?? "summary";
-}
-
-/** The query string for `parseFinanceSearch` and `parseFinanceTab` to read back. */
-export function financeSearch(state: { needsPay: boolean; range: DateRange; tab?: FinanceTab }): string {
-  const p = new URLSearchParams();
-  if (state.needsPay) p.set("needs_pay", "1");
-  // Left out where it says nothing: the first tab, and the one Needs pay names.
-  else if (state.tab && state.tab !== "summary") p.set("tab", state.tab);
-  p.set("from", state.range?.from ?? "");
-  p.set("to", state.range?.to ?? "");
-  return `?${p.toString()}`;
+  if (p.get("needs_pay") === "1") return "report";
+  return ["report", "pay", "transactions"].includes(p.get("tab") ?? "") ? "report" : "summary";
 }
 
 /** Empty strings mean "no filter" — that is what a picker's "All" option is. */
 const toParams = (timezone: string, f: FinanceFilters) => ({
   type: f.type || undefined,
+  ...(f.category ? { category: f.category } : {}),
   q: f.q?.trim() || undefined,
   location: f.location || undefined,
   needs_pay: f.needsPay ? "true" : undefined,
   ...rangeToParams(timezone, f.range),
   ...(f.method ? { method: f.method } : {}),
+  ...(f.through ? { through: f.through } : {}),
   ...(f.processedBy ? { processed_by: f.processedBy } : {}),
   ...(f.entity ? { entity: f.entity } : {}),
   ...(f.side ? { side: f.side } : {}),
+  ...(f.sort ? { sort: f.sort.by, dir: f.sort.down ? "desc" : "asc" } : {}),
 });
 
 /** `timezone` is the studio's: the period's days become its midnights. */
-export function fetchFinance(api: Api, timezone: string, filters: FinanceFilters): Promise<FinanceResponse> {
-  return api.get<FinanceResponse>("/portal/admin/finance", toParams(timezone, filters));
+export async function fetchFinance(api: Api, timezone: string, filters: FinanceFilters): Promise<FinanceResponse> {
+  return withFigures(await api.get<FinanceResponse>("/portal/admin/finance", toParams(timezone, filters)));
+}
+
+/**
+ * The portal and the backend deploy apart. An answer from a backend of before
+ * these figures is no answer: the screen says it couldn't load, and never draws
+ * a figure that is not there.
+ */
+function withFigures<T extends MoneyFlow>(answer: T): T {
+  if (typeof answer.profit_sgd !== "number") throw new Error("Finance answered without its figures");
+  return answer;
 }
 
 /* -------------------------------- Overview -------------------------------- */
@@ -338,8 +363,8 @@ export type SaleCategory = "classes" | "pt" | "workshops" | "corporate" | "merch
 
 export const SALE_CATEGORY_LABEL: Record<SaleCategory, string> = {
   classes: "Classes",
-  pt: "Personal training",
-  workshops: "Workshops",
+  pt: "Private sessions",
+  workshops: "Workshops & retreats",
   corporate: "Corporate",
   merch: "Merch",
 };
@@ -352,35 +377,18 @@ export interface CategorySales {
   count: number;
 }
 
-export interface ClassPopularity {
-  class_type_id: string;
-  name: string;
-  /** Check-ins, not bookings. */
-  attended: number;
-  /** The same count over the equally-long window before. Null on All time. */
-  previous: number | null;
-}
-
-export interface FinanceOverview {
+export interface FinanceOverview extends MoneyFlow {
   totals: FinanceTotals;
-  /** Sessions with no pay set. Excluded from Net, so Net says so. */
+  /** The same Revenue by how it was paid. `method` null is "not recorded". */
+  revenue_by_payment: {
+    stripe_sgd: number;
+    not_stripe_sgd: number;
+    not_stripe: { method: MethodCategory | null; amount_sgd: number }[];
+  };
+  /** Sessions with no pay set: in no figure, so the page says so. */
   unpriced_count: number;
-  /**
-   * Money taken against purchases that have granted nothing yet — a
-   * member part-way through paying with two cards.
-   *
-   * **Not revenue**, and never inside Gross or Net: a purchase enters the
-   * figures once, when it closes. It is shown so that money the studio holds is
-   * visible rather than missing. Like Active Members, it is a stock read now,
-   * not a flow measured over the period.
-   */
-  held_on_open_purchases_sgd: number;
-  /** How many sales Gross adds up. Absent from a backend not deployed yet. */
-  sales_count?: number;
   sales_by_category: CategorySales[];
   by_instructor: FinanceInstructorTotal[];
-  members: { active: number; joined: number };
-  classes: ClassPopularity[];
 }
 
 /**
@@ -391,16 +399,16 @@ export interface FinanceOverview {
  * the exception: it names the Entity the whole page is about, so the
  * summary follows it exactly as the table does.
  */
-export function fetchFinanceOverview(
+export async function fetchFinanceOverview(
   api: Api,
   timezone: string,
   range: DateRange,
   entity?: string,
 ): Promise<FinanceOverview> {
-  return api.get<FinanceOverview>("/portal/admin/finance/overview", {
+  return withFigures(await api.get<FinanceOverview>("/portal/admin/finance/overview", {
     ...rangeToParams(timezone, range),
     ...(entity ? { entity } : {}),
-  });
+  }));
 }
 
 /**

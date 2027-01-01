@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
 /**
- * Who processed a sale: the field a sale is added with, and the line that shows
+ * Who conducted a sale (`processed_by` to the API): the field a sale is added with, and the line that shows
  * it on one already made, with the dialog that changes it. Finance and the
  * customer's page use the same line, so both change it the same way.
  */
@@ -35,7 +35,7 @@ export function ProcessedByField({
   customerName: string;
   value: string;
   onChange: (chosen: string) => void;
-  /** For a sale already made: whoever processed it may have left since. */
+  /** For a sale already made: whoever conducted it may have left since. */
   past?: boolean;
 }) {
   const { read, retry } = useProcessors();
@@ -45,11 +45,11 @@ export function ProcessedByField({
   );
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={id}>Processed by</Label>
+      <Label htmlFor={id}>Conducted by</Label>
       <SelectMenu
         id={id}
         required
-        requiredMessage="Choose who processed this sale."
+        requiredMessage="Choose who conducted this sale."
         disabled={read.status === "loading"}
         value={value}
         onChange={onChange}
@@ -85,8 +85,9 @@ export function ProcessedByValue({
       {onChanged && (
         <button
           type="button"
+          data-compact
           aria-haspopup="dialog"
-          aria-label={`${value.by === "not_set" ? "Set" : "Change"} who processed ${what}`}
+          aria-label={`${value.by === "not_set" ? "Set" : "Change"} who conducted ${what}`}
           onClick={() => setChanging(true)}
           className="tap-area rounded font-semibold text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
@@ -131,7 +132,7 @@ function ProcessedByDialog({
     if (!api) return;
     try {
       const saved = await saveProcessedBy(api, value, chosen, customerName);
-      toast.success(`Saved. Processed by ${saved.name}.`);
+      toast.success(`Saved. Conducted by ${saved.name}.`);
       onSaved(saved);
     } catch (err) {
       toast.error(processedByFailure(err));
@@ -139,7 +140,7 @@ function ProcessedByDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()} title="Who processed this sale?" description={what} busy={busy}>
+    <Dialog open onOpenChange={(open) => !open && onClose()} title="Who conducted this sale?" description={what} busy={busy}>
       <form
         className="space-y-4"
         onSubmit={(e) => {

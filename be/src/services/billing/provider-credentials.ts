@@ -1,5 +1,6 @@
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm'
 import { db, withTenant } from '../../db'
+import { stripePayments } from '../../db/schema/ledger'
 import { tenantPaymentCredentials } from '../../db/schema/tenancy'
 import { open, seal } from '../../lib/secret-box'
 
@@ -225,8 +226,8 @@ export async function saveProviderCredentials(
     updatedAt: new Date(),
   }
 
-  await withTenant(tenantId, () =>
-    db
+  await withTenant(tenantId, async () => {
+    await db
       .insert(tenantPaymentCredentials)
       .values(values)
       .onConflictDoUpdate({
@@ -238,8 +239,14 @@ export async function saveProviderCredentials(
           webhookEndpointId: values.webhookEndpointId,
           updatedAt: values.updatedAt,
         },
-      }),
-  )
+      })
+    // What the last key could not read, this one may: the fees still missing are
+    // asked for on the next run (`stripe-fees.ts`), not when their wait is over.
+    await db
+      .update(stripePayments)
+      .set({ feeNextTryAt: null })
+      .where(and(eq(stripePayments.tenantId, tenantId), isNull(stripePayments.feeSgd), isNotNull(stripePayments.feeNextTryAt)))
+  })
 
   forgetProviderCredentials()
   return { configured: true, accountId: input.accountId }

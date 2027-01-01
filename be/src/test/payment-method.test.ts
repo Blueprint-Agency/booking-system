@@ -197,7 +197,7 @@ describe('payment method', { skip: integrationTestsEnabled ? false : SKIP_REASON
     test('FIN-53 the CSV carries a Method column', async () => {
       const file = csv.financeCsv(await read(), 'Asia/Singapore')
       const [header, ...lines] = file.split('\r\n')
-      const at = header!.split(',').indexOf('method')
+      const at = header!.split(',').indexOf('Paid with')
       assert.ok(at >= 0, header)
       assert.ok(lines.some(l => l.includes('Visa ··4242')), file)
       assert.ok(lines.some(l => l.includes('Visa ··5556 + PayNow')), file)

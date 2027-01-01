@@ -12,10 +12,14 @@ import { pruneStaffUpdates } from '../services/attention/updates'
 import { sendCheckInNags } from '../services/bookings/check-in-nag'
 import { sendsScheduledMail } from '../services/notifications/scheduled-mail'
 import { loadFeatureFlags } from '../services/feature-flags'
+import { captureStripeFees } from '../services/billing/stripe-fees'
 import { now } from '../lib/clock'
 
 /** Far past any real run, which takes under a second plus its mail. */
 const RUN_LIMIT_MS = 15 * 60_000
+
+/** How long one tick goes on asking Stripe for fees: well inside `RUN_LIMIT_MS`. What is left waits for the next. */
+const FEE_RUN_MS = 10 * 60_000
 
 /**
  * Wrap a cron handler so a thrown error (or rejected promise) is caught and
@@ -72,6 +76,26 @@ function perTenant(
   fn: () => Promise<unknown> | unknown,
   due?: (tenant: JobTenant, at: Date) => boolean,
 ) {
+  return forEachTenant(
+    name,
+    tenant =>
+      withTenant(tenant.id, async () => {
+        await fn()
+      }),
+    due,
+  )
+}
+
+/**
+ * The fan-out alone, with no context opened: for a job that waits on a vendor
+ * between its reads and writes, and so opens its own short `withTenant`s rather
+ * than hold one transaction across every call.
+ */
+function forEachTenant(
+  name: string,
+  step: (tenant: JobTenant) => Promise<unknown>,
+  due?: (tenant: JobTenant, at: Date) => boolean,
+) {
   return async () => {
     const at = now()
     for (const tenant of await listJobTenants()) {
@@ -83,11 +107,7 @@ function perTenant(
         // A context per step, so the Tenant's id is on this step's lines and
         // gone again before the next Tenant's.
         // `job` again because the boot-time sweep runs outside `safeJob`.
-        await runWithLogContext({ ...logContext(), job: name, tenantId }, () =>
-          withTenant(tenantId, async () => {
-            await fn()
-          }),
-        )
+        await runWithLogContext({ ...logContext(), job: name, tenantId }, () => step(tenant))
       } catch (err) {
         logger.error({ job: name, tenantId, err }, 'cron job failed for tenant')
       }
@@ -179,6 +199,14 @@ export const scheduledJobs = {
   // studio counts as suspended from the moment its Term ends (`effectiveStatus`)
   // — so the grid only decides how soon the stored status catches up.
   suspendEndedTerms: safeJob('suspendEndedTerms', suspendEndedTerms),
+
+  // Every 15 min — read what Stripe charged for each payment whose Stripe Fee is
+  // not recorded yet, newest first (services/billing/stripe-fees.ts). Past
+  // payments are filled the same way, a batch a tick.
+  captureStripeFees: safeJob('captureStripeFees', () => {
+    const until = Date.now() + FEE_RUN_MS
+    return forEachTenant('captureStripeFees', tenant => captureStripeFees(tenant.id, { until }))()
+  }),
 }
 
 /** When each job ticks, in UTC. Keyed by `scheduledJobs`, so a job with no schedule does not compile. */
@@ -192,6 +220,7 @@ const SCHEDULES: Record<keyof typeof scheduledJobs, string> = {
   sendLapsingAlerts: SLOT_CRON,
   releaseExpiredFormerSlugs: '0 3 * * *',
   suspendEndedTerms: SLOT_CRON,
+  captureStripeFees: SLOT_CRON,
 }
 
 export async function registerJobs() {
