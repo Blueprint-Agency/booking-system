@@ -40,7 +40,8 @@ export function StatusMenu({
   const label = STATUS_LABEL[row.status];
   const options = statusMenuOptions(row, unit, timezone);
   const tone = STATUS_TONE[row.status];
-  if (options.length === 0) return <span className={cn("inline-flex min-h-[44px] items-center font-semibold", tone)}>{label}</span>;
+  // The menu's own height and sides, so the two words line up down a list.
+  if (options.length === 0) return <span className={cn("flex min-h-11 w-fit items-center px-2 font-semibold md:min-h-10", tone)}>{label}</span>;
   return (
     <SelectMenu
       // What it says now comes first, so it can be asked for by the word on it.

@@ -187,14 +187,6 @@ export function createScanGate(quietMs = RESCAN_QUIET_MS) {
   };
 }
 
-/** Where a session is: its room, and its location where the studio has more than one or no room is set. */
-export function sessionPlace(
-  s: { room: { name: string } | null; location: { name: string } | null },
-  { manyLocations }: { manyLocations: boolean },
-): string | null {
-  return [s.room?.name, manyLocations || !s.room ? s.location?.name : null].filter(Boolean).join(", ") || null;
-}
-
 /**
  * What tells a session from the others when its time and name may not: the
  * teacher while another runs at the same time, and the location on a day that

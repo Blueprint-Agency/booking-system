@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { signInStaff, studio, studioTimezone } from '../src/studio'
+import { adminHeaders, signInStaff, studio, studioTimezone } from '../src/studio'
 
 /**
  * Journey: staff work a class's waitlist from its session page.
@@ -43,15 +43,13 @@ test('WTL-26 staff see a class waitlist, add the first member to the class, and 
   await page.getByRole('button', { name: /^All\s*\d+$/ }).click()
   const booked = page.getByTestId('attendance-row').filter({ hasText: first })
   await expect(booked).toHaveAttribute('data-status', 'booked')
-  // The seat and where the booking came from are in its history.
-  await booked.getByRole('button', { name: first, exact: true }).click()
-  await page.getByRole('dialog', { name: first }).getByRole('button', { name: 'History' }).click()
-  const history = page.getByTestId('booking-history')
-  await expect(history.getByText('Promoted from waitlist', { exact: true })).toBeVisible()
-  await expect(history.getByText('Buffer', { exact: true })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(history).toHaveCount(0)
-  await page.keyboard.press('Escape')
+  // The seat and where the booking came from are in its history, which the portal no longer shows.
+  const history = await request.get(
+    `${urls.api}/portal/admin/bookings/${await booked.getAttribute('data-booking-id')}/history`,
+    { headers: await adminHeaders(request) },
+  )
+  expect(history.ok(), await history.text()).toBe(true)
+  expect(await history.json()).toMatchObject({ seat: 'buffer', promoted_from_waitlist: true })
 
   // The rest from the Attendance page, on the class's day: the same list and the same line.
   const timeZone = await studioTimezone(request)

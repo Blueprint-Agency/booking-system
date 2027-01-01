@@ -9,7 +9,6 @@ import {
   pickActiveSession,
   notMarkedTitle,
   scanDetail,
-  sessionPlace,
   toldApartBy,
   type CheckInSession,
   type ScanResult,
@@ -119,14 +118,6 @@ test("CHK-93 a class names its teacher beside another at the same time, and its 
   const south = taught("d", "10:30", "11:30", "Lee", "South");
   assert.equal(toldApartBy(a, [a, south]), "North");
   assert.equal(toldApartBy(c, [c, south]), "Arun, North");
-});
-
-test("a session's place is its room, with the location where the studio has several or no room is set", () => {
-  const s = { room: { name: "Studio 1" }, location: { name: "North" } };
-  assert.equal(sessionPlace(s, { manyLocations: false }), "Studio 1");
-  assert.equal(sessionPlace(s, { manyLocations: true }), "Studio 1, North");
-  assert.equal(sessionPlace({ ...s, room: null }, { manyLocations: false }), "North");
-  assert.equal(sessionPlace({ room: null, location: null }, { manyLocations: true }), null);
 });
 
 test("only view=scan opens the scan panel; every older link opens the page without it", () => {

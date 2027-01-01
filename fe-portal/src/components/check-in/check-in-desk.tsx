@@ -7,13 +7,14 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import { ArrowRight, Loader2 } from "lucide-react";
 import { ClientList } from "@/components/attendance/client-list";
 import { useAttention } from "@/components/attention/attention-provider";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { DayStepper } from "@/components/check-in/day-stepper";
 import { ScanButton, ScanPanel } from "@/components/check-in/scan-panel";
 import { SessionStrip } from "@/components/check-in/session-strip";
+import { buttonStyles } from "@/components/ui/button";
 import { Link } from "@/components/ui/link";
 import { LoadFailure } from "@/components/ui/load-failure";
 import { PageTitle } from "@/components/ui/page-header";
@@ -23,7 +24,6 @@ import {
   parseDeskParams,
   pickActiveSession,
   sessionKey,
-  sessionPlace,
   type CheckInAudience,
   type CheckInDay,
   type DeskParams,
@@ -80,8 +80,7 @@ function Day({
 
   // The admin's follows the workspace switcher's location (the one filter at
   // the top of the portal); an instructor's is already their own sessions.
-  const manyLocations = accessibleLocations.length > 1;
-  const locationId = audience === "admin" && manyLocations ? activeLocationId : null;
+  const locationId = audience === "admin" && accessibleLocations.length > 1 ? activeLocationId : null;
   const { date: linkDate, session: linkSession } = params;
   const otherDay = linkDate !== null && linkDate !== localDay(timezone);
 
@@ -155,6 +154,7 @@ function Day({
     reread();
   }
 
+  const detailsLabel = selected?.kind === "pt" ? "Session details" : "Class details";
   const classes = !day ? (
     failed ? (
       <LoadFailure what="the day’s classes" onRetry={load} className="mt-3 rounded-xl border border-border bg-card" />
@@ -184,16 +184,14 @@ function Day({
       ) : (
         <>
           <SessionStrip sessions={sessions} selectedKey={selectedKey} onPick={setPickedKey} label={otherDay ? "That day’s classes" : "Today’s classes"} />
-          <div className="mb-2 flex min-h-11 items-center justify-between gap-4 text-sm md:min-h-9">
-            <p className="min-w-0 break-words text-xs font-medium text-muted md:text-sm md:font-normal" data-testid="session-facts">
-              {[selected.instructor?.name, sessionPlace(selected, { manyLocations })].filter(Boolean).join(", ")}
-            </p>
+          <div className="mb-4 mt-3">
             <Link
               href={`/${audience}/schedule/${selected.kind}/${selected.id}`}
-              aria-label={`Details of ${selected.name}`}
-              className="inline-flex min-h-11 shrink-0 items-center rounded-sm md:min-h-9 pointer-coarse:min-h-tap font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              aria-label={`${detailsLabel} of ${selected.name}`}
+              className={buttonStyles({ variant: "outline", size: "sm" })}
             >
-              Details
+              {detailsLabel}
+              <ArrowRight aria-hidden className="h-4 w-4" />
             </Link>
           </div>
           {/* Worked on, a session stays: one that ends meanwhile would otherwise give way to the next. */}

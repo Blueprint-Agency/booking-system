@@ -138,7 +138,7 @@ export function ScanPanel({
   const openLabel = other && `Open ${other.name}`;
   const openClass = "mt-1 inline-flex min-h-[44px] items-center rounded-sm font-semibold text-accent underline underline-offset-[3px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
   return (
-    <Sheet title="Scan QR" onClose={onClose} placement="center" testId="scan-panel">
+    <Sheet title="Scan QR" onClose={onClose} testId="scan-panel">
       <div className="mt-2 space-y-3">
         {/* Mounted only with the panel: closing it turns the camera off. */}
         <QrScanner onToken={onToken} />
