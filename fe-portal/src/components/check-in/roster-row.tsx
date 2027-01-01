@@ -81,7 +81,8 @@ export function RosterRow({
           "flex shrink-0 flex-col-reverse items-end",
           // A no-show's two stay stacked: side by side they are wider than every other row's.
           state !== "no_show" && "@[560px]:flex-row @[560px]:items-center @[560px]:justify-end @[560px]:gap-1",
-          started && "@[560px]:w-[180px]",
+          // Before the start, as wide as a marked member's button, for the same reason.
+          started ? "@[560px]:w-[184px]" : "@[680px]:w-[156px]",
         )}
       >
         {onNoShow && (

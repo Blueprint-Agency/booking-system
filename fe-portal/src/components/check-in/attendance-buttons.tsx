@@ -64,6 +64,8 @@ export function UndoButton({
         className={cn(
           MARK_BUTTON,
           "gap-1.5 tabular-nums",
+          // "Attended 12:58pm" on one line, where the roster has room for it.
+          time && "@[680px]:w-[156px]",
           armed
             ? "border-error/40 bg-error/10 text-error hover:bg-error/15"
             : "border-transparent bg-sage/15 text-sage hover:bg-sage/20",
@@ -104,9 +106,9 @@ export function UndoButton({
         {armed ? (
           "Undo?"
         ) : time ? (
-          // Word over time where the roster is as narrow as a phone, so the
-          // button takes no room from the name beside it.
-          <span className="flex flex-col items-start leading-tight @[560px]:flex-row @[560px]:gap-1">
+          // Word over time on a narrower roster, so the button takes no room
+          // from the name beside it.
+          <span className="flex flex-col items-start leading-tight @[680px]:flex-row @[680px]:gap-1">
             <span>Attended</span> <span>{time}</span>
           </span>
         ) : (

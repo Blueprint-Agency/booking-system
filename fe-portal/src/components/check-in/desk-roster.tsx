@@ -273,11 +273,16 @@ function SearchAndFilter({
             onClick={() => onFilter(f)}
             data-testid={`check-in-filter-${f}`}
             className={cn(
-              "h-[44px] flex-1 whitespace-nowrap rounded-[14px] px-2 text-sm font-semibold tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent @[560px]:px-3.5 lg:h-[36px]",
+              // Count under the label on a narrower roster, and a size down on the
+              // narrowest phones: otherwise the three leave no room on the line for
+              // the search and Add member, each at least 44px under a thumb.
+              // `flex-auto`, not equal thirds: that thumb floor replaces the
+              // content-sized minimum, and "Not attended" would spill out of a third.
+              "flex h-[44px] flex-auto flex-col items-center justify-center whitespace-nowrap rounded-[14px] px-1 text-xs font-semibold leading-tight tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent @[350px]:text-sm @[560px]:px-2 @[680px]:flex-row @[680px]:gap-1 @[680px]:px-3.5 lg:h-[36px]",
               filter === f ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
             )}
           >
-            {FILTER_LABEL[f]} {counts[f]}
+            <span>{FILTER_LABEL[f]}</span> <span>{counts[f]}</span>
           </button>
         ))}
       </div>
