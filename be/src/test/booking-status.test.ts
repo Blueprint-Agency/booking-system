@@ -652,6 +652,49 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.equal((await bookingRow(split.bookingId)).checkInState, 'attended')
   })
 
+  test('CXL-101 a staff change meeting the member’s own cancel or a scan: the first stands, the second is refused, and the credit moves once', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const startsAt = shifted(t0, 2 * DAY)
+    const classId = await addClass(one, startsAt)
+    // The class is held, not the booking: every cancel waits for it first.
+    const heldClass = sql`SELECT id FROM classes WHERE id = ${classId}`
+    const leave = (b: { bookingId: string; who: Member }) =>
+      harness.app.request(`/api/v1/me/bookings/${b.bookingId}`, { method: 'DELETE', headers: b.who.headers })
+
+    const memberFirst = await booked(one, classId)
+    const [left, kept] = await inFlightTogether(harness.db, heldClass, [
+      () => leave(memberFirst),
+      () => change(one.admin, memberFirst.bookingId, 'booked', 'late_cancel'),
+    ])
+    await expectStatus(left!, 200)
+    assert.equal((await expectStatus(kept!, 409, 'status_changed')).status, 'cancelled')
+    assert.equal(await balanceOf(memberFirst.packageId), 5)
+    assert.deepEqual(await movementsOf(memberFirst.bookingId), ['booked -1', 'returned 1'])
+
+    const staffFirst = await booked(one, classId)
+    const [cancelled, tooLate] = await inFlightTogether(harness.db, heldClass, [
+      () => change(one.admin, staffFirst.bookingId, 'booked', 'cancelled'),
+      () => leave(staffFirst),
+    ])
+    await expectStatus(cancelled!, 200)
+    await expectStatus(tooLate!, 409, 'not_cancellable')
+    assert.equal(await balanceOf(staffFirst.packageId), 5)
+    assert.deepEqual(await lines(staffFirst.bookingId), ['booked > cancelled · manual · Mei Front', 'booked · client_app · client'])
+
+    // At the door: the scan is in first, so a cancel chosen from the older page moves nothing.
+    const scanned = await booked(one, classId)
+    harness.clock.set(shifted(startsAt, -5 * MINUTE))
+    const [scan, stale] = await inFlightTogether(harness.db, sql`SELECT id FROM bookings WHERE id = ${scanned.bookingId}`, [
+      () => post('admin', one.admin, '/check-in/scan', { qr_token: scanned.qrToken }),
+      () => change(one.instructor, scanned.bookingId, 'booked', 'cancelled', 'instructor'),
+    ])
+    await expectStatus(scan!, 200)
+    assert.equal((await expectStatus(stale!, 409, 'status_changed')).status, 'attended')
+    assert.equal(await balanceOf(scanned.packageId), 4)
+    assert.deepEqual(await lines(scanned.bookingId), ['booked > attended · qr · Mei Front', 'booked · client_app · client'])
+  })
+
   /* ── What is never offered ──────────────────────────────────────────── */
 
   test('CHK-82 a cancelled booking never comes back, a ClassPass booking has no Late cancel, a private session no cancel, a workshop no Status', async () => {

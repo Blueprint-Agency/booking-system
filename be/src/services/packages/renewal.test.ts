@@ -45,6 +45,16 @@ test('CHK-45 the last credit, and none at all, is running low', () => {
   })
 })
 
+test('CHK-45 a package whose last credit is spent still ends soon: its date is marked with none left', () => {
+  const spent = { creditsOrSessionsRemaining: 0, active: false }
+  assert.deepEqual(signs({ ...spent, expiresAt: new Date('2026-06-08T15:59:00Z') }), {
+    standing: 'used_up',
+    endsSoon: true,
+    runningLow: true,
+  })
+  assert.equal(signs({ ...spent, expiresAt: new Date('2026-06-08T16:01:00Z') }).endsSoon, false)
+})
+
 test('CHK-45 an Unlimited Plan never runs low, and does end soon', () => {
   assert.deepEqual(
     signs({ kind: 'unlimited', creditsOrSessionsRemaining: null, expiresAt: new Date('2026-06-03T00:00:00Z') }),
