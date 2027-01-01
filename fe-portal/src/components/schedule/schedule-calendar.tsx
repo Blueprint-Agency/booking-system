@@ -297,7 +297,7 @@ export function ViewToggle<V extends string = View>({
 }) {
   const opts = options ?? (GRID_VIEW_OPTIONS as readonly { v: string; label: string }[] as readonly { v: V; label: string }[]);
   return (
-    <div className="inline-flex items-center rounded-md border border-border bg-paper p-0.5">
+    <div className="inline-flex items-center rounded-md border border-border bg-paper p-0.5 max-[259px]:flex-wrap">
       {opts.map((o) => (
         <button
           key={o.v}
@@ -330,7 +330,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
     <div
       role="group"
       aria-label="Days this week"
-      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-1 sm:px-3"
+      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-1 max-[259px]:grid-cols-4 sm:px-3"
     >
       {days.map((d) => {
         const selected = d === day;

@@ -400,7 +400,8 @@ function ClassTypeRow({
         indent ? "pl-8 sm:pl-10" : ""
       }`}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2">
+      {/* The actions drop under the name before they break it. */}
+      <div className="flex min-w-0 flex-1 basis-32 items-start gap-2">
         {indent && <CornerDownRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted" />}
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">

@@ -1363,7 +1363,7 @@ function Section({
     // Not overflow-hidden: a row's menu opens past the card's edge.
     <section className={cn(!bare && "rounded-xl border border-border bg-card shadow-soft")}>
       <header
-        className={cn("flex items-center gap-2", bare ? "mb-3" : "min-h-14 border-b border-border px-4 py-2 sm:px-5")}
+        className={cn("flex items-center gap-2 max-[259px]:flex-wrap", bare ? "mb-3" : "min-h-14 border-b border-border px-4 py-2 sm:px-5")}
       >
         <h2 className="text-base font-semibold text-ink">{title}</h2>
         {!!count && (

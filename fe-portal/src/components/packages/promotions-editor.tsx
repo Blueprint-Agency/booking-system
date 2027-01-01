@@ -100,7 +100,7 @@ export function PromotionsEditor({
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {(["percent", "price"] as PromotionMode[]).map((m) => (
               <FilterChip
                 key={m}
@@ -118,7 +118,7 @@ export function PromotionsEditor({
             ))}
           </div>
           {p.mode === "percent" ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 md:pointer-coarse:gap-y-3">
               {QUICK_PERCENTS.map((qp) => (
                 <button
                   key={qp}

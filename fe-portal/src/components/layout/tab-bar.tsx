@@ -43,8 +43,8 @@ export function TabBarItem({
         {waiting > 0 && (
           <span
             aria-label={`${waiting} pending`}
-            // Beside the icon and not over it.
-            className="absolute -top-1.5 left-full inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-[5px] text-label font-semibold text-ink tabular-nums"
+            // Beside the icon and not over it, but where a phone is zoomed in and has no room there.
+            className="absolute -top-1.5 left-full max-[259px]:left-3 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-[5px] text-label font-semibold text-ink tabular-nums"
           >
             {waiting}
           </span>

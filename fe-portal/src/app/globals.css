@@ -195,6 +195,21 @@
   }
 }
 
+/* A pill drawn shorter than a thumb needs: its press is 44px however tall it is
+   drawn. What it stands in leaves it the room (`CHIP_ROW`). A mouse presses what
+   it sees. */
+@utility press-area {
+  position: relative;
+  @media (max-width: 767px), (pointer: coarse) {
+    &::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      inset-block: min(0px, calc((100% - var(--spacing-tap)) / 2));
+    }
+  }
+}
+
 @media (pointer: coarse) {
   button:not([role="switch"], [data-compact]),
   summary,
@@ -224,6 +239,40 @@
   /* A field brought into view stops clear of the tab bar. */
   html {
     scroll-padding-bottom: calc(var(--spacing) * 20 + env(safe-area-inset-bottom));
+  }
+}
+
+/* ── A phone zoomed to 200% ─────────────────────────────────────────────────
+   Some 195px across. A button's words wrap and a row of buttons drops onto
+   more lines, rather than run off the screen. */
+@media (max-width: 259px) {
+  /* `buttonStyles`, on a button or a link: a tab or a pill is in a row that scrolls. */
+  main :is(button, a)[class*="justify-center"][class*="whitespace-nowrap"] {
+    flex-shrink: 1;
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+  }
+
+  main [class*="flex-wrap"]:has(> button) {
+    flex-shrink: 1;
+  }
+
+  main [data-pinned-actions] > :is(button, a) {
+    min-width: min-content;
+  }
+}
+
+/* A toast is drawn by a library at sizes of its own. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+  :is([data-title], [data-description]) {
+    font-size: var(--text-sm);
+    line-height: var(--text-sm--line-height);
+  }
+
+  [data-button] {
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
   }
 }
 
@@ -262,9 +311,15 @@
     border-top: 1px solid var(--color-border);
   }
 
-  /* Its buttons share the width: Save alone has all of it. */
+  /* Its buttons share the width: Save alone has all of it. Where their words
+     don't fit side by side they stack. */
+  [data-pinned-actions] {
+    flex-wrap: wrap;
+  }
+
   [data-pinned-actions] > :is(button, a) {
     flex: 1 1 0;
+    min-width: max-content;
   }
 
   [data-pinned-actions] > a > button {

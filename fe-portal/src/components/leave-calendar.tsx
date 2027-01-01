@@ -225,7 +225,7 @@ export function LeaveCalendar() {
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
         {/* The roster: who is away in this period, in the colour they are drawn
             in. Hover to light someone up; click to keep them lit and on top. */}
-        <div className="flex min-h-11 flex-wrap items-center gap-1.5 border-b border-border px-3 py-2">
+        <div className="flex min-h-11 flex-wrap items-center gap-2 border-b border-border px-3 py-2 md:pointer-coarse:gap-y-3">
           {people.length === 0 ? (
             !loading &&
             !error && (
@@ -250,7 +250,7 @@ export function LeaveCalendar() {
                   onFocus={() => setPreviewed(p.id)}
                   onBlur={() => setPreviewed(null)}
                   className={cn(
-                    "relative inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium text-ink transition-colors after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-8",
+                    "press-area inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium text-ink transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-8 md:pointer-coarse:h-9",
                     on ? "border-transparent" : "border-border bg-card hover:bg-paper",
                   )}
                   style={on ? { backgroundColor: tint(colour, 18), borderColor: colour } : undefined}

@@ -216,7 +216,7 @@ function ReceiptsList() {
                     href={detailHref(r.id)}
                     className="block px-4 py-3.5 hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2">
                       <span className="font-medium tabular-nums text-ink">{r.number}</span>
                       <StatusBadge status={r.status} />
                       <span className="ml-auto text-sm font-medium tabular-nums text-ink">{receiptAmount(r.total_sgd)}</span>

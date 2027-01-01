@@ -252,7 +252,7 @@ export function ScheduleToolbar({
           {heading}
         </div>
 
-        <div className="flex w-full items-center gap-2 sm:w-auto">
+        <div className="flex w-full items-center gap-2 max-[259px]:flex-wrap sm:w-auto">
           <ViewToggle value={view} options={SCHEDULE_VIEW_OPTIONS} onChange={onView} />
           <FiltersButton
             open={rowOpen || sheetOpen}

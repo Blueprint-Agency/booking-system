@@ -19,19 +19,18 @@ export function showChip(el: HTMLButtonElement | null) {
 /**
  * A row of chips: on a phone it scrolls sideways, out to the edges of the screen,
  * rather than wrapping one onto a line of its own. Its own padding holds the focus
- * ring and the part of a chip's press that is not drawn.
+ * ring and the part of a chip's press that is not drawn, which a clipped row cuts off.
  */
 export const CHIP_ROW =
-  "no-scrollbar flex min-w-0 max-w-full gap-2 overflow-x-auto py-1 max-md:-mx-4 max-md:max-w-none max-md:px-4 md:-mx-1 md:px-1";
+  "no-scrollbar flex min-w-0 max-w-full gap-2 overflow-x-auto py-1 max-md:-mx-4 max-md:max-w-none max-md:px-4 md:-mx-1 md:px-1 md:pointer-coarse:gap-y-3 md:pointer-coarse:py-2";
 
 /**
- * A pill, drawn 36px on a phone and pressed at 44: with `data-compact`, which
- * keeps the touch floor in `globals.css` from drawing it taller, the rest of the
- * press is its `::after`.
+ * A pill, drawn 36px on a phone and pressed at 44 (`press-area`). It goes with
+ * `data-compact`, which keeps the touch floor in `globals.css` from drawing it taller.
  */
 export const chipStyles = (pressed = false) =>
   cn(
-    "relative inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors after:absolute after:inset-x-0 after:-inset-y-1 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-8",
+    "press-area inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 md:h-8 md:pointer-coarse:h-9",
     pressed ? "border-accent bg-accent text-white" : "border-border bg-card text-ink hover:border-accent/40",
   );
 

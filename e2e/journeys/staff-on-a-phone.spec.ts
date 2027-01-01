@@ -63,6 +63,15 @@ function misfits(page: Page): Promise<string[]> {
         wrong.push(`"${name}" is ${Math.round(width)}×${Math.round(height)}`)
       }
     }
+    // Nor is a button past the edge of the screen, unless its row scrolls to it.
+    const screen = document.documentElement.clientWidth
+    for (const el of document.querySelectorAll<HTMLElement>('button')) {
+      const { width, right } = el.getBoundingClientRect()
+      if (!width || right <= screen + 1 || !el.checkVisibility()) continue
+      let row = el.parentElement
+      while (row && !(/auto|scroll/.test(getComputedStyle(row).overflowX) && row.scrollWidth > row.clientWidth)) row = row.parentElement
+      if (!row || row.tagName === 'MAIN') wrong.push(`"${el.textContent?.trim().slice(0, 40)}" is ${Math.round(right - screen)}px off the side`)
+    }
     // iOS zooms the page into any field set smaller.
     for (const el of document.querySelectorAll<HTMLElement>('input:not([type=checkbox], [type=radio], [type=file]), textarea')) {
       if (parseFloat(getComputedStyle(el).fontSize) < 16) wrong.push(`${el.id || el.tagName} is set under 16px`)
@@ -103,9 +112,42 @@ async function expectToFit(page: Page, path: string) {
   await expect.poll(() => misfits(page), { message: path }).toEqual([])
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(() => offScale(page), { message: `${path}: sizes of text` }).toEqual([])
+  // The same phone zoomed to 200%.
+  await page.setViewportSize({ width: 195, height: 422 })
+  await expect.poll(() => misfits(page), { message: `${path} at 200%` }).toEqual([])
 }
 
-test('ADM-23, ADM-30 on a phone no admin page scrolls sideways, every button and field is big enough for a thumb, and text has only the four sizes', async ({
+/** How far a touch on the middle of a pill reaches, up and down together. */
+function pressHeight(pill: Locator): Promise<number> {
+  return pill.evaluate(el => {
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
+    const { left, top, width, height } = el.getBoundingClientRect()
+    let reach = 0
+    for (let y = -30; y < height + 30; y += 0.5) if (el.contains(document.elementFromPoint(left + width / 2, top + y))) reach += 0.5
+    return reach
+  })
+}
+
+test('ADM-31 a filter pill is drawn small and answers a touch 44px high, on a phone and on a tablet', async ({ page, request }) => {
+  await holdAdminSession(page, await adminHeaders(request))
+  for (const [path, name] of [
+    ['customers', 'Trials'],
+    ['receipts', 'This year'],
+    [`schedule/class/${studio().classes.attendance.id}?tab=attendance`, /^Booked/],
+  ] as const) {
+    await page.goto(`${studio().urls.portal}/admin/${path}`)
+    const pill = page.locator('button[aria-pressed]').filter({ hasText: name }).first()
+    await expect(pill).toBeVisible()
+    await expect(page.locator('.page-loader')).toHaveAttribute('data-state', 'idle')
+    for (const width of [390, 820]) {
+      await page.setViewportSize({ width, height: 844 })
+      expect((await pill.boundingBox())!.height, `${path} at ${width}`).toBeLessThan(40)
+      expect(await pressHeight(pill), `${path} at ${width}`).toBeGreaterThanOrEqual(43)
+    }
+  }
+})
+
+test('ADM-23, ADM-30, ADM-32 on a phone no admin page scrolls sideways, every button and field is big enough for a thumb, and text has only the four sizes', async ({
   page,
   request,
 }) => {
@@ -114,7 +156,7 @@ test('ADM-23, ADM-30 on a phone no admin page scrolls sideways, every button and
   for (const path of ADMIN_PAGES) await test.step(path, () => expectToFit(page, `/admin/${path}`))
 })
 
-test('ADM-24, ADM-30 on a phone no instructor page scrolls sideways, every button and field is big enough for a thumb, and text has only the four sizes', async ({
+test('ADM-24, ADM-30, ADM-32 on a phone no instructor page scrolls sideways, every button and field is big enough for a thumb, and text has only the four sizes', async ({
   page,
   request,
 }) => {

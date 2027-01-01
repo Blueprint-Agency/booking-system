@@ -37,7 +37,7 @@ function SeatLine({ label, used, capacity }: { label: string; used: number; capa
   const pct = capacity > 0 ? Math.min(100, Math.round((used / capacity) * 100)) : used > 0 ? 100 : 0;
   return (
     <div>
-      <div className="flex items-baseline justify-between gap-2 text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
         <span className="text-muted">{label}</span>
         <span className={`font-semibold tabular-nums ${over ? "text-warning-ink" : "text-ink"}`}>
           {used} / {capacity}

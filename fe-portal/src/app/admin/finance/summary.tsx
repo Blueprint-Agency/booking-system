@@ -50,7 +50,7 @@ export function Summary({
 }) {
   return (
     <div className="@container space-y-5">
-      <div className="grid items-start gap-5 @[760px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 items-start gap-5 @[760px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <Statement overview={overview} onOpenSide={onOpenSide} />
         <div className="space-y-5">
           <NeedsAttention
@@ -310,7 +310,7 @@ function StudioActivity({ overview, entityName }: { overview: FinanceOverview; e
   return (
     <section aria-label="Studio activity" className="border-t border-border pt-5">
       <h2 className="text-sm font-semibold text-muted">Studio activity</h2>
-      <div className="mt-3 grid items-start gap-x-10 gap-y-5 @[760px]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <div className="mt-3 grid grid-cols-1 items-start gap-x-10 gap-y-5 @[760px]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <dl className="space-y-2 text-sm">
           {/* The one count here that does not move with the period, so it says when it is read. */}
           <Fact label="Members with a live package today" hint={entityName} value={members.active} />
@@ -321,10 +321,10 @@ function StudioActivity({ overview, entityName }: { overview: FinanceOverview; e
           {classes.length === 0 ? (
             <p className="mt-2 text-sm text-muted">No classes were attended in this period.</p>
           ) : (
-            <ul className="mt-2 grid gap-x-10 gap-y-1.5 @[560px]:grid-cols-2">
+            <ul className="mt-2 grid grid-cols-1 gap-x-10 gap-y-1.5 @[560px]:grid-cols-2">
               {(all ? classes : classes.slice(0, MOST_CLASSES)).map((c) => (
-                <li key={c.class_type_id} className="flex items-baseline gap-3 text-sm">
-                  <span className="min-w-0 flex-1 break-words text-ink">{c.name}</span>
+                <li key={c.class_type_id} className="flex flex-wrap items-baseline gap-x-3 text-sm">
+                  <span className="min-w-0 flex-1 basis-24 break-words text-ink">{c.name}</span>
                   {c.previous !== null && <Trend row={{ ...c, previous: c.previous }} />}
                   <span className="min-w-8 shrink-0 text-right tabular-nums text-ink">{c.attended}</span>
                 </li>

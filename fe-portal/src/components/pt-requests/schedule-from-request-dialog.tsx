@@ -328,7 +328,7 @@ export function ScheduleFromRequestDialog({
           </div>
         )}
         {currentRequest.slots.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 md:pointer-coarse:gap-y-3">
             <span className="text-xs text-muted">Proposed slots:</span>
             {currentRequest.slots.map((s, i) => (
               <button

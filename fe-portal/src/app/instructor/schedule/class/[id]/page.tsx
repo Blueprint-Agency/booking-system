@@ -127,7 +127,7 @@ function ClassPage({
             </DetailField>
             <DetailField label="Accepts" value={ruleSentence(data.package_rule)} />
           </DetailSection>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 max-[259px]:grid-cols-1 lg:grid-cols-4">
             <SeatStats seats={data} />
             <Stat label="Credit cost" value={`${data.credit_cost} credit${data.credit_cost === 1 ? "" : "s"}`} />
           </div>

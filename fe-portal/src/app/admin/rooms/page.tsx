@@ -279,7 +279,8 @@ function RoomList({
               key={room.id}
               className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 hover:bg-paper"
             >
-              <div className="min-w-0 flex-1">
+              {/* The actions drop under the name before they break it. */}
+              <div className="min-w-0 flex-1 basis-32">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="min-w-0 break-words text-sm font-medium text-ink">{room.name}</span>
                   {isArchived && <Badge tone="neutral">Archived</Badge>}
