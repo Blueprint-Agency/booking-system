@@ -284,6 +284,9 @@ function packageView(p: ClientPackageWithSource, refund?: RefundState) {
     // works nothing out for itself.
     refundable: refund?.refundable ?? false,
     refund_notice: refund?.notice ?? null,
+    // Classes and sessions it paid for that were attended or a no-show: the
+    // very count `refund_notice` is worded from, sent for every package.
+    used_count: refund?.attendedCount ?? 0,
     // The Purchase the bell's refund items link to (`?purchase=`).
     purchase_id: refund?.purchaseId ?? null,
     // How many returns the Refund will put on the statement.
