@@ -67,7 +67,7 @@ export function ClientList({
   session,
   table,
   canAdd,
-  waiting = 0,
+  waiting = [],
   waitlist,
   canWorkWaitlist = false,
   initialFilter,
@@ -80,8 +80,8 @@ export function ClientList({
   table: AttendanceTable;
   /** Whether Add is offered (`offersAddMember`). */
   canAdd: boolean;
-  /** How many wait for a place on the class. */
-  waiting?: number;
+  /** Who waits for a place on the class, in order, by waitlist entry. */
+  waiting?: readonly string[];
   /** The waitlist itself, where the page has read it. Without it the list reads it when it is opened. */
   waitlist?: ClassWaitlist;
   /** Whether clients may be added from the waitlist or taken off it. */
@@ -139,6 +139,12 @@ export function ClientList({
     setFilter(to);
     setOrder(null);
     setPage(0);
+  }
+  // A link to a filter followed while the list is already up, as from the bell.
+  const [linked, setLinked] = useState(initialFilter);
+  if (linked !== initialFilter) {
+    setLinked(initialFilter);
+    if (initialFilter) choose(initialFilter);
   }
   function sortBy(by: AttendanceSort) {
     setSort((s) => ({ by, down: s.by === by && !s.down }));
@@ -224,7 +230,7 @@ export function ClientList({
               data-testid="client-filters"
               className="no-scrollbar -mx-4 flex min-w-0 basis-[calc(100%+2rem)] gap-2 overflow-x-auto px-4 py-1 @max-[930px]:order-2 @[640px]:-mx-6 @[640px]:basis-[calc(100%+3rem)] @[640px]:px-6 @[930px]:mx-0 @[930px]:flex-1 @[930px]:basis-0 @[930px]:px-0"
             >
-              {filterPills(table, waiting, filter).map((f) => {
+              {filterPills(table, waiting.length, filter).map((f) => {
                 const chosen = f.value === filter;
                 return (
                   <button
@@ -288,12 +294,10 @@ export function ClientList({
 
       {filter === "waitlist" ? (
         <WaitlistRows
-          // Another search starts from its first page.
-          key={term}
           role={role}
           classId={session.id}
           read={waitlist}
-          waiting={waiting}
+          waiting={waiting.join()}
           canAct={canWorkWaitlist}
           query={term}
           onChanged={onStale}

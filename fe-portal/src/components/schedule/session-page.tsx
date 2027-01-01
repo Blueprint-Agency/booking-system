@@ -123,7 +123,7 @@ export function SessionPage({
           session={{ kind, id: data.id, name: title, starts_at: data.starts_at, cancelled }}
           table={table}
           canAdd={canAdd}
-          waiting={waitlist?.waitlist.length}
+          waiting={waitlist?.waitlist.map((w) => w.entry_id)}
           waitlist={waitlist}
           canWorkWaitlist={canWorkWaitlist}
           initialFilter={search.get("filter") === "waitlist" && kind === "class" ? "waitlist" : undefined}
