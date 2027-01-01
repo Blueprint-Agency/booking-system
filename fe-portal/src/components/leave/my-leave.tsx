@@ -359,7 +359,7 @@ export function MyLeave() {
                     Optional: file the request now and attach the document later. */}
                 {type !== "annual" && (
                   <div className="space-y-1.5">
-                    <Label htmlFor="leave-document">Supporting Document (optional)</Label>
+                    <Label htmlFor="leave-document">Supporting document · optional</Label>
                     <Input
                       id="leave-document"
                       ref={documentInput}

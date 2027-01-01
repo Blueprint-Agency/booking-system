@@ -90,7 +90,7 @@ export function WorkshopTiersEditor({
             </div>
             <div className="space-y-1">
               <Label htmlFor={`${t.id}-description`}>
-                Description (optional)
+                Description · optional
               </Label>
               <Textarea
                 id={`${t.id}-description`}

@@ -115,7 +115,7 @@ export function ClassPackageDialog({
 
         <div className="space-y-1.5">
           <Label htmlFor="pkg-desc">
-            Description {isTrial ? "" : "(optional)"}
+            Description {isTrial ? "" : "· optional"}
           </Label>
           <Textarea
             id="pkg-desc"

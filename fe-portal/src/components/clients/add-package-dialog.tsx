@@ -284,7 +284,7 @@ export function AddPackageDialog({
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="add-note">{noteRequired ? "Note (required)" : "Note (optional)"}</Label>
+          <Label htmlFor="add-note">{noteRequired ? "Note" : "Note · optional"}</Label>
           <textarea
             id="add-note"
             rows={2}

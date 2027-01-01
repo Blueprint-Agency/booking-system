@@ -165,7 +165,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="tenant-business-name">Business name (optional)</Label>
+          <Label htmlFor="tenant-business-name">Business name · optional</Label>
           <Input
             id="tenant-business-name"
             {...receiptField("business_name")}
@@ -179,7 +179,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="tenant-display-name">Display name (optional)</Label>
+          <Label htmlFor="tenant-display-name">Display name · optional</Label>
           <Input
             id="tenant-display-name"
             {...receiptField("display_name")}
@@ -243,7 +243,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="tenant-admin-email">First admin’s email (optional)</Label>
+          <Label htmlFor="tenant-admin-email">First admin’s email · optional</Label>
           <Input
             id="tenant-admin-email"
             type="email"
@@ -260,7 +260,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="tenant-admin-name">First admin’s name (optional)</Label>
+          <Label htmlFor="tenant-admin-name">First admin’s name · optional</Label>
           <Input
             id="tenant-admin-name"
             maxLength={200}
@@ -272,7 +272,7 @@ export function CreateTenantDialog({ api, open, onOpenChange, onCreated }: Creat
 
         <details className="rounded-lg border border-border px-3 py-2">
           <summary className="cursor-pointer text-sm font-medium text-ink">
-            Business details (optional)
+            Business details · optional
           </summary>
           <p className="mt-1 text-xs text-muted">
             What the studio’s Receipts carry from its first one. Its admin can change them later

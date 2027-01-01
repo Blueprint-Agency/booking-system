@@ -69,7 +69,7 @@ export function BookingBanDialog({
           )}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="ban-reason">Reason (optional)</Label>
+          <Label htmlFor="ban-reason">Reason · optional</Label>
           <textarea
             id="ban-reason"
             rows={3}

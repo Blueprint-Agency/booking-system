@@ -109,7 +109,7 @@ export function InviteFirstAdminDialog({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="first-admin-name">Name (optional)</Label>
+          <Label htmlFor="first-admin-name">Name · optional</Label>
           <Input
             id="first-admin-name"
             maxLength={200}
