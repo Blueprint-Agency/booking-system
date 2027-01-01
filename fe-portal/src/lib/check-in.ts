@@ -223,7 +223,7 @@ export function rosterRowMatches(row: Pick<CheckInRosterRow, "name" | "code">, q
   return row.name.toLowerCase().includes(q) || row.code.toLowerCase().includes(q);
 }
 
-/** The roster's filter: everyone, who is not checked in (a no-show included), or who is. */
+/** The roster's filter: everyone, who has not attended (a no-show included), or who has. */
 export type RosterFilter = "all" | "out" | "in";
 
 export function rosterFilterMatches(row: Pick<CheckInRosterRow, "check_in_state">, filter: RosterFilter): boolean {
@@ -250,8 +250,8 @@ export function notMarkedCount(s: Pick<CheckInSession, "starts_at" | "roster">, 
 export function emptyRosterLine(filter: RosterFilter, query: string): string {
   const q = query.trim();
   if (q) {
-    const who = { all: "No one here", out: "No one under Not in", in: "No one under In" }[filter];
+    const who = { all: "No one here", out: "No one under Not attended", in: "No one under Attended" }[filter];
     return `${who} matches “${q}”.`;
   }
-  return filter === "in" ? "No one is checked in yet." : "Everyone is checked in.";
+  return filter === "in" ? "No one is marked attended yet." : "Everyone is marked attended.";
 }

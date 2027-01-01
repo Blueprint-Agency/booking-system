@@ -61,7 +61,7 @@ test("a refused cancel is worded for staff", () => {
   const refused = (error: string) => new ApiError(409, { error }, "/x");
   assert.equal(
     staffCancelRefusal(refused("booking_attended")),
-    "They're marked attended. Untick them first, then cancel.",
+    "They're marked attended. Undo that first, then cancel.",
   );
   assert.equal(staffCancelRefusal(refused("not_your_session")), "This class is not one you are teaching.");
   assert.equal(staffCancelRefusal(refused("not_cancellable")), "This booking is no longer booked. Reload to see it.");

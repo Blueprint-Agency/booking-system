@@ -476,7 +476,7 @@ function sessionsPath(role: StaffRole): string {
 
 // A refused remove, add, type change or cancel, in staff terms.
 const SESSION_ACTION_COPY: Partial<Record<ErrorCode, string>> = {
-  booking_attended: "That member has checked in, so their seat can't be given back.",
+  booking_attended: "That member is marked attended, so their seat can't be given back.",
   session_ended: "This session has ended, so its members can't change.",
   session_cancelled: "This session has been cancelled.",
   not_your_session: "This session is not one you are teaching.",

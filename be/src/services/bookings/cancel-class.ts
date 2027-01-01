@@ -140,7 +140,7 @@ export async function cancelClassInTx(
   if (state === 'ongoing' && checkedInCount > acknowledged) {
     throw new ConflictError('class_has_check_ins', {
       message:
-        `${checkedInCount === 1 ? '1 member is' : `${checkedInCount} members are`} checked in to this class. ` +
+        `${checkedInCount === 1 ? '1 member is' : `${checkedInCount} members are`} marked attended for this class. ` +
         'Cancelling gives them their credits back, and the instructor is not owed for the class.',
       checked_in: checkedInCount,
     })

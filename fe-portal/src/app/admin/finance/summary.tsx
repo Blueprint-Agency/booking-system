@@ -317,7 +317,7 @@ function StudioActivity({ overview, entityName }: { overview: FinanceOverview; e
           <Fact label="Members who joined in the period" hint={entityName ? "Whole studio" : null} value={members.joined} />
         </dl>
         <div>
-          <h3 className="text-sm font-medium text-ink">Check-ins by class</h3>
+          <h3 className="text-sm font-medium text-ink">Attendance by class</h3>
           {classes.length === 0 ? (
             <p className="mt-2 text-sm text-muted">No classes were attended in this period.</p>
           ) : (

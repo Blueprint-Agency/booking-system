@@ -35,7 +35,7 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 function standing(b: ApiBooking, ongoing: boolean): { text: string; tone: "ok" | "muted" } | null {
   // A whole-class cancel, a staff cancel, a Void and a Package rule change are the studio's.
   if (b.state === "cancelled") return { text: cancelledStanding(b.cancelled_by ?? "studio"), tone: "muted" };
-  if (b.check_in_state === "attended") return { text: "You checked in to this class", tone: "ok" };
+  if (b.check_in_state === "attended") return { text: "You attended this class", tone: "ok" };
   if (b.check_in_state === "no_show") return { text: "Marked as a no-show", tone: "muted" };
   if (ongoing) return { text: "This class is on now", tone: "ok" };
   if (canCancelClass(b.starts_at)) return { text: "You're booked into this class", tone: "ok" };
@@ -47,7 +47,7 @@ function standing(b: ApiBooking, ongoing: boolean): { text: string; tone: "ok" |
  * My activity: the schedule's class detail (`ClassDetailOverlay`) — the class
  * type's description, who teaches it, where — with the member's own booking
  * in place of seats and packages: what they paid, the cancel deadline while
- * it is open, and the check-in code. The class is read from
+ * it is open, and the attendance code. The class is read from
  * `GET /public/classes/:id`, which serves one that has already run.
  */
 export function BookedClassOverlay({
@@ -226,7 +226,7 @@ export function BookedClassOverlay({
                 </Fact>
               )}
               {live && (
-                <Fact icon={<Hash />} label="Check-in code">
+                <Fact icon={<Hash />} label="Attendance code">
                   <span className="font-mono tracking-wide">{b.code}</span>
                 </Fact>
               )}

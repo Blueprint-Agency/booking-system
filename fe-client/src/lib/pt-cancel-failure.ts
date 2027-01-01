@@ -28,7 +28,7 @@ export function ptCancelFailure(err: unknown, windowHours: number | null): strin
     return hours !== null ? windowRefusal("session", hours) : TOO_LATE;
   }
   if (body.error === ERROR_CODES.booking_attended) {
-    return "You're checked in to this session, so it can't be cancelled.";
+    return "You're marked as attended for this session, so it can't be cancelled.";
   }
   const sentence = refusalSentence(err);
   if (sentence) return sentence;

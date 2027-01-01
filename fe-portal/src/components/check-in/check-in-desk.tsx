@@ -87,7 +87,7 @@ type Banner =
 
 const PHASE_BADGE: Record<SessionPhase, { label: string; tone: "neutral" | "accent" | "warning" | "sage" }> = {
   not_open: { label: "Later", tone: "neutral" },
-  open: { label: "Check-in open", tone: "accent" },
+  open: { label: "Attendance open", tone: "accent" },
   ongoing: { label: "Ongoing", tone: "warning" },
   ended: { label: "Ended", tone: "neutral" },
 };
@@ -108,7 +108,7 @@ function scanBanner(timezone: string, res: ScanResult): Banner {
     ? {
         tone: "success",
         outcome: res.outcome,
-        title: `${res.member.name} is checked in`,
+        title: `${res.member.name} is marked attended`,
         detail,
         at: Date.now(),
         sessionKey: key,
@@ -116,7 +116,7 @@ function scanBanner(timezone: string, res: ScanResult): Banner {
     : {
         tone: "info",
         outcome: res.outcome,
-        title: `${res.member.name} was already checked in`,
+        title: `${res.member.name} was already marked attended`,
         detail: res.message || detail,
         at: Date.now(),
         sessionKey: key,
@@ -129,8 +129,8 @@ function refusalBanner(err: unknown): Banner {
   return {
     tone: "error",
     outcome: code,
-    title: "Not checked in",
-    detail: checkInErrorMessage(err, "Couldn't check in"),
+    title: "Not marked attended",
+    detail: checkInErrorMessage(err, "Couldn't mark attendance"),
     at: Date.now(),
   };
 }
@@ -153,7 +153,7 @@ function CheckInDeskFromLink({ audience }: { audience: CheckInAudience }) {
   return (
     <div>
       {/* Outside the keyed desk: a date typed a digit at a time keeps its focus as the day under it changes. */}
-      <PageHeader title="Check-in" actions={<DayPicker audience={audience} date={params.date} />} />
+      <PageHeader title="Attendance" actions={<DayPicker audience={audience} date={params.date} />} />
       <Desk key={search.toString()} audience={audience} params={params} />
     </div>
   );
@@ -374,13 +374,13 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
       showMarked(row.booking_id, attended ? "attended" : "pending");
       setAnnounced(
         attended
-          ? `${row.name} is checked in.`
+          ? `${row.name} is marked attended.`
           : row.check_in_state === "no_show"
             ? `${row.name} is no longer a no-show.`
-            : `The check-in for ${row.name} was taken back.`,
+            : `${row.name} is no longer marked attended.`,
       );
     } catch (err) {
-      setRosterError(`${row.name}: ${checkInErrorMessage(err, attended ? "Couldn't check in" : "Couldn't undo that")}`);
+      setRosterError(`${row.name}: ${checkInErrorMessage(err, attended ? "Couldn't mark attendance" : "Couldn't undo that")}`);
       void load({ quiet: true });
     } finally {
       setBusyBookingId(null);
@@ -403,7 +403,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
       {otherDay && linkDate && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 text-sm shadow-soft">
           <span>
-            Showing {formatPlainDay(linkDate)}, not today. You can still tick members in.
+            Showing {formatPlainDay(linkDate)}, not today. You can still mark attendance.
           </span>
           <Link
             href={deskHref(`/${audience}/check-in`, {})}
@@ -492,7 +492,7 @@ function Desk({ audience, params }: { audience: CheckInAudience; params: DeskPar
                     data-testid="check-in-code-submit"
                   >
                     {scanning ? <Loader2 className="h-5 w-5 animate-spin" /> : <Check className="h-5 w-5" />}
-                    Check in
+                    Mark attended
                   </Button>
                 </form>
               </section>
@@ -609,7 +609,7 @@ function ViewSwitch({
   return (
     <div
       role="tablist"
-      aria-label="Check-in view"
+      aria-label="Attendance view"
       className="inline-flex rounded-lg border border-border bg-card p-1 shadow-soft"
       onKeyDown={(e) => {
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
@@ -783,7 +783,7 @@ function SessionRail({
           {day ? `${otherDay ? "" : "Today, "}${formatPlainDay(day.date)}` : otherDay ? "Sessions" : "Today"}
         </h2>
         {day && (
-          <p className="mt-1 text-sm text-muted">Check-in opens {day.opens_minutes_before} min before each start.</p>
+          <p className="mt-1 text-sm text-muted">Attendance opens {day.opens_minutes_before} min before each start.</p>
         )}
       </div>
       <ul
@@ -894,7 +894,7 @@ function SessionRailItem({
                   {attended}/{total}
                 </span>
                 <span className="sr-only">
-                  {attended} of {total} checked in
+                  {attended} of {total} attended
                 </span>
               </span>
             )}

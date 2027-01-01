@@ -7,7 +7,7 @@ import { RosterMemberDetails } from "@/components/check-in/roster-member-details
 import type { CheckInRosterRow } from "@/lib/check-in";
 import { cn } from "@/lib/utils";
 
-/** One member on the check-in desk's roster, and the button that checks them in. */
+/** One member on the check-in desk's roster, and the button that marks them attended. */
 export function RosterRow({
   row,
   href,
@@ -33,7 +33,7 @@ export function RosterRow({
 }) {
   const state = row.check_in_state;
 
-  // Checking in swaps the button for its undo, which would drop a keyboard's
+  // Marking swaps the button for its undo, which would drop a keyboard's
   // focus to the top of the page. Hand it on, unless it has gone elsewhere.
   const actions = useRef<HTMLDivElement>(null);
   const tapped = useRef(false);
@@ -81,7 +81,8 @@ export function RosterRow({
           "flex shrink-0 flex-col-reverse items-end",
           // A no-show's two stay stacked: side by side they are wider than every other row's.
           state !== "no_show" && "@[560px]:flex-row @[560px]:items-center @[560px]:justify-end @[560px]:gap-1",
-          started && "@[560px]:w-[180px]",
+          // Before the start, as wide as a marked member's button, for the same reason.
+          started ? "@[560px]:w-[184px]" : "@[680px]:w-[156px]",
         )}
       >
         {onNoShow && (
@@ -129,9 +130,9 @@ export function RosterRow({
             onClick={() => mark(true)}
             data-testid="check-in-tick"
             data-mark-button
-            aria-label={`Check in ${row.name}`}
+            aria-label={`Mark ${row.name} attended`}
           >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Check in"}
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Mark attended"}
           </Button>
         )}
       </div>

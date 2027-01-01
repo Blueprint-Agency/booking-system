@@ -26,7 +26,7 @@ export interface InstructorNavItem {
 // is, since the queue it shows is Take PT bookings' (be/docs/adr/0012).
 export const INSTRUCTOR_NAV_ITEMS: InstructorNavItem[] = [
   { label: "Schedule", href: "/instructor/schedule", icon: CalendarDays },
-  { label: "Check-in", href: "/instructor/check-in", icon: QrCode, badge: "check_in" },
+  { label: "Attendance", href: "/instructor/check-in", icon: QrCode, badge: "check_in" },
   { label: "PT Requests", href: "/instructor/pt-requests", icon: HandHeart, permission: "take_pt_bookings", badge: "pt_requests" },
   { label: "Teaching log", href: "/instructor/payroll", icon: Wallet },
   { label: "My leave", href: "/instructor/leave", icon: CalendarOff },

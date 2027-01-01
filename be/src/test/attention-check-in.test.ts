@@ -265,7 +265,7 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
     const [item] = group.items
     assert.equal(item.id, `check_in_unfinished:class:${cls.id}`)
     assert.equal(item.kind, 'check_in_unfinished')
-    assert.equal(item.title, 'Check-in open: Hatha')
+    assert.equal(item.title, 'Attendance open: Hatha')
     assert.equal(item.detail, 'Tue 10 Jun, 4:00 pm · 2 of 4 not marked')
     assert.equal(item.lines, null, 'one session is its own row')
     assert.equal(item.href, `/admin/check-in?date=2031-06-10&session=class:${cls.id}&location=${studio.locationId}`)
@@ -339,7 +339,7 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
 
     const [item] = await unfinished(admin)
     assert.equal(item!.id, `check_in_unfinished:pt:${pt.id}`)
-    assert.equal(item!.title, 'Check-in open: Private session')
+    assert.equal(item!.title, 'Attendance open: Private session')
     assert.match(item!.detail, / · 1 of 2 not marked$/)
   })
 
@@ -355,7 +355,7 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
     const [row, ...more] = await unfinished(admin)
     assert.deepEqual(more, [])
     assert.equal(row!.id, 'check_in_unfinished:all')
-    assert.equal(row!.title, '3 sessions need check-in')
+    assert.equal(row!.title, '3 sessions need attendance marked')
     assert.equal(row!.detail, 'Oldest Sun 1 Jun')
     assert.equal(row!.lines, 3)
     assert.equal(row!.href, null, 'the desk shows one day at a time, so the panel lists them')
@@ -387,7 +387,7 @@ describe('Staff attention: unfinished check-ins', { skip: integrationTestsEnable
 
     const [item] = await unfinished(admin)
     assert.equal(item!.id, `check_in_unfinished:pt:${pt.id}`)
-    assert.equal(item!.title, 'Check-in open: Hatha')
+    assert.equal(item!.title, 'Attendance open: Hatha')
   })
 
   test('ATN-44 the item goes once every row is attended or no-show, and a cancelled session never shows', async () => {

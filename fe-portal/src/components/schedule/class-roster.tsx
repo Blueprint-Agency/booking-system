@@ -188,7 +188,7 @@ export function ClassRoster({
         <h2 className="text-base font-semibold text-ink">Booked customers ({rows.length})</h2>
         {rows.length > 0 && (
           <div className="flex items-center gap-3 text-xs text-muted">
-            <span>{attendedCount} checked in</span>
+            <span>{attendedCount} attended</span>
             {!cancelled && (
               <DeskLink role={role} session={`class:${classId}`} startsAt={startsAt} locationId={locationId} />
             )}
@@ -241,7 +241,7 @@ export function ClassRoster({
                     (cancelled ? (
                       <Badge tone="sage">
                         <Check className="mr-1 h-3 w-3" />
-                        Checked in
+                        Attended
                       </Badge>
                     ) : (
                       <UndoButton
@@ -357,7 +357,7 @@ function CancelledSection({ role, rows, open }: { role: StaffRole; rows: Schedul
                 )}
                 <div className="text-xs text-muted">
                   {when ? `Cancelled ${when}` : "Cancelled"} by {b.who_line}
-                  {b.checked_in_at && ` · had checked in at ${formatTime(timezone, b.checked_in_at)}`}
+                  {b.checked_in_at && ` · was marked attended at ${formatTime(timezone, b.checked_in_at)}`}
                 </div>
               </div>
               <div className="ml-auto flex shrink-0 items-center gap-2">

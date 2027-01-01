@@ -132,7 +132,7 @@ describe('email switches', { skip: integrationTestsEnabled ? false : SKIP_REASON
     assert.equal(byslug.get('welcome'), undefined, 'an email no sender sends is not listed')
     assert.equal(byslug.get('classpass_overbooked'), undefined, 'an email no sender sends is not listed')
     assert.equal(byslug.get('class_booking_confirmed')?.name, 'Class booking confirmed')
-    assert.equal(byslug.get('checkin_nag')?.name, 'Check-in reminder to the instructor')
+    assert.equal(byslug.get('checkin_nag')?.name, 'Attendance reminder to the instructor')
     for (const email of byslug.values()) assert.ok(email.name, `${email.slug} is listed without a name`)
   })
 

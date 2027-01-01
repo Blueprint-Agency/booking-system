@@ -37,7 +37,7 @@ test('CHK-23 a member shows their code at the desk and is checked in', async ({ 
   await expect(card).toContainText(catalogue.checkInClassType)
   await card.getByTestId('next-class-show-qr').click()
   const dialog = member.getByTestId('booking-qr-dialog')
-  await expect(dialog.getByRole('img', { name: 'Check-in QR code' })).toBeVisible()
+  await expect(dialog.getByRole('img', { name: 'Attendance QR code' })).toBeVisible()
   const code = (await dialog.getByTestId('booking-qr-code').innerText()).trim()
   expect(code).toMatch(/^RT-[0-9A-Z]{6}$/)
 
