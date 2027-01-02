@@ -819,6 +819,26 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     }
   })
 
+  test('FIN-157 a PayNow sale confirmed, undone and confirmed again names who confirmed it each time', async () => {
+    const named = (who: Staff, name: string) => harness.db.update(schema.staffUsers).set({ name }).where(eq(schema.staffUsers.id, who.row.id))
+    const other = await fixtures.staffAt(one, fixtures.at('second-confirmer'), 'admin')
+    await named(admin, `First ${run}`)
+    await named(other, `Second ${run}`)
+    const mia = await member()
+    const id = await buyBundle(mia)
+    await submit(mia, id)
+    await confirm(id)
+    assert.equal((await undo(id)).status, 200)
+    const confirmers = async () =>
+      Promise.all(
+        (await purchasesOf(mia)).map(async p => [p.status, (await call(admin.headers, 'GET', `/portal/admin/finance/sales/purchase/${p.id}`)).body.paynow_confirmed_by]),
+      ).then(all => all.sort())
+    assert.deepEqual(await confirmers(), [['open', null], ['refunded', `First ${run}`]])
+    const again = await call(other.headers, 'POST', `/portal/admin/paynow/payments/${id}/confirm`)
+    assert.equal(again.status, 200, again.text)
+    assert.deepEqual(await confirmers(), [['paid', `Second ${run}`], ['refunded', `First ${run}`]])
+  })
+
   test('PAY-110 a trial whose confirmation was undone can still be confirmed', async () => {
     const mia = await member()
     const [source] = await harness.db.select().from(schema.classPackages).where(eq(schema.classPackages.id, bundleId))

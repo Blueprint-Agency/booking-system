@@ -523,7 +523,7 @@ describe('Who sold a sale', { skip: integrationTestsEnabled ? false : SKIP_REASO
     }
   })
 
-  test('FIN-157 an Add-On sold by PayNow before its sale left an audit entry is named from the plan’s history', async () => {
+  test('FIN-157 an Add-On sold by PayNow before its sale left an audit entry is named from the plan’s history, in its details and the export', async () => {
     const who = await member()
     const planId = await plan(who, new Date(), '300.00', undefined, {
       kind: 'unlimited', sourceClassPackageId: unlimitedId, locationId, durationMonths: 1, validityDays: null, creditsOrSessionsRemaining: null,
@@ -542,8 +542,15 @@ describe('Who sold a sale', { skip: integrationTestsEnabled ? false : SKIP_REASO
       .where(and(eq(schema.auditLog.targetId, planId), eq(schema.auditLog.action, 'add_on_sold')))
       .returning({ id: schema.auditLog.id })
     assert.equal(withoutEntry.length, 1)
-    await ok(call(seller.headers, 'POST', `/portal/admin/clients/${who.clientId}/packages/${planId}/cross-location`, { paid_sgd: 40, reason: 'Typed wrong' }))
+    await ok(call(seller.headers, 'POST', `/portal/admin/clients/${who.clientId}/packages/${planId}/cross-location`, { paid_sgd: 37, reason: 'Typed wrong' }))
     assert.equal(await confirmedBy(id), `Typist ${run}`)
+
+    const period = { from: new Date(Date.now() - DAY).toISOString(), to: new Date(Date.now() + DAY).toISOString() }
+    const file = await call(admin.headers, 'GET', `/portal/admin/finance/export?${new URLSearchParams({ ...period, type: 'addon', processed_by: seller.row.id })}`)
+    const [header, ...lines] = file.text.replace(/^\uFEFF/, '').split('\r\n')
+    assert.equal(header!.split(',').at(-1), 'Recorded by')
+    const amount = header!.split(',').indexOf('Amount')
+    assert.deepEqual(lines.map(l => l.split(',')).filter(l => l[amount] === '37').map(l => l.at(-1)), [`Typist ${run}`], file.text)
   })
 
   test('FIN-157 a sale paid several ways names each who confirmed a PayNow part, and one nobody is known for names nobody', async () => {

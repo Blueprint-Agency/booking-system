@@ -31,7 +31,7 @@ export function PaymentMethodField<V extends string>({
       />
       {/* There before it has anything to say, so a screen reader says it when PayNow is picked. */}
       <p id={hint} role="status" className="text-xs text-muted empty:!mt-0">
-        {value === "paynow" && "Check the money has arrived first."}
+        {value === "paynow" && "PayNow: check the money has arrived first."}
       </p>
     </div>
   );

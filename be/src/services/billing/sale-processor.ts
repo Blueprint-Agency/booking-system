@@ -310,9 +310,27 @@ export async function saleDetails(tenantId: string, asked: SaleRef): Promise<Sal
       ),
     )
     .limit(1)
-  const recorder = (await paidByPaynowAtTheDesk(tenantId, sale.id)) ? (added?.name ?? (await addOnRecorder(tenantId, sale.id))) : null
-  const names = new Set([confirmed?.name, recorder].filter(name => name != null))
+  const confirmer = confirmed?.name ?? (await confirmerOnRecord(tenantId, sale.id))
+  const recorder = (await paidByPaynowAtTheDesk(tenantId, sale.id)) ? (added?.name ?? (await addOnRecorders(tenantId, [sale.id])).get(sale.id)) : null
+  const names = new Set([confirmer, recorder].filter(name => name != null))
   return { addedBy: added?.name ?? null, paynowConfirmedBy: [...names].join(', ') || null }
+}
+
+/** Who confirmed a sale whose confirmation was undone since: that moved its PayNow Payment to another Purchase, and the audit log still names them. */
+async function confirmerOnRecord(tenantId: string, purchaseId: string): Promise<string | undefined> {
+  const [entry] = await db
+    .select({ name: staffUsers.name })
+    .from(auditLog)
+    .innerJoin(staffUsers, and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, auditLog.actorStaffId)))
+    .where(
+      and(
+        eq(auditLog.tenantId, tenantId),
+        eq(auditLog.action, 'paynow_payment_confirmed'),
+        sql`${auditLog.payload}->>'purchaseId' = ${purchaseId}`,
+      ),
+    )
+    .limit(1)
+  return entry?.name
 }
 
 /** Whether staff recorded any of a sale's payments as PayNow they had taken. Given back since, it was taken first. */
@@ -334,13 +352,14 @@ async function paidByPaynowAtTheDesk(tenantId: string, purchaseId: string): Prom
 }
 
 /**
- * Who recorded an Add-On staff sold before that left an audit entry of its own:
- * the plan's history names them, written in the sale's own transaction and so at
+ * Who recorded each Add-On staff sold before that left an audit entry of its own,
+ * by Purchase, read for all of them at once: the plan's history names them, written in the sale's own transaction and so at
  * the same instant.
  */
-async function addOnRecorder(tenantId: string, purchaseId: string): Promise<string | null> {
-  const [row] = await db
-    .select({ name: staffUsers.name })
+export async function addOnRecorders(tenantId: string, purchaseIds: readonly string[]): Promise<Map<string, string>> {
+  if (purchaseIds.length === 0) return new Map()
+  const rows = await db
+    .select({ id: purchases.id, name: staffUsers.name })
     .from(purchases)
     .innerJoin(
       manualAdjustments,
@@ -352,9 +371,8 @@ async function addOnRecorder(tenantId: string, purchaseId: string): Promise<stri
       ),
     )
     .innerJoin(staffUsers, and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, manualAdjustments.actedByStaffId)))
-    .where(and(eq(purchases.tenantId, tenantId), eq(purchases.id, purchaseId), eq(purchases.kind, 'cross_location_add_on')))
-    .limit(1)
-  return row?.name ?? null
+    .where(and(eq(purchases.tenantId, tenantId), anyOf(purchases.id, purchaseIds), eq(purchases.kind, 'cross_location_add_on')))
+  return new Map(rows.map(r => [r.id, r.name]))
 }
 
 export interface ProcessorChoice {

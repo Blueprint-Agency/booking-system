@@ -42,7 +42,7 @@ export function FilterBar({
           >
             {on > 0 ? `Filters (${on})` : "Filters"}
           </Button>
-          <div id={id} className={cn("w-full grid-cols-1 gap-2.5 min-[300px]:grid-cols-2 md:contents", open ? "grid" : "hidden")}>
+          <div id={id} className={cn("w-full grid-cols-1 gap-2.5 min-[300px]:grid-cols-2 md:contents", open ? "grid max-md:has-[.filter-wide]:flex max-md:has-[.filter-wide]:flex-wrap max-md:has-[.filter-wide]:*:grow max-md:has-[.filter-wide]:*:basis-2/5" : "hidden")}>
             {children}
           </div>
         </>
@@ -104,11 +104,12 @@ export function FilterSelect({
       options={options}
       typeToPick={false}
       search={search}
-      className="md:w-auto"
+      // What it says is longer than half a phone: it has a row to itself, and whoever that leaves alone widens too.
+      className={cn("md:w-auto", said && "filter-wide max-md:basis-full!")}
       triggerClassName={on ? "border-accent bg-accent/5 text-accent" : undefined}
       triggerContent={
-        // Words made for this button are short, and say what the list does not: whole, on a second line if need be.
-        <span className={cn("block", said ? "break-words" : "truncate md:max-w-44", on ? "font-semibold text-accent" : "font-medium text-ink")}>
+        // Words made for this button say what the list does not, so they are not cut to the width of a name.
+        <span className={cn("block truncate", !said && "md:max-w-44", on ? "font-semibold text-accent" : "font-medium text-ink")}>
           {said ?? option?.label ?? label}
         </span>
       }
