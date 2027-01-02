@@ -123,13 +123,13 @@ describe('Add member’s search for a class', { skip: integrationTestsEnabled ? 
   })
 
   /** A package paid for through the provider, its payment in the state given. */
-  async function paidFor(at: Studio, clientId: string, payment: Row): Promise<string> {
+  async function paidFor(at: Studio, clientId: string, payment: Row, status = 'paid', over: Row = {}): Promise<string> {
     const purchaseId = await make('purchases', at, {
       client_id: clientId,
       kind: 'class_package',
       total_sgd: '100.00',
       amount_paid_sgd: '100.00',
-      status: 'paid',
+      status,
     })
     await fixtures.insertRow('stripe_payments', at.id, {
       payment_intent_id: `pi_${randomUUID()}`,
@@ -140,8 +140,21 @@ describe('Add member’s search for a class', { skip: integrationTestsEnabled ? 
       status: 'succeeded',
       ...payment,
     })
-    return holds(at, clientId, { purchase_id: purchaseId })
+    return holds(at, clientId, { purchase_id: purchaseId, ...over })
   }
+
+  /** What a pack bought two months ago that expired yesterday looks like, once swept. */
+  const expired = (): Row => ({
+    purchased_at: new Date(Date.now() - 60 * DAY).toISOString(),
+    expires_at: new Date(Date.now() - DAY).toISOString(),
+    active: false,
+  })
+  const pastClass = (at: Studio, over: Row = {}) =>
+    addClass(at, {
+      starts_at: new Date(Date.now() - 20 * DAY).toISOString(),
+      ends_at: new Date(Date.now() - 20 * DAY + HOUR).toISOString(),
+      ...over,
+    })
 
   // Each class takes two hours of its own, from three days out.
   let slots = 0
@@ -228,16 +241,67 @@ describe('Add member’s search for a class', { skip: integrationTestsEnabled ? 
       },
     },
     {
-      name: 'a pack that has ended, and a class from while it ran',
+      name: 'a pack that has expired, and a class from while it ran',
+      reason: null,
+      set: async id => {
+        await holds(one, id, expired())
+        return pastClass(one)
+      },
+    },
+    {
+      name: 'a pack that had expired before a past class',
       reason: 'no_package',
       refusal: 'insufficient_credits',
       set: async id => {
-        await holds(one, id, { expires_at: new Date(Date.now() - DAY).toISOString() })
-        return addClass(one, {
-          starts_at: new Date(Date.now() - 20 * DAY).toISOString(),
-          ends_at: new Date(Date.now() - 20 * DAY + HOUR).toISOString(),
-        })
+        await holds(one, id, { ...expired(), expires_at: new Date(Date.now() - 21 * DAY).toISOString() })
+        return pastClass(one)
       },
+    },
+    {
+      name: 'a pack bought after a past class and expired already',
+      reason: 'no_package',
+      refusal: 'insufficient_credits',
+      set: async id => {
+        await holds(one, id, { ...expired(), purchased_at: new Date(Date.now() - 10 * DAY).toISOString() })
+        return pastClass(one)
+      },
+    },
+    {
+      name: 'an expired pack and a class still to come',
+      reason: 'no_package',
+      refusal: 'insufficient_credits',
+      set: async id => (await holds(one, id, expired()), addClass(one)),
+    },
+    {
+      name: 'an expired pack with nothing left, and a past class',
+      reason: 'no_package',
+      refusal: 'insufficient_credits',
+      set: async id => (await holds(one, id, { ...expired(), credits_or_sessions_remaining: 0 }), pastClass(one)),
+    },
+    {
+      name: 'an expired pack with too few credits for a past class',
+      reason: 'insufficient_credits',
+      set: async id => (
+        await holds(one, id, { ...expired(), credits_or_sessions_remaining: 1 }), pastClass(one, { credit_cost: 2 })
+      ),
+    },
+    {
+      name: 'an expired pack that was refunded, and a past class',
+      reason: 'no_package',
+      refusal: 'insufficient_credits',
+      set: async id => (await paidFor(one, id, { status: 'refunded' }, 'refunded', expired()), pastClass(one)),
+    },
+    {
+      name: 'an expired pack being refunded, and a past class',
+      reason: 'package_refund_in_progress',
+      set: async id => (
+        await paidFor(one, id, { refund_requested_at: new Date().toISOString() }, 'paid', expired()), pastClass(one)
+      ),
+    },
+    {
+      name: 'an expired pack whose payment is disputed, and a past class',
+      reason: 'package_payment_disputed',
+      set: async id => (await paidFor(one, id, { dispute_status: 'needs_response' }, 'paid', expired()), pastClass(one)),
     },
     { name: 'nothing', reason: 'no_package', refusal: 'insufficient_credits', set: () => addClass(one) },
     {
@@ -312,6 +376,22 @@ describe('Add member’s search for a class', { skip: integrationTestsEnabled ? 
       }
     })
   }
+
+  test('BKG-63 for a past class a package still in use is shown before one that expired since, which can be picked', async () => {
+    const name = `Since${run}`
+    const clientId = await member(one, name)
+    const over = await holds(one, clientId, expired())
+    const live = await holds(one, clientId)
+    const classId = await pastClass(one)
+
+    const [row] = (await found(one, classId, name)).members
+    assert.deepEqual([row!.package.id, row!.eligible_packages], [live, 2])
+    for (const [who, surface] of [[one.admin, 'admin'], [one.coach, 'instructor']] as const) {
+      const { body } = await call(who, `${surface}/schedule/classes/${classId}/packages?client_id=${clientId}`)
+      assert.equal(body.default_client_package_id, live)
+      assert.deepEqual(body.packages.map((p: Row) => [p.id, p.eligible]), [[live, true], [over, true]])
+    }
+  })
 
   test('BKG-63 of several packages that can pay, the one shown is the one that pays, and the others are counted', async () => {
     const name = `Several${run}`

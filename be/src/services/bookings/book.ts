@@ -16,18 +16,19 @@
  * client's package rows are locked too so a double-click can't double-debit —
  * and so a Dormant package has exactly one writer at Activation.
  */
-import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import { afterCommit, db } from '../../db'
 import { classes } from '../../db/schema/schedule'
 import { bookings, waitlistEntries } from '../../db/schema/bookings'
 import { clients } from '../../db/schema/identity'
+import { purchases } from '../../db/schema/ledger'
 import { classPackages, clientPackages } from '../../db/schema/packages'
 import { classTypes, locations } from '../../db/schema/catalog'
 import type { BookingSeat } from '../../db/enums'
 import { generateBookingCodes } from './qr'
 import { countSeats, SEAT_HOLDING_STATES, seatFor, type SeatRole } from './seats'
 import type { Tx } from '../schedule/roster'
-import { debitCredits, withPackageHolds } from '../packages/ledger'
+import { debitCredits, lockPackages, withPackageHolds } from '../packages/ledger'
 import { activatePackage, sweepExpired } from '../packages/activation'
 import { isActivated, isDormant } from '../packages/validity'
 import {
@@ -111,8 +112,10 @@ export interface StaffBookClassInput {
  * the member's booking, unchanged.
  *
  * Unlike a member, staff may still add someone once the class has started or
- * ended. The package is judged, and a Dormant one Activated, as of now and not
- * as of the class; the member is not checked in by it and is sent no email.
+ * ended. Then a package that was valid at the class's start may pay though it
+ * has expired since, after every one still in use; a Dormant one is Activated as
+ * of now and not as of the class. The member is not checked in by it and is sent
+ * no email.
  */
 export async function staffBookClass(
   tenantId: string,
@@ -184,6 +187,7 @@ async function bookIntoClass(
       clientPackageId: input.clientPackageId ?? null,
       // A member is never let through a clash; staff only once they were warned.
       allowClash: input.role !== 'member' && (input.allowClash ?? false),
+      expiredSincePays: started && input.role !== 'member',
       now,
       by: input.role === 'member' ? 'member' : { staffId: input.actorStaffId! },
     })
@@ -500,6 +504,15 @@ export function serializePaidWith(p: PaidWith | null) {
   return p && { client_package_id: p.id, name: p.name, kind: p.kind }
 }
 
+interface CandidateOptions {
+  lock?: boolean
+  /**
+   * Also read the packages that were valid at this instant and have expired by
+   * `now`, which the ledger has switched off. Never a Voided one.
+   */
+  expiredSince?: { startsAt: Date; now: Date }
+}
+
 /**
  * The member's packages that could pay for a class, as selection reads them,
  * with the catalogue name the Book sheet and staff are shown. Pass `lock` when
@@ -510,7 +523,7 @@ export function candidatePackages(
   reader: Tx | typeof db,
   tenantId: string,
   clientId: string,
-  opts: { lock?: boolean } = {},
+  opts: CandidateOptions = {},
 ) {
   return candidatePackagesOf(reader, tenantId, [clientId], opts)
 }
@@ -520,8 +533,12 @@ async function candidatePackagesOf(
   reader: Tx | typeof db,
   tenantId: string,
   clientIds: readonly string[],
-  opts: { lock?: boolean } = {},
+  opts: CandidateOptions = {},
 ) {
+  const since = opts.expiredSince
+  // Held in a statement of its own first: one that waited for a row would still
+  // read its Purchase as it stood before, and miss a Void made meanwhile.
+  if (since && opts.lock) await lockPackages(reader as Tx, tenantId, { clientIds })
   const query = reader
     .select({
       id: clientPackages.id,
@@ -542,13 +559,22 @@ async function candidatePackagesOf(
     })
     .from(clientPackages)
     .leftJoin(classPackages, eq(classPackages.id, clientPackages.sourceClassPackageId))
+    .leftJoin(purchases, and(eq(purchases.tenantId, clientPackages.tenantId), eq(purchases.id, clientPackages.purchaseId)))
     .where(
       and(
         // The credit-isolation rule, at the one place credits are chosen to be
         // spent: a plan sold by another studio is not a candidate here.
         eq(clientPackages.tenantId, tenantId),
         inArray(clientPackages.clientId, [...clientIds]),
-        eq(clientPackages.active, true),
+        or(
+          eq(clientPackages.active, true),
+          since &&
+            and(
+              lte(clientPackages.expiresAt, since.now),
+              gte(clientPackages.expiresAt, since.startsAt),
+              sql`${purchases.status} is distinct from 'refunded'`,
+            ),
+        ),
       ),
     )
   // Postgres refuses to lock the nullable side of the outer join.
@@ -602,6 +628,8 @@ export async function payAndBook(
     classPass?: { reservationId: string }
     /** Staff were shown the member's clash and booked anyway. */
     allowClash?: boolean
+    /** Staff are adding to a class that has started: a package expired since may pay. */
+    expiredSincePays?: boolean
     now: Date
     /** Who booked, for the Credit movement and the Status history: a staff member's id, or no one (the member, or a waitlist promotion). */
     by: { staffId: string } | 'member' | 'system'
@@ -652,7 +680,10 @@ export async function payAndBook(
   // `active`. Sweep the member's own rows first so the rows read below are the
   // ones the cron would leave — the same flip it does, a day early.
   await sweepExpired(tx, tenantId, clientId, now)
-  const pkgs = await candidatePackages(tx, tenantId, clientId, { lock: true })
+  const pkgs = await candidatePackages(tx, tenantId, clientId, {
+    lock: true,
+    expiredSince: input.expiredSincePays ? { startsAt: cls.startsAt, now } : undefined,
+  })
 
   const choice = selectPackage({
     packages: pkgs,
@@ -662,6 +693,7 @@ export async function payAndBook(
     classEntityId: cls.entityId,
     rule: await readClassRule(tx, tenantId, cls),
     clientPackageId: input.clientPackageId,
+    expiredSincePays: input.expiredSincePays,
     now,
   })
   if (!choice.ok) {
@@ -739,10 +771,11 @@ export interface MemberPackageForClass {
   id: string
   name: string
   kind: CandidateKind
-  /** Activated: its clock is running. False means Dormant. */
+  /** Started. False means Dormant. */
   running: boolean
   /** Credits left; null on an Unlimited Plan. */
   remaining: number | null
+  /** Past only on a package that has expired since a class staff are adding to. */
   expiresAt: Date | null
   /** Dormant only: the end date picking it for this class would stamp. */
   activationEndIfPicked: Date | null
@@ -765,7 +798,7 @@ export async function memberPackagesForClass(
 ): Promise<MemberPackagesForClass | null> {
   const cls = await readBookableClass(tenantId, classId)
   if (!cls) return null
-  return classifyForClass(tenantId, clientId, cls)
+  return (await classifyMembersForClass(tenantId, [clientId], cls, { expiredSincePays: false }, clockNow())).get(clientId)!
 }
 
 /**
@@ -781,7 +814,7 @@ export async function staffPackagesForClass(
   if (!cls) throw new NotFoundError('class_not_found')
   assertStaffReaches(cls, input.role, input.actorStaffId)
   await assertStudioMember(db, tenantId, input.clientId)
-  return classifyForClass(tenantId, input.clientId, cls)
+  return (await classifyMembersForStaff(tenantId, [input.clientId], cls)).get(input.clientId)!
 }
 
 export interface MemberPackagesForClass {
@@ -819,18 +852,30 @@ export async function readBookableClass(tenantId: string, classId: string) {
   return cls && cls.lifecycle === 'active' ? cls : null
 }
 
-async function classifyForClass(tenantId: string, clientId: string, cls: BookableClass): Promise<MemberPackagesForClass> {
-  return (await classifyMembersForClass(tenantId, [clientId], cls)).get(clientId)!
-}
-
-/** The same read for several members at once, in as many queries as for one. Every id given has an answer. */
-export async function classifyMembersForClass(
+/**
+ * What staff adding each member would be paid by: on a class that has started,
+ * a package expired since as well, as `staffBookClass` takes it.
+ */
+export function classifyMembersForStaff(
   tenantId: string,
   clientIds: readonly string[],
   cls: BookableClass,
 ): Promise<Map<string, MemberPackagesForClass>> {
   const now = clockNow()
-  const pkgs = await candidatePackagesOf(db, tenantId, clientIds)
+  return classifyMembersForClass(tenantId, clientIds, cls, { expiredSincePays: cls.startsAt <= now }, now)
+}
+
+/** The same read for several members at once, in as many queries as for one. Every id given has an answer. */
+async function classifyMembersForClass(
+  tenantId: string,
+  clientIds: readonly string[],
+  cls: BookableClass,
+  { expiredSincePays }: { expiredSincePays: boolean },
+  now: Date,
+): Promise<Map<string, MemberPackagesForClass>> {
+  const pkgs = await candidatePackagesOf(db, tenantId, clientIds, {
+    expiredSince: expiredSincePays ? { startsAt: cls.startsAt, now } : undefined,
+  })
   const locationIds = [...new Set(pkgs.flatMap(p => (p.locationId ? [p.locationId] : [])))]
   const locationNames = new Map(
     locationIds.length === 0
@@ -852,6 +897,7 @@ export async function classifyMembersForClass(
       creditCost: cls.creditCost,
       classEntityId: cls.entityId,
       rule,
+      expiredSincePays,
       now,
     })
     const packages = classified.map(({ pkg, running, reason, activateUntil }) => {

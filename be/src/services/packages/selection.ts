@@ -20,6 +20,10 @@
  * the class does not accept is Ineligible with `not_accepted`, whatever else is
  * true of it (be/CONTEXT.md § Package rule).
  *
+ * Staff adding a member to a class that has already started may also be paid by a
+ * package that has **expired since**: one held and still valid when the class
+ * started (`expiredSince`). Every live package comes before it.
+ *
  * Pure on purpose. `bookings/book.ts` loads and locks the rows, calls in, and
  * translates the refusal into a typed error; nothing here touches the database.
  */
@@ -96,6 +100,11 @@ interface ClassifyInput {
   classEntityId: string | null
   /** The class's Package rule — `ACCEPTS_ALL` for a class that has none. */
   rule: PackageRule
+  /**
+   * Staff are adding to a class that has started: a package that has expired
+   * since may pay too. Left out everywhere else.
+   */
+  expiredSincePays?: boolean
   now: Date
 }
 
@@ -195,12 +204,30 @@ export function defaultOrder(a: CandidatePackage, b: CandidatePackage): number {
   return a.purchasedAt.getTime() - b.purchasedAt.getTime()
 }
 
+/** Packages still in use first, in default order, then those whose end date has passed. */
+export function listOrder(now: Date) {
+  const over = (p: CandidatePackage) => Number(!isDormant(p) && !isActivated(p, now))
+  return (a: CandidatePackage, b: CandidatePackage) => over(a) - over(b) || defaultOrder(a, b)
+}
+
+/**
+ * Held and still valid when the class started, and its end date has passed
+ * since. One bought after the class and already over was never valid for it.
+ */
+export function expiredSince(
+  p: Pick<CandidatePackage, 'expiresAt' | 'purchasedAt'>,
+  classStartsAt: Date,
+  now: Date,
+): boolean {
+  return p.expiresAt !== null && p.expiresAt <= now && p.expiresAt >= classStartsAt && p.purchasedAt <= classStartsAt
+}
+
 /**
  * Every live class package the member holds, read against one class, in default
  * order. What the Book sheet lists, and what `selectPackage` chooses from.
  */
 export function classifyPackages(input: ClassifyInput): ClassifiedPackage[] {
-  const { packages, classEntityId, now } = input
+  const { packages, classEntityId, classStartsAt, expiredSincePays, now } = input
 
   // PT packages pay for private sessions, never classes — a different Family.
   // A package spent to zero has ended as surely as an expired one: the ledger
@@ -215,19 +242,20 @@ export function classifyPackages(input: ClassifyInput): ClassifiedPackage[] {
     p =>
       p.kind !== 'pt' &&
       entitiesMatch(p.entityId, classEntityId) &&
-      (isDormant(p) || isActivated(p, now)) &&
+      (isDormant(p) || isActivated(p, now) || (expiredSincePays === true && expiredSince(p, classStartsAt, now))) &&
       (!isCreditKind(p) || (p.creditsOrSessionsRemaining ?? 0) > 0),
   )
 
-  return [...live].sort(defaultOrder).map(p => readAgainstClass(p, input))
+  return [...live].sort(listOrder(now)).map(p => readAgainstClass(p, input))
 }
 
 /**
  * One package read against one class: the rule itself, apart from which
- * packages it is asked of. `classifyPackages` asks it of the live ones. A
- * Package change (`bookings/package-change-rules.ts`) asks it of a package that
- * has ended since the class too: it paid on the day if it was valid then, which
- * is what the expiry test reads.
+ * packages it is asked of. `classifyPackages` asks it of the live ones, and for
+ * staff adding to a class that has started, of those expired since. A Package
+ * change (`bookings/package-change-rules.ts`) asks it of every one held. An
+ * ended one paid on the day if it was valid then, which is what the expiry test
+ * reads.
  */
 export function readAgainstClass(p: CandidatePackage, cls: Omit<ClassifyInput, 'packages'>): ClassifiedPackage {
   const { classLocationId, classStartsAt, creditCost, rule, now } = cls

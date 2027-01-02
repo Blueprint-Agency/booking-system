@@ -12,6 +12,7 @@
 import type { Api } from "./api";
 import type { PackageRefusal, StaffMemberPackage, StaffRole } from "./class-seats";
 import { formatDate } from "./formatters";
+import { expiredText } from "./package-change";
 import type { RosterLine } from "./roster-package";
 
 /** Why nothing the member holds can pay, or that they hold nothing. */
@@ -107,17 +108,19 @@ const CANNOT_PAY: Record<CannotPay, string> = {
   insufficient_credits: "Not enough credits",
 };
 
-/** "10 Class Pack · 6 credits left", and how many others could pay. */
-function payerWords(p: StaffMemberPackage, eligible: number, timezone: string): string {
+/** "10 Class Pack · 6 credits left", that it has expired since the class, and how many others could pay. */
+function payerWords(p: StaffMemberPackage, eligible: number, timezone: string, now: Date): string {
+  const expired = expiredText(timezone, p, now);
   const left =
     p.remaining !== null
       ? `${p.remaining} ${p.remaining === 1 ? "credit" : "credits"} left`
-      : p.expires_at
+      : p.expires_at && !expired
         ? `until ${formatDate(timezone, p.expires_at, "d MMM yyyy")}`
         : null;
   return [
     p.name,
     left,
+    expired,
     p.running ? null : "not started, adding starts it today",
     eligible > 1 ? `+${eligible - 1} more` : null,
   ]
@@ -141,7 +144,7 @@ export interface MemberRow {
   matchedBy: "Matched by email" | "Matched by phone number" | null;
 }
 
-export function memberRow(m: ClassMemberMatch, timezone: string): MemberRow {
+export function memberRow(m: ClassMemberMatch, timezone: string, now: Date = new Date()): MemberRow {
   const matchedBy =
     m.matched_by === "email"
       ? "Matched by email"
@@ -155,7 +158,7 @@ export function memberRow(m: ClassMemberMatch, timezone: string): MemberRow {
   if (m.package) {
     return {
       action: { kind: "add" },
-      line: { text: payerWords(m.package, m.eligible_packages, timezone), warn: false },
+      line: { text: payerWords(m.package, m.eligible_packages, timezone, now), warn: false },
       matchedBy,
     };
   }

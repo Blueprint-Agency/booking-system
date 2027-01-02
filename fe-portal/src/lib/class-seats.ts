@@ -11,6 +11,7 @@ import { permissionRefusal } from "@/lib/access-refusal";
 import { ApiError, type Api } from "@/lib/api";
 import { NOT_ACCEPTED_COPY } from "@/lib/package-rule";
 import { formatDate } from "@/lib/formatters";
+import { expiredText } from "@/lib/package-change";
 import type { SelectMenuOption } from "@/lib/select-menu";
 import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 
@@ -183,8 +184,10 @@ export interface PackageOption {
   label: string;
   /** Ineligible: shown, greyed, not choosable. */
   disabled: boolean;
-  /** Why it can't pay, or when a Dormant one would run until; null otherwise. */
+  /** Why it can't pay, when a Dormant one would run until, or when it expired; null otherwise. */
   note: string | null;
+  /** It can pay though it has expired since the class: the list says so too. */
+  expired?: boolean;
 }
 
 export interface PackagePick {
@@ -198,7 +201,7 @@ export const payingPackageOptions = (packages: readonly PackageOption[]): Select
     value: p.id,
     label: p.label,
     disabled: p.disabled,
-    detail: (p.disabled && p.note) || undefined,
+    detail: ((p.disabled || p.expired) && p.note) || undefined,
   }));
 
 /** Why a greyed package can't pay, under its name in the select. */
@@ -228,21 +231,25 @@ function optionLabel(p: StaffMemberPackage): string {
  * the server says why nothing can. Ineligible packages stay in the list,
  * greyed with their reason, so staff can tell the member why.
  */
-export function packagePick(res: StaffMemberPackages, timezone: string): PackagePick | null {
+export function packagePick(res: StaffMemberPackages, timezone: string, now: Date = new Date()): PackagePick | null {
   const eligible = res.packages.filter((p) => p.eligible);
   if (eligible.length < 2) return null;
   return {
     defaultId: res.default_client_package_id ?? eligible[0]!.id,
-    options: res.packages.map((p) => ({
-      id: p.id,
-      label: optionLabel(p),
-      disabled: !p.eligible,
-      note: !p.eligible
-        ? refusalNote(p)
-        : p.activation_end_if_picked
-          ? `Starts today, runs until ${formatDate(timezone, p.activation_end_if_picked, "d MMM yyyy")}`
-          : null,
-    })),
+    options: res.packages.map((p) => {
+      const expired = p.eligible ? expiredText(timezone, p, now) : null;
+      return {
+        id: p.id,
+        label: optionLabel(p),
+        disabled: !p.eligible,
+        note: !p.eligible
+          ? refusalNote(p)
+          : p.activation_end_if_picked
+            ? `Starts today, runs until ${formatDate(timezone, p.activation_end_if_picked, "d MMM yyyy")}`
+            : expired,
+        expired: expired !== null,
+      };
+    }),
   };
 }
 
@@ -338,7 +345,7 @@ export function staffRefusalCopy(code: string | undefined): string | undefined {
  * as well is `staffBookingPrompt` in `./class-waitlist`.
  *
  * `started`: the class is running or over, so there is no waitlist to fall back
- * on, and a package is judged as it stands today, not as it stood at the class.
+ * on, and a package that has expired since may pay, but not one that had ended by then.
  */
 export function staffBookingRefusal(
   err: unknown,
@@ -365,7 +372,7 @@ export function staffBookingRefusal(
   if (started && code === "insufficient_credits") {
     return {
       kind: "error",
-      message: "This member has no package today that can pay for this class. One that has already ended can't be used.",
+      message: "This member has no package that can pay for this class. One that had expired before the class can't be used.",
     };
   }
   return { kind: "error", message: refusalReason(err) ?? `Couldn't add the member (HTTP ${err.status}).` };
