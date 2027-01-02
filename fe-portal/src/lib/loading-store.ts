@@ -19,6 +19,11 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
+/** The same outside React: `listener` is told of every change until `unsubscribe` is called. */
+export function onLoadingChange(listener: () => void): { unsubscribe: () => void; loading: () => boolean } {
+  return { unsubscribe: subscribe(listener), loading: () => holds > 0 };
+}
+
 /** Whether anything on the page is loading. */
 export function useAnythingLoading(): boolean {
   return useSyncExternalStore(

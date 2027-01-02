@@ -27,7 +27,7 @@ import { LocationFormDialog } from "@/components/locations/location-form-dialog"
 import { useLocationArchive } from "@/components/locations/use-location-archive";
 import { runsStudio } from "@/lib/staff-role";
 import { useRowBusy } from "@/lib/use-busy";
-import { useWorkspace } from "@/lib/workspace-context";
+import { useFullLocations, useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { Location } from "@/types";
@@ -43,6 +43,7 @@ export default function LocationsPage() {
     updateLocation,
     refresh,
   } = useWorkspace();
+  useFullLocations();
   const [editing, setEditing] = useState<Location | null>(null);
   const [creating, setCreating] = useState(false);
   const [view, setView] = useState<"active" | "archived">("active");

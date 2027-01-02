@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  ADDRESS_HEADER,
   ROOT_DOMAIN,
   TENANT_ID_HEADER,
   TENANT_SLUG_HEADER,
@@ -103,6 +104,8 @@ export default async function proxy(req: NextRequest) {
   // Every page the portal renders goes out with a policy naming its own nonce. A
   // path the matcher below skips gets the enforced policy alone.
   const policy = requestPolicy(headers);
+  // For the reads the document sends ahead (`app/layout.tsx`); over anything the caller sent.
+  headers.set(ADDRESS_HEADER, req.nextUrl.pathname + req.nextUrl.search);
   const res = NextResponse.next({ request: { headers } });
   res.headers.set(REPORT_ONLY_HEADER, policy);
   return res;

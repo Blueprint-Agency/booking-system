@@ -9,6 +9,12 @@
 /** How long the pointer or finger rests on a link before its page is fetched, so crossing a timetable or scrolling a list fetches nothing. */
 export const INTENT_MS = 80;
 
+/** Whether this browser was asked to save data. One that cannot say (Safari, Firefox) is taken not to be. */
+export function savesData(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
+}
+
 export interface LinkIntent {
   /** The pointer came over the link, a finger went down on it, or it took focus. */
   arrive: () => void;

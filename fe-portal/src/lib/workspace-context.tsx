@@ -19,7 +19,8 @@ import { reportError } from "@/lib/report-error";
 import { knownPermissions, mayDo, type InstructorPermission } from "@/lib/instructor-permissions";
 import { runsStudio } from "@/lib/staff-role";
 import { sessionTenantRefusal } from "@/lib/session-tenant";
-import { getPortalToken, signOutPortal, takeMeAhead, usePortalSession } from "@/lib/portal-auth";
+import { STORAGE_KEY_LOC, STORAGE_KEY_SEVERAL, dropEarlyReads } from "@/lib/early-reads";
+import { getPortalToken, signOutPortal, usePortalSession } from "@/lib/portal-auth";
 import {
   assertLoadedInFull,
   confirmArchive,
@@ -37,7 +38,7 @@ import type { Location, StaffRole, StaffUser } from "@/types";
  * name was one studio's on all of them. Renaming drops whatever location a
  * browser had remembered, which the picker re-asks for on the next visit.
  */
-export const STORAGE_KEY_LOC = "rt.activeLocationId";
+export { STORAGE_KEY_LOC };
 
 interface AuthMePayload {
   id: string;
@@ -83,14 +84,18 @@ interface WorkspaceContextValue {
   may: (key: InstructorPermission) => boolean;
   /**
    * What the workspace switcher and read-only screens list: the full list once
-   * it has loaded, the staff payload's short list (names, no phone or Maps link)
-   * until then. Never edit a location from this; use `manageableLocations`.
+   * it has loaded, the staff payload's short list (active ones only; names, no
+   * phone or Maps link) until then. Never edit a location from this; use
+   * `manageableLocations`. A screen that names archived ones asks for the full
+   * list with `useFullLocations`.
    */
   locations: Location[];
-  /** Every location, archived included, from the full read: empty unless it has loaded. */
+  /** Every location, archived included, from the full read: empty unless it has loaded. Only for a screen with `useFullLocations`. */
   manageableLocations: Location[];
   /** Whether the full list has loaded; edit, archive and restore wait for "loaded". */
   locationsStatus: FullListStatus;
+  /** What `useFullLocations` calls. */
+  openFullLocations: () => void;
   /** Reads the full list again after it failed. */
   retryLocations: () => Promise<void>;
   accessibleLocations: Location[];
@@ -160,11 +165,14 @@ export function WorkspaceProvider({
   );
   // Which read of the full list may still land (see `latestRead`).
   const fullReads = useRef(latestRead());
+  // Whether a screen has asked for the full list: none is read before one does.
+  const fullWanted = useRef(false);
   // Forgets the full list: rows gone, status back to loading (a read is due, so
   // neither "loaded" over no rows nor an old failure stays), and any read still
   // in flight cancelled so it cannot land on the next session.
   const resetFullLocations = useCallback(() => {
     fullReads.current.cancel();
+    fullWanted.current = false;
     setFullLocations(null);
     setFullStatus("loading");
   }, []);
@@ -210,8 +218,8 @@ export function WorkspaceProvider({
     setLoading(true);
     setMeFailed(false);
     try {
-      // The first load's was sent before the page was up; every later one is asked for here.
-      const me = await (takeMeAhead<AuthMePayload>() ?? api.get<AuthMePayload>("/portal/auth/me"));
+      // The first load's is already on its way (`early-reads.ts`); every later one is asked for here.
+      const me = await api.get<AuthMePayload>("/portal/auth/me");
       const accessible = me.locations.map(l => ({
         id: l.id,
         name: l.name,
@@ -297,9 +305,10 @@ export function WorkspaceProvider({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoaded, isSignedIn, tenantRefusal, loadMe, router, resetFullLocations]);
 
-  // For a studio admin, additionally fetch ALL locations (incl. archived) so the
-  // Locations page + manage dialog can render archived rows.
-  const refreshAllLocations = useCallback(async () => {
+  // For a studio admin, ALL locations (incl. archived) with every field, for the
+  // few screens that need more than the staff payload's list (`useFullLocations`).
+  const refreshAllLocations = useCallback(async ({ quietly = false } = {}) => {
+    fullWanted.current = true;
     if (!api || !currentStaff || !runsStudio(currentStaff.role)) return;
     // Reads can overlap (a mutation refreshes while a Retry is in flight): only
     // the latest one lands, success or failure.
@@ -316,14 +325,23 @@ export function WorkspaceProvider({
       if (!fullReads.current.isCurrent(read)) return;
       // Still reported. The short list keeps the switcher working, but it is
       // not the full list: edit, archive and restore wait for a read that works.
-      setFullStatus("failed");
+      setFullStatus(was => (quietly && was === "loaded" ? was : "failed"));
       reportError(err, { scope: "workspace-all-locations" });
     }
   }, [api, currentStaff]);
 
+  // Read again with the staff member (`refresh`), once any screen has asked for it.
   useEffect(() => {
-    void refreshAllLocations();
+    if (fullWanted.current) void refreshAllLocations();
   }, [refreshAllLocations]);
+
+  // A screen that needs the full list has opened: one already held stays up
+  // while it is read again.
+  const latestRefresh = useRef(refreshAllLocations);
+  useEffect(() => {
+    latestRefresh.current = refreshAllLocations;
+  });
+  const openFullLocations = useCallback(() => void latestRefresh.current({ quietly: true }), []);
 
   const retryLocations = useCallback(async () => {
     setFullStatus("loading");
@@ -357,10 +375,15 @@ export function WorkspaceProvider({
       const next = keep(window.localStorage.getItem(STORAGE_KEY_LOC));
       if (next) window.localStorage.setItem(STORAGE_KEY_LOC, next);
       else window.localStorage.removeItem(STORAGE_KEY_LOC);
+      if (accessibleLocations.length > 0) {
+        window.localStorage.setItem(STORAGE_KEY_SEVERAL, accessibleLocations.length > 1 ? "1" : "0");
+      }
     }
   }, [loading, accessibleLocations, activeLocationId]);
 
   const setActiveLocationId = useCallback((id: string) => {
+    // What is on its way was asked for at the location just left.
+    dropEarlyReads();
     setActiveLocationIdState(id);
     if (typeof window !== "undefined") {
       window.localStorage.setItem(STORAGE_KEY_LOC, id);
@@ -471,6 +494,7 @@ export function WorkspaceProvider({
       locations,
       manageableLocations,
       locationsStatus,
+      openFullLocations,
       retryLocations,
       accessibleLocations,
       activeLocation,
@@ -496,6 +520,7 @@ export function WorkspaceProvider({
       locations,
       manageableLocations,
       locationsStatus,
+      openFullLocations,
       retryLocations,
       accessibleLocations,
       activeLocation,
@@ -531,6 +556,15 @@ export function WorkspaceProvider({
       {children}
     </WorkspaceContext.Provider>
   );
+}
+
+/**
+ * For a screen that lists, edits or names archived locations: has the full list
+ * read as it opens. Nothing else does, so the other pages are spared the request.
+ */
+export function useFullLocations(): void {
+  const { openFullLocations } = useWorkspace();
+  useEffect(() => openFullLocations(), [openFullLocations]);
 }
 
 export function useWorkspace() {

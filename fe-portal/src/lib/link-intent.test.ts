@@ -1,6 +1,22 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
-import { INTENT_MS, linkIntent } from "./link-intent";
+import { INTENT_MS, linkIntent, savesData } from "./link-intent";
+
+test("a browser saves data only when it says so", (t) => {
+  const browser = (navigator: unknown) => t.mock.getter(globalThis, "navigator" as never, () => navigator as never);
+  const before = Object.getOwnPropertyDescriptor(globalThis, "navigator")!;
+  t.after(() => Object.defineProperty(globalThis, "navigator", before));
+  for (const [navigator, saves] of [
+    [{ connection: { saveData: true } }, true],
+    [{ connection: { saveData: false } }, false],
+    [{}, false],
+    [undefined, false],
+  ] as const) {
+    const mocked = browser(navigator);
+    assert.equal(savesData(), saves);
+    mocked.mock.restore();
+  }
+});
 
 function watched() {
   mock.timers.enable({ apis: ["setTimeout"] });
