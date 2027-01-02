@@ -104,14 +104,11 @@ function Total({ label, sgd }: { label: string; sgd: number }) {
   );
 }
 
-const Group = ({ children }: { children: string }) => <h3 className="mb-0.5 mt-4 text-xs font-medium text-muted">{children}</h3>;
-
 function Revenue({ overview, onOpen }: { overview: FinanceOverview; onOpen: Open }) {
   const { totals, revenue_by_payment: paid } = overview;
   return (
     <section className={SECTION} aria-label="Revenue">
       <h2 className={TITLE}>Revenue</h2>
-      <Group>By what was sold</Group>
       {overview.sales_by_category
         .filter((c) => c.count > 0)
         .map((c) => (
