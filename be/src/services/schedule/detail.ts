@@ -483,7 +483,7 @@ export async function getPtSessionDetail(
     id: row.id,
     ptRequestId: row.ptRequestId,
     origin: row.origin ?? null,
-    cancellableAfterStart: mayBeCancelledAfterStart(row.origin, row.scheduledAt, row.startsAt),
+    cancellableAfterStart: mayBeCancelledAfterStart(row.scheduledAt, row.startsAt),
     lifecycle: row.lifecycle as PtSessionDetail['lifecycle'],
     startsAt: row.startsAt,
     endsAt: row.endsAt,

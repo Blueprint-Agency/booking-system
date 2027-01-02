@@ -17,11 +17,12 @@ export function startAlreadyPast(): BadRequestError {
 }
 
 /**
- * Whether staff put the session on, so an Admin may cancel it after its start: a
- * manual one, or a member's request scheduled when its start had already passed.
+ * Whether the session was recorded at or after its own start, manual or a
+ * member's request, so an Admin may still cancel it. One booked ahead and then
+ * held may not be.
  */
-export function mayBeCancelledAfterStart(origin: string | null, scheduledAt: Date | null, startsAt: Date): boolean {
-  return origin === 'portal' || (scheduledAt !== null && scheduledAt >= startsAt)
+export function mayBeCancelledAfterStart(scheduledAt: Date | null, startsAt: Date): boolean {
+  return scheduledAt !== null && scheduledAt >= startsAt
 }
 
 /**

@@ -214,6 +214,8 @@ export async function schedulePtRequest(
         lifecycle: 'active',
         scheduledAt: at,
         scheduledByStaffId: input.actorStaffId,
+        // Recorded after the fact: no check-in nag (bookings/check-in-nag.ts).
+        ...(input.endsAt <= at ? { checkinNagSentAt: at } : {}),
       })
       .returning({ id: ptSessions.id })
     const sessionId = session!.id
@@ -285,13 +287,16 @@ export async function schedulePtRequest(
       })
       .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, req.id)))
 
-    await recordSessionAssigned(
-      tenantId,
-      input.actorStaffId,
-      { kind: 'pt_session', id: sessionId },
-      { main: [input.instructorId] },
-      { tx },
-    )
+    // Nothing to tell them of one already over.
+    if (input.endsAt > at) {
+      await recordSessionAssigned(
+        tenantId,
+        input.actorStaffId,
+        { kind: 'pt_session', id: sessionId },
+        { main: [input.instructorId] },
+        { tx },
+      )
+    }
     return sessionId
   })
   if (!ptSessionId) return { ok: false, error: 'not_pending' }

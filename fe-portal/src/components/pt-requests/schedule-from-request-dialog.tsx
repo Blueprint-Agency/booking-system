@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button, chipStyles, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
-import { LATEST_DATE, todayIso } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE,todayIso } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
 import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -358,6 +358,7 @@ export function ScheduleFromRequestDialog({
             <Label>Date</Label>
             <Input
               type="date"
+              min={EARLIEST_DATE}
               max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}
