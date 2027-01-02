@@ -22,14 +22,14 @@
  * column), so a corporate package's Entity files its SALE and the sale's Refund
  * only.
  */
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import { entities } from '../../db/schema/catalog'
 import { clientPackages, classPackages, corporatePackages, ptPackages } from '../../db/schema/packages'
 import { corporateRequests } from '../../db/schema/schedule'
 import { purchases } from '../../db/schema/ledger'
 import { heldPackageEntityId } from '../catalog/entities'
-import type { MoneyEvent } from './events'
 
 /**
  * The rows filed under none, where a filter would name an Entity, the way
@@ -38,23 +38,16 @@ import type { MoneyEvent } from './events'
  */
 export const NO_ENTITY = 'none'
 
-/** Every Entity of the studio by id, archived ones too: history still names them. */
-async function entityNames(tenantId: string): Promise<Map<string, string>> {
+/**
+ * Every Entity of the studio by id, archived ones too: history still names them.
+ * Read once for all the events, rather than joined into each query.
+ */
+export async function entityNames(tenantId: string): Promise<Map<string, string>> {
   const rows = await db
     .select({ id: entities.id, name: entities.name })
     .from(entities)
     .where(eq(entities.tenantId, tenantId))
   return new Map(rows.map(r => [r.id, r.name]))
-}
-
-/**
- * Names the Entity on every event that has one. Done once over the union, from
- * one read of the studio's Entities, rather than joined into each query.
- */
-export async function nameEntities(tenantId: string, events: MoneyEvent[]): Promise<MoneyEvent[]> {
-  if (!events.some(e => e.entityId != null)) return events
-  const names = await entityNames(tenantId)
-  return events.map(e => (e.entityId == null ? e : { ...e, entityName: names.get(e.entityId) ?? null }))
 }
 
 /**
@@ -77,11 +70,12 @@ export async function purchaseEntities(
   const byPurchase = new Map<string, string>()
   const byPlan = new Map<string, string>()
 
-  if (wantedPurchases.length > 0 || wantedPlans.length > 0) {
+  // A plan is only ever asked for beside a Purchase: with none, there is nothing to file.
+  if (wantedPurchases.length > 0) {
     // The plans: one is matched through its OWN Purchase, never only through a
     // payment's `client_package_id` — a standalone Add-On's payment points at a
     // plan whose own Purchase is a different sale (services/billing/refunds.ts).
-    const plans = await db
+    const plansRead = db
       .select({
         id: clientPackages.id,
         purchaseId: clientPackages.purchaseId,
@@ -96,51 +90,33 @@ export async function purchaseEntities(
       .where(
         and(
           eq(clientPackages.tenantId, tenantId),
-          wantedPurchases.length > 0 && wantedPlans.length > 0
-            ? sql`(${inArray(clientPackages.purchaseId, wantedPurchases)} or ${inArray(clientPackages.id, wantedPlans)})`
-            : wantedPurchases.length > 0
-              ? inArray(clientPackages.purchaseId, wantedPurchases)
-              : inArray(clientPackages.id, wantedPlans),
+          or(anyOf(clientPackages.purchaseId, wantedPurchases), anyOf(clientPackages.id, wantedPlans)),
         ),
       )
-    for (const p of plans) {
-      const entityId = p.entityId
-      if (entityId == null) continue
-      byPlan.set(p.id, entityId)
-      if (p.purchaseId != null && !byPurchase.has(p.purchaseId)) byPurchase.set(p.purchaseId, entityId)
-    }
-  }
 
-  if (wantedPurchases.length > 0) {
     // A corporate sale names its package itself, which outlives its member.
-    const corporate = await db
+    const corporateRead = db
       .select({ purchaseId: purchases.id, entityId: corporatePackages.entityId })
       .from(purchases)
       .innerJoin(
         corporatePackages,
         and(eq(corporatePackages.id, purchases.corporatePackageId), eq(corporatePackages.tenantId, tenantId)),
       )
-      .where(and(eq(purchases.tenantId, tenantId), inArray(purchases.id, wantedPurchases)))
-    for (const r of corporate) {
-      if (r.entityId != null && !byPurchase.has(r.purchaseId)) byPurchase.set(r.purchaseId, r.entityId)
-    }
+      .where(and(eq(purchases.tenantId, tenantId), anyOf(purchases.id, wantedPurchases)))
 
     // One restored from an archive that predates the column: the request names its Purchase ...
-    const requests = await db
+    const requestsRead = db
       .select({ purchaseId: corporateRequests.purchaseId, entityId: corporatePackages.entityId })
       .from(corporateRequests)
       .innerJoin(
         corporatePackages,
         and(eq(corporatePackages.id, corporateRequests.corporatePackageId), eq(corporatePackages.tenantId, tenantId)),
       )
-      .where(and(eq(corporateRequests.tenantId, tenantId), inArray(corporateRequests.purchaseId, wantedPurchases)))
-    for (const r of requests) {
-      if (r.purchaseId != null && r.entityId != null && !byPurchase.has(r.purchaseId)) byPurchase.set(r.purchaseId, r.entityId)
-    }
+      .where(and(eq(corporateRequests.tenantId, tenantId), anyOf(corporateRequests.purchaseId, wantedPurchases)))
 
     // ... or, on a request made before that link existed, only the Purchase's own
     // metadata does: checkout wrote the corporate package's id into it.
-    const legacy = await db
+    const legacyRead = db
       .select({ purchaseId: purchases.id, entityId: corporatePackages.entityId })
       .from(purchases)
       .innerJoin(
@@ -154,11 +130,15 @@ export async function purchaseEntities(
         and(
           eq(purchases.tenantId, tenantId),
           eq(purchases.kind, 'corporate_package'),
-          inArray(purchases.id, wantedPurchases),
+          anyOf(purchases.id, wantedPurchases),
         ),
       )
-    for (const r of legacy) {
-      if (r.entityId != null && !byPurchase.has(r.purchaseId)) byPurchase.set(r.purchaseId, r.entityId)
+
+    const [plans, corporate, requests, legacy] = await Promise.all([plansRead, corporateRead, requestsRead, legacyRead])
+    for (const p of plans) if (p.entityId != null) byPlan.set(p.id, p.entityId)
+    // The first to name one is believed: the plan, then the sale, then the request.
+    for (const r of [...plans, ...corporate, ...requests, ...legacy]) {
+      if (r.purchaseId != null && r.entityId != null && !byPurchase.has(r.purchaseId)) byPurchase.set(r.purchaseId, r.entityId)
     }
   }
 

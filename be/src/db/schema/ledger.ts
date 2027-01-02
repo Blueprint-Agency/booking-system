@@ -292,6 +292,12 @@ export const auditLog = pgTable(
     targetIdx: index('audit_log_target_idx').on(table.tenantId, table.targetTable, table.targetId, table.createdAt),
     actorIdx: index('audit_log_actor_idx').on(table.tenantId, table.actorStaffId, table.createdAt),
     actionIdx: index('audit_log_action_idx').on(table.tenantId, table.action, table.createdAt),
+    // Only the rows that changed an instructor's pay, for the mark Finance puts
+    // on them. Used because `editedPay` (services/payroll/history.ts) says
+    // exactly this in its own text: change the two together.
+    payChangeIdx: index('audit_log_pay_change_idx')
+      .on(table.tenantId, table.targetId)
+      .where(sql`${table.payload}->'detail'->'pay'->'from_sgd' is distinct from ${table.payload}->'detail'->'pay'->'to_sgd'`),
   }),
 )
 

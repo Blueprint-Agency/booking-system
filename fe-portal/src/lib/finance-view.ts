@@ -69,6 +69,16 @@ export function inPlace(shown: readonly FinanceRow[], now: readonly FinanceRow[]
   return [...stayed, ...fresh.values()];
 }
 
+/**
+ * The page of the list to show. A list is first read only as far as its opening
+ * pages: `held` of its `count` rows. A page past those stays the one asked for,
+ * and the last one there are rows for is shown until the rest are in.
+ */
+export function pageShown({ asked, pageSize, held, count }: { asked: number; pageSize: number; held: number; count: number }): number {
+  const last = held < count ? Math.floor(held / pageSize) : Math.ceil(count / pageSize);
+  return Math.min(asked, Math.max(1, last));
+}
+
 /** "Through Stripe", "Not through Stripe", or how much of each; null where nothing was paid. */
 export function paidThroughText(row: Pick<FinanceRow, "paid_through">): string | null {
   const cents = (side: "stripe" | "not_stripe") =>

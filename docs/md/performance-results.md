@@ -26,8 +26,8 @@ Typical response (p50), 8 requests at a time, or 2 where marked †. Six alterna
 | Super portal studios | 24 ms | 12 ms | 298 → 631 |
 | Public slug lookup | 3.6 ms | 3.5 ms | 2,049 → 2,138 |
 
-**Finance for a whole year is no faster** (1.6 s before, 1.7 s after, in an earlier run). It returns
-the whole period, 18 MB for a year; paging it is the fix.
+**Finance for a whole year was no faster** (1.6 s before, 1.7 s after, in an earlier run). It returned
+the whole period, 18 MB for a year. Fixed since: [Finance, January 2027](#finance-january-2027).
 
 What was slow, and what was done:
 
@@ -97,6 +97,49 @@ to the next week makes 2 instead of 66.
 **Slightly worse:** the slowest click response on next week, by about 56 ms, and blocking time on the
 Staff page and on the way from Schedule to Customers.
 
+## Finance, January 2027
+
+Old and new code in turns, on a Mac that other work kept busy, over an invented studio of a real one's
+size: 3,700 members, 12,300 classes, 5,000 private sessions, 96,000 bookings, 6,200 packages, and every
+kind of sale and Refund. "Opening Report" is what the page asks for first. 1,258 answers were compared
+with the old code's, byte for byte, and all are the same: every filter and order over a month, a quarter
+and a year, and some of them over 19 more periods. The first 100 rows were the top of the whole list,
+under the same figures, in all 972 compared.
+
+| Request | Queries | Pages read | Alone | On a new connection | Node's CPU | Sent |
+|---|---|---|---|---|---|---|
+| Summary, a month | 43 → 25 | 17,964 → 13,540 | 67 → 42 ms | 129 → 83 ms | 33 → 24 ms | 4 KB |
+| Summary, a year | 43 → 25 | 60,316 → 53,301 | 323 → 228 ms | 342 → 261 ms | 287 → 249 ms | 1 KB |
+| Opening Report, a month | 45 → 43 | 21,612 → 17,696 | 190 → 126 ms | 227 → 217 ms | 93 → 52 ms | 214 → 11 KB |
+| Opening Report, a year | 45 → 43 | 63,956 → 60,046 | 561 → 391 ms | 741 → 374 ms | 609 → 397 ms | 2,580 → 11 KB |
+
+Six at a time, a month: Summary's p50 went from 219 to 163 ms and its p95 from 273 to 221; opening
+Report from 290 to 207 and from 498 to 341.
+
+Time until the figures show, production build, CPU slowed four times, 40 ms latency, 10 Mbps, eight rounds:
+
+| | Before | After | Rounds won |
+|---|---|---|---|
+| Report, a year | 5.8 s | 3.3 s | 8 of 8 |
+| Report, a month | 2.1 s | 1.5 s | 8 of 8 |
+| Summary, a year | 2.7 s | 2.4 s | 4 of 8 |
+| Summary, a month | 1.4 s | 1.5 s | 6 of 8 |
+
+**Summary is not shown to be faster on the page:** its request is, and the rest of the wait is the
+portal starting up.
+
+- Summary read what only a listed row says (names, Locations, who sold it) and threw it away. It now
+  reads the same rows by the same rules without those (`getFinanceFigures`).
+- Some thirty reads were asked one after another. Those that need nothing of each other go together.
+- Report was sent every row to show 25: 23 MB of JSON for a year, 1.9 MB for a month. It opens on the
+  first 100, with the count and figures of all of them, and reads the rest past those.
+- To mark the pay that was changed, Report read the whole audit log. Migration `0170` indexes only those rows.
+
+**Tried and dropped:** an index of the payments with a part refund. It read fewer pages in no less time; one
+read in place of two did better.
+
+**Unchanged:** saving an amount still reads every row again, so that each stays where it was.
+
 ## CI and deploys
 
 | | Before | After |
@@ -112,7 +155,10 @@ pull request cancels its older run.
 
 ## Found and left
 
-- Paging Finance, the only fix for a long period.
+- Finance's pay (`services/payroll/list.ts`): supporting pay looks up each class of the period in turn, 23,000
+  of the 53,000 pages a year's Summary reads, and its six reads still go one after another.
+- Finance's Report asks for the summary's figures beside its list, for how many sessions need an amount.
+  The list could say so itself.
 - Marking Postgres's enum comparison leakproof would let ordinary indexes work behind Row-Level
   Security. It changes a security-related system function, so it needs a decision of its own.
 - `start_interval: 1s` on the backend's health check, in the infrastructure repo: the first check waits

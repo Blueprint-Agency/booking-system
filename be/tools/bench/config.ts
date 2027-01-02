@@ -168,7 +168,12 @@ export const SCENARIOS: Scenario[] = [
   { name: 'admin client detail', as: 'admin', path: n => `/api/v1/portal/admin/clients/${seedId(LARGE, 'client', n % 4_000)}` },
   { name: 'admin finance month', as: 'admin', path: () => `/api/v1/portal/admin/finance?from=${iso(-30)}&to=${iso(1)}` },
   { name: 'admin finance year', as: 'admin', path: () => `/api/v1/portal/admin/finance?from=${iso(-365)}&to=${iso(1)}` },
+  // As the portal opens its list: the first rows, and the figures over all of them.
+  { name: 'admin finance open month', as: 'admin', path: () => `/api/v1/portal/admin/finance?from=${iso(-30)}&to=${iso(1)}&rows=100` },
+  { name: 'admin finance open year', as: 'admin', path: () => `/api/v1/portal/admin/finance?from=${iso(-365)}&to=${iso(1)}&rows=100` },
   { name: 'admin finance overview', as: 'admin', path: () => `/api/v1/portal/admin/finance/overview?from=${iso(-30)}&to=${iso(1)}` },
+  { name: 'admin finance overview year', as: 'admin', path: () => `/api/v1/portal/admin/finance/overview?from=${iso(-365)}&to=${iso(1)}` },
+  { name: 'admin finance attention', as: 'admin', path: () => '/api/v1/portal/admin/finance/attention' },
   { name: 'admin receipts', as: 'admin', path: () => '/api/v1/portal/admin/receipts?page=1&page_size=25' },
   { name: 'admin leave', as: 'admin', path: () => '/api/v1/portal/admin/leave' },
   { name: 'admin workshops', as: 'admin', path: () => '/api/v1/portal/admin/workshops' },

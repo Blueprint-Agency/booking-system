@@ -30,6 +30,7 @@ import {
   ListCount,
   LoadFailure,
   NARROW,
+  PAGE_SIZES,
   Pagination,
   SearchField,
   TableCard,
@@ -70,6 +71,7 @@ import {
   amountOf,
   cameBack,
   inPlace,
+  pageShown,
   paidLine,
   paidThroughText,
   paidWhere,
@@ -105,6 +107,9 @@ const ROOMY = "hidden @[940px]:block";
 const COLUMN = "hidden @[640px]:block";
 /** Beside a box 36px high, a line of text stands at its middle; and a figure ends where the box's do. */
 const TEXT = "@[640px]:pt-2 @[640px]:pointer-coarse:pt-3";
+
+/** What a list opens with: its first page at any size, and the next three at the usual one. */
+const FIRST_ROWS = Math.max(...PAGE_SIZES);
 
 const NEWEST: LedgerSort = { by: "date", down: true };
 /** Figures and dates start at the most; words at A. */
@@ -184,6 +189,8 @@ export function Report({
   const have = useRef<string | null>(null);
   const load = useCallback(
     async ({ fresh = false }: { fresh?: boolean } = {}) => {
+      // A list not seen yet opens on its first pages. Asked for again, it is read whole.
+      const first = have.current === asked ? undefined : FIRST_ROWS;
       // The same question again is read behind the rows, and leaves each where it is.
       const same = !fresh && have.current === asked;
       if (!api) return;
@@ -191,7 +198,7 @@ export function Report({
       setStale(false);
       setError(null);
       try {
-        const answer = await fetchFinance(api, timezone, { ...toLedger(filter), sort, range, entity });
+        const answer = await fetchFinance(api, timezone, { ...toLedger(filter), sort, range, entity }, first);
         if (seq !== latest.current) return;
         setLoaded((was) => ({
           period,
@@ -237,8 +244,12 @@ export function Report({
   const [paged, setPaged] = useState({ asked, page: 1 });
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const rows = data?.rows ?? [];
-  const page = Math.min(paged.asked === asked ? paged.page : 1, Math.max(1, Math.ceil(rows.length / pageSize)));
+  const count = data?.row_count ?? rows.length;
+  const askedPage = Math.min(paged.asked === asked ? paged.page : 1, Math.max(1, Math.ceil(count / pageSize)));
+  const page = pageShown({ asked: askedPage, pageSize, held: rows.length, count });
   const visible = rows.slice((page - 1) * pageSize, page * pageSize);
+  /** Waiting for a page past those the list opened with: it turns when the rest is in. */
+  const turning = askedPage > page;
 
   const [opened, setOpened] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -294,7 +305,7 @@ export function Report({
   const other = unlisted(filter);
   const toSet = unsetCount(unset, filter, current ? data?.unpriced_count : undefined);
   const edited = new Set((data?.edited_pay ?? []).map((e) => `${e.pay_kind}:${e.id}:${e.instructor_id}`));
-  const pastMonth = rows.some((r) => r.editable) ? pastMonthNotice(range, today) : null;
+  const pastMonth = (data?.lists?.pay ?? rows.some((r) => r.editable)) ? pastMonthNotice(range, today) : null;
   const head = (by: LedgerSortKey, label: string, className?: string, end?: boolean) => (
     <ColumnHead
       className={className}
@@ -366,7 +377,7 @@ export function Report({
 
       <div>
         <ListCount onClear={narrowed ? () => narrow(NO_FILTER) : undefined}>
-          {data && !error && <Totals data={data} count={rows.length} narrowed={narrowed} />}
+          {data && !error && <Totals data={data} count={count} narrowed={narrowed} />}
         </ListCount>
         {pastMonth && <p className="text-xs text-muted">{pastMonth}</p>}
       </div>
@@ -381,7 +392,7 @@ export function Report({
           <Loader2 aria-label="Loading" className="h-5 w-5 animate-spin" />
         </div>
       ) : (
-        <div ref={list} aria-busy={!current} className={cn("transition-opacity", !current && "opacity-60")}>
+        <div ref={list} aria-busy={!current || (turning && !stale)} className={cn("transition-opacity", (!current || (turning && !stale)) && "opacity-60")}>
           <TableCard>
             {rows.length === 0 ? (
               <p className="px-4 py-10 text-center text-sm text-muted">
@@ -431,9 +442,11 @@ export function Report({
                 <Pagination
                   page={page}
                   pageSize={pageSize}
-                  total={rows.length}
+                  total={count}
+                  loading={turning && !stale}
                   onPageChange={(n) => {
                     setPaged({ asked, page: n });
+                    if (pageShown({ asked: n, pageSize, held: rows.length, count }) < n) void load();
                     list.current?.scrollIntoView({ block: "nearest" });
                   }}
                   onPageSizeChange={(n) => {
@@ -458,12 +471,13 @@ export { NEWEST };
  * the whole studio's, so a narrowed list has none, and says only what it holds.
  */
 function Totals({ data, count, narrowed }: { data: FinanceResponse; count: number; narrowed: boolean }) {
-  const some = (of: (r: FinanceRow) => boolean) => !narrowed || data.rows.some(of);
+  const sales = !narrowed || (data.lists?.sales ?? data.rows.some((r) => r.pay_kind === null && r.kind !== "fee"));
+  const pay = !narrowed || (data.lists?.pay ?? data.rows.some((r) => r.pay_kind !== null));
   return (
     <>
       <span>{plural(count, "transaction")}</span>
-      {some((r) => r.pay_kind === null && r.kind !== "fee") && <Figure label="Revenue" sgd={data.revenue_sgd} />}
-      {some((r) => r.pay_kind !== null) && <Figure label="Instructor pay" sgd={data.instructor_pay_sgd} />}
+      {sales && <Figure label="Revenue" sgd={data.revenue_sgd} />}
+      {pay && <Figure label="Instructor pay" sgd={data.instructor_pay_sgd} />}
       {(!narrowed || data.stripe_fees_sgd > 0) && <Figure label="Stripe fees" sgd={data.stripe_fees_sgd} />}
       {!narrowed && <Figure label="Profit" sgd={data.profit_sgd} />}
     </>

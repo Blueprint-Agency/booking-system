@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FinanceRow } from "./finance";
-import { amountOf, cameBack, inPlace, manualEntryAdded, paidLine, paidThroughText, paidWhere, paidWith, pastMonthNotice, rowKey, signedSgd, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
+import { amountOf, cameBack, inPlace, manualEntryAdded, pageShown, paidLine, paidThroughText, paidWhere, paidWith, pastMonthNotice, rowKey, signedSgd, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
 
 const pay = (id: string, who: string, paySgd: number | null, more: Partial<FinanceRow> = {}): FinanceRow => ({
   kind: "instructor_pay",
@@ -38,6 +38,17 @@ test("FIN-90 an amount typed in one row leaves every row where it was, and one j
   const ids = (keep: string[]) => inPlace(shown, now, new Set(keep)).map((r) => [r.id, r.pay_sgd]);
   assert.deepEqual(ids([]), [["1", 45], ["3", null], ["9", null]]);
   assert.deepEqual(ids([rowKey(shown[1]!)]), [["1", 45], ["2", null], ["3", null], ["9", null]]);
+});
+
+test("FIN-165 a page past the rows held waits on the last one there are rows for, and turns once they are in", () => {
+  const at = (asked: number, held: number, count: number, pageSize = 25) => pageShown({ asked, pageSize, held, count });
+  assert.equal(at(4, 100, 1410), 4);
+  assert.equal(at(5, 100, 1410), 4);
+  assert.equal(at(5, 1410, 1410), 5);
+  assert.equal(at(99, 1410, 1410), 57, "past the end is the last page");
+  assert.equal(at(2, 100, 1410, 75), 1, "half a page is no page while the rest is on its way");
+  assert.equal(at(2, 90, 90, 75), 2);
+  assert.equal(at(1, 0, 0), 1);
 });
 
 test("FIN-91 a row is under the studio's day, not the browser's or UTC's, with the year when it is another", () => {
