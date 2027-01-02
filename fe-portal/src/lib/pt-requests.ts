@@ -95,10 +95,11 @@ export function ptInitialInstructor(
 
 /**
  * Who an existing session's Main instructor picker lists: whoever can be chosen
- * for PT, and the one already on it, who stays whatever their switch says since.
+ * for PT, and everyone `alreadyOn` it, Main or supporting, who may run it
+ * whatever their switch says since.
  */
-export function ptMainChoices<T extends { id: string; name: string }>(offered: T[], current: T | null): T[] {
-  return !current || offered.some((i) => i.id === current.id) ? offered : [current, ...offered];
+export function ptMainChoices<T extends { id: string; name: string }>(offered: T[], alreadyOn: T[]): T[] {
+  return [...alreadyOn.filter((on) => !offered.some((i) => i.id === on.id)), ...offered];
 }
 
 /**

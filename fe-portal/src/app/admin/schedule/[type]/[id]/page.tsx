@@ -860,7 +860,7 @@ function PtEditor({
             value={mainInstructorId}
             disabled={disabled || saving}
             onChange={setMainInstructorId}
-            options={ptMainChoices(instructors, data.instructor).map((i) => instructorOption(i, onLeave, startTime))}
+            options={ptMainChoices(instructors, [...(data.instructor ? [data.instructor] : []), ...data.supporting_instructors]).map((i) => instructorOption(i, onLeave, startTime))}
           />
           {!disabled && instructors.length === 0 && <p className="text-xs text-warning-ink">{NO_PT_INSTRUCTORS}</p>}
         </div>

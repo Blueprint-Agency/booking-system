@@ -254,6 +254,7 @@ function StaffView() {
     try {
       await api.post(`/portal/admin/staff/${target.id}/unarchive`);
       toast.success(`${target.name} has been restored.`);
+      clearCatalogCache();
       await reload();
     } catch (err) {
       toast.error(refusal(err, "Restore failed"));
@@ -282,6 +283,8 @@ function StaffView() {
     try {
       const updated = await api.patch<StaffApiRow>(`/portal/admin/staff/${id}`, patch);
       replaceRow(updated);
+      // A name or a role here is a choice, or no longer one, in every instructor list.
+      clearCatalogCache();
       toast.success("Profile updated.");
       void refreshAttention();
       return updated;
@@ -321,6 +324,7 @@ function StaffView() {
     try {
       await api.post(`/portal/admin/staff/${target.id}/archive`);
       toast.success(`${target.name} has been archived.`);
+      clearCatalogCache();
       setArchiveTarget(null);
       await reload();
       void refreshAttention();

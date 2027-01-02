@@ -325,8 +325,24 @@ test('STF-70 an instructor’s permissions are changed in a pop-up, where nothin
   await form.getByRole('button', { name: 'Cancel' }).click()
   await expect(form).toBeHidden()
   expect(writes).toEqual([])
-  await page.getByRole('button', { name: `Permissions for ${staff.instructor.name}` }).click()
-  await expect(pt).toBeChecked()
+
+  // Saved, the row says so, and still does after a reload. Then put back, for the journeys after this one.
+  const row = page.getByRole('row').filter({ has: page.getByText(staff.instructor.name, { exact: true }) })
+  for (const [was, now] of [
+    ['Yes', 'No'],
+    ['No', 'Yes'],
+  ] as const) {
+    await expect(row.getByText(was, { exact: true })).toBeVisible()
+    await row.getByRole('button', { name: `Permissions for ${staff.instructor.name}` }).click()
+    await expect(pt).toBeChecked({ checked: was === 'Yes' })
+    await pt.click()
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form).toBeHidden()
+    await expect(row.getByText(now, { exact: true })).toBeVisible()
+    await page.reload()
+    await page.getByRole('tab', { name: /^Instructors/ }).click()
+    await expect(row.getByText(now, { exact: true })).toBeVisible()
+  }
 })
 
 test('STF-66 Invite staff starts from the role of the tab it was opened on, and from Instructor on Archived', async ({ page }) => {
