@@ -318,6 +318,18 @@ test('PAYR-41 Undo takes back the admin’s own save, and never an amount somebo
   await expect(row(5)).not.toContainText('Saved')
   await expect(undo(5)).toHaveCount(0)
   await expect(undo(6)).toBeVisible()
+
+  // The same of an Undo, and of a conflict the other admin ends by storing the same amount: the 50 that Undo asked for on row 3.
+  await undo(6).click()
+  await expect(row(6)).toContainText('Change undone.')
+  await expect(row(3)).toContainText('Someone else changed this')
+  ledger.pay[5] = 90
+  ledger.pay[2] = 50
+  await set(7, '45')
+  await expect(longBox(page, 6)).toHaveValue('90.00')
+  await expect(row(6)).not.toContainText('Change undone.')
+  await expect(longBox(page, 3)).toHaveValue('50.00')
+  await expect(row(3)).not.toContainText('Not saved.')
 })
 
 test('FIN-166 when the rest of the rows cannot be read the page stays, a save does not turn it, and Try again goes on to the page asked for', async ({ page }) => {

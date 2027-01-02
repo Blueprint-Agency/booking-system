@@ -8,7 +8,7 @@
  * other, moves no focus and draws nothing again but itself, so amounts can be
  * typed down the list as fast as somebody can type them.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -91,6 +91,17 @@ export function PayAmount({
   const input = useRef<HTMLInputElement>(null);
   const statusId = useId();
 
+  // Another amount stored under the box can settle what it says. Before the
+  // browser paints, so that no handler finds the box as it was.
+  const settled = asStored(box, stored, { manual });
+  if (settled !== box) setBox(settled);
+  useLayoutEffect(() => {
+    const next = asStored(now.current, stored, { manual });
+    if (next === now.current) return;
+    now.current = next;
+    drafts.delete(key);
+  }, [box, stored, manual, drafts, key]);
+
   function put(next: PayBox) {
     now.current = next;
     if (unsaved(next)) drafts.set(key, next);
@@ -127,7 +138,7 @@ export function PayAmount({
     if (!api) return;
     try {
       await saveInstructorPay(api, row, amount, seen);
-      put(isUndo ? undone : saved(seen, amount));
+      put(isUndo ? { ...undone, after: amount } : saved(seen, amount));
       onStored(row, amount);
     } catch (err) {
       const theirs = payChangedTo(err);
@@ -163,12 +174,13 @@ export function PayAmount({
 
   const undoSave = () => {
     const next = undo(now.current, stored);
+    if (!next.save) return;
     put(next.box);
     void store(next.save.amount, seenBy(next.box, stored), next.box.text ?? "", true);
   };
 
   const status = (() => {
-    switch (asStored(box, stored).status) {
+    switch (box.status) {
       case "saving":
         return <span className="text-muted">Saving…</span>;
       case "saved":

@@ -50,7 +50,7 @@ export interface PayBox {
   /** What to say beside the box, on `invalid` and `failed`. */
   problem?: string;
   before?: number | null;
-  /** On `saved`: the amount that is stored by it. */
+  /** On `saved` and `undone`: the amount that is stored by it. */
   after?: number | null;
   /**
    * With `text`: the amount that was stored when the typing began, or that a
@@ -139,8 +139,13 @@ export function broughtBack(box: PayBox, stored: number | null, { manual = false
 
 export const saved = (before: number | null, after: number | null): PayBox => ({ text: null, status: "saved", before, after });
 
-/** Undo on a saved box: the amount before, in place of the one that save stored. Another stored by now is somebody else's. */
-export function undo(box: PayBox, stored: number | null): { box: PayBox; save: { amount: number | null } } {
+/**
+ * Undo on a saved box: the amount before, in place of the one that save stored.
+ * Another stored by now is somebody else's. On any other box there is nothing to
+ * undo: pressed twice, the second comes before the button is gone.
+ */
+export function undo(box: PayBox, stored: number | null): { box: PayBox; save?: { amount: number | null } } {
+  if (box.status !== "saved") return { box };
   const before = box.before ?? null;
   return {
     box: { text: shownAmount(RESTING, before), status: "saving", seen: box.after === undefined ? stored : box.after },
@@ -148,8 +153,17 @@ export function undo(box: PayBox, stored: number | null): { box: PayBox; save: {
   };
 }
 
-/** What the box says with `stored` in it: no longer Saved, nor Undo, once that is another amount than it saved. */
-export const asStored = (box: PayBox, stored: number | null): PayBox => (box.status === "saved" && box.after !== stored ? RESTING : box);
+/**
+ * The box with `stored` in it: at rest once what it says is over. That is Saved
+ * or Change undone beside another amount than it stored, and a conflict where
+ * the other admin has since stored the very amount typed.
+ */
+export function asStored(box: PayBox, stored: number | null, { manual = false }: { manual?: boolean } = {}): PayBox {
+  if (box.status === "saved" || box.status === "undone") return box.after === undefined || box.after === stored ? box : RESTING;
+  if (box.status !== "conflict" || box.text === null) return box;
+  const typed = parseAmount(box.text, { negative: manual });
+  return typed.ok && typed.amount === stored ? RESTING : box;
+}
 
 export const undone: PayBox = { text: null, status: "undone" };
 export const failed = (text: string, problem: string, seen?: number | null): PayBox => ({ text, status: "failed", problem, ...against(seen) });

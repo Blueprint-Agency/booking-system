@@ -93,6 +93,31 @@ test("PAYR-41 a box says Saved only while its own amount is the one stored", () 
   }
 });
 
+test("PAYR-40 a conflict is over once the other admin has stored the very amount typed", () => {
+  const box = conflicted("60", 70);
+  assert.equal(asStored(box, 60), RESTING);
+  assert.equal(asStored({ ...conflicted("S$1,200", 70), kept: true }, 1200), RESTING);
+  assert.equal(asStored(conflicted("", 70), null), RESTING, "cleared by both");
+  assert.equal(asStored(box, 80), box);
+  const slip = conflicted("6o", 70);
+  assert.equal(asStored(slip, null), slip, "what is no amount is nobody's");
+  assert.equal(asStored(conflicted("-20", 70), -20, { manual: true }), RESTING);
+});
+
+test("PAYR-41 a box says Change undone only while the amount it put back is the one stored", () => {
+  const box = { ...undone, after: 40 };
+  assert.equal(asStored(box, 40), box);
+  assert.equal(asStored(box, 70), RESTING);
+  assert.equal(asStored({ ...undone, after: null }, 70), RESTING);
+});
+
+test("PAYR-41 Undo pressed again before the box is drawn anew does nothing", () => {
+  const { box: undoing } = undo(saved(40, 45), 45);
+  for (const box of [undoing, RESTING, typeInto("60", 45), conflicted("60", 70), failed("60", "Network error", 45), undone]) {
+    assert.deepEqual(undo(box, 45), { box }, box.status);
+  }
+});
+
 test("PAYR-38 a box taken away with its row keeps what was typed and not stored, and half an amount is not one to save", () => {
   const left = leftTyping(typeInto("9"), 40);
   assert.deepEqual([left?.text, left?.status], ["9", "failed"]);
