@@ -802,8 +802,9 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     const sale = async (what: string, n: number, price: string, payments: [string, Parameters<typeof payment>[5] & { wallet?: string }][], offline?: string) => {
       const id = await purchase(sam, 'class_package', price, { status: 'paid', createdAt: day(n) })
       ids[what] = await plan(sam, day(n), price, { purchaseId: id })
-      for (const [amount, { wallet, ...opts }] of payments) {
-        const paymentId = await payment(sam, id, 'class_package', amount, day(n), opts)
+      // An hour apart: a sale's methods are listed in the order they were paid.
+      for (const [i, [amount, { wallet, ...opts }]] of payments.entries()) {
+        const paymentId = await payment(sam, id, 'class_package', amount, new Date(day(n).getTime() + i * HOUR), opts)
         if (wallet) await harness.db.update(schema.stripePayments).set({ wallet }).where(eq(schema.stripePayments.id, paymentId))
       }
       if (offline) await harness.db.update(schema.purchases).set({ offlineMethod: offline as 'cash' }).where(eq(schema.purchases.id, id))
