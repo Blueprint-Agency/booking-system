@@ -30,6 +30,8 @@ export const ROOT_DOMAIN = process.env.NEXT_PUBLIC_ROOT_DOMAIN ?? "portal.localh
 export const TENANT_HEADER_PREFIX = "x-tenant-";
 export const TENANT_SLUG_HEADER = "x-tenant-slug";
 export const TENANT_ID_HEADER = "x-tenant-id";
+/** The path and query being opened, which a layout is not told otherwise. Set by the proxy on every request it passes on. */
+export const ADDRESS_HEADER = "x-portal-address";
 
 /**
  * A copy of `headers` with every `x-tenant-*` header removed — the first thing

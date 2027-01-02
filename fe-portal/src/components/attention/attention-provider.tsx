@@ -11,6 +11,7 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 import { answeredElsewhere, reportableFailure } from "@/lib/failed-read";
+import { whenPageIsQuiet } from "@/lib/page-quiet";
 import { reportError } from "@/lib/report-error";
 import { runsStudio } from "@/lib/staff-role";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -23,6 +24,8 @@ import {
 
 /** How often the counts are re-read while the tab is in front. */
 const POLL_MS = 60_000;
+/** The tab's "visible" and "focus" events this close together are one return to it. */
+const SAME_RETURN_MS = 500;
 
 interface AttentionValue {
   summary: AttentionSummary | null;
@@ -111,16 +114,23 @@ export function AttentionProvider({ children }: { children: ReactNode }) {
     }
   }, [api, currentStaff, locationId]);
 
-  // On mount, when the workspace changes, and on every route change.
+  // On mount, when the workspace changes, and on every route change: once the page
+  // has its own answers, which this read, the heaviest of them, used to hold up.
+  // `refresh`, after something was done, never waits.
   useEffect(() => {
-    if (signedIn) void read();
+    if (!signedIn) return;
+    return whenPageIsQuiet(() => void read());
   }, [signedIn, read, pathname]);
 
   // Every minute while visible; on return to the tab or focus.
   useEffect(() => {
     if (!signedIn) return;
+    // Coming back to a tab is both events at once: one read answers them.
+    let asked = 0;
     const tick = () => {
-      if (!document.hidden) void read();
+      if (document.hidden || Date.now() - asked < SAME_RETURN_MS) return;
+      asked = Date.now();
+      void read();
     };
     const timer = window.setInterval(tick, POLL_MS);
     document.addEventListener("visibilitychange", tick);

@@ -16,6 +16,9 @@
  * The reporter is passed in, so the tests need no browser and no telemetry.
  */
 
+import { fetchFromApi } from "./early-reads";
+import { countRequest } from "./page-quiet";
+
 /** How long a request may take before it is abandoned, when the caller sets no signal. */
 export const DEFAULT_API_TIMEOUT_MS = 15_000;
 
@@ -58,7 +61,7 @@ export async function sendApiRequest(
   const method = init.method ?? "GET";
   let res: Response;
   try {
-    res = await fetch(url, { ...init, signal: init.signal ?? AbortSignal.timeout(timeoutMs) });
+    res = await countRequest(fetchFromApi(url, init, timeoutMs));
   } catch (err) {
     const callerAborted = init.signal?.aborted === true && err === init.signal.reason;
     if (!callerAborted) {

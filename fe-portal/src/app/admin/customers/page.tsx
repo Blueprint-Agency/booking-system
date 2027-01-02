@@ -154,12 +154,13 @@ export default function CustomersPage() {
 
 function CustomersList() {
   const { api, currentStaff } = useWorkspace();
-  const { entities } = useEntities();
   const isAdmin = runsStudio(currentStaff?.role);
   const searchParams = useSearchParams();
   // Read at first, and again when something else changes it: Back, or a link to
   // this page followed on it. Otherwise the list owns its position and writes it back.
   const [state, setState] = useState<ListState>(() => readState(searchParams.toString()));
+  // Only Trials is narrowed by Entity.
+  const { entities } = useEntities("admin", { enabled: state.status === "trials" });
   /** What was last read, and the request it answers. */
   const [result, setResult] = useState<{ asked: string; page: ApiClientPage } | null>(null);
   const [loading, setLoading] = useState(true);

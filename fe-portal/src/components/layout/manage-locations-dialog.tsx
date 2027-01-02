@@ -17,7 +17,7 @@ import {
   TableHead,
   TableRow,
 } from "@/components/ui";
-import { useWorkspace } from "@/lib/workspace-context";
+import { useFullLocations, useWorkspace } from "@/lib/workspace-context";
 import { LocationFormDialog } from "@/components/locations/location-form-dialog";
 import { useLocationArchive } from "@/components/locations/use-location-archive";
 import type { Location } from "@/types";
@@ -26,6 +26,7 @@ const COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_6rem_10rem]";
 
 export function ManageLocationsDialog({ onClose }: { onClose: () => void }) {
   const { manageableLocations: locations, locationsStatus, retryLocations, addLocation, updateLocation } = useWorkspace();
+  useFullLocations();
   const [editing, setEditing] = useState<Location | null>(null);
   const [creating, setCreating] = useState(false);
   const toggleArchive = useLocationArchive();
