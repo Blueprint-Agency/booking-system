@@ -477,7 +477,9 @@ export function SelectMenu({
             onChange={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
             className={cn(
-              "fixed inset-auto z-[60] m-0 flex w-max max-w-[min(28rem,calc(100vw-1rem))] overflow-hidden rounded-lg border border-border bg-card p-0 text-left font-normal text-ink shadow-modal",
+              // `h-auto`: a popover's own height is fit-content, in which Safari
+              // squashes the list to nothing, leaving a line under the trigger.
+              "fixed inset-auto z-[60] m-0 flex h-auto w-max max-w-[min(28rem,calc(100vw-1rem))] overflow-hidden rounded-lg border border-border bg-card p-0 text-left font-normal text-ink shadow-modal",
               // The search box stays beside the trigger, where it does not move as the list shortens.
               upward ? "flex-col-reverse" : "flex-col",
             )}
@@ -523,7 +525,7 @@ export function SelectMenu({
               aria-label={ariaLabel}
               aria-labelledby={ariaLabel ? undefined : baseId}
               className={cn(
-                "min-h-0 flex-1 overflow-y-auto overscroll-contain",
+                "min-h-0 flex-auto overflow-y-auto overscroll-contain",
                 // No padding above a first heading: rows would show through it, above the stuck heading.
                 shown.length > 0 && (sections[0]?.group == null ? "p-1" : "px-1 pb-1"),
                 // A little over a heading's height, so the keyboard never leaves the highlighted row under the stuck one.
