@@ -32,20 +32,14 @@ import {
 import { Link } from "@/components/ui/link";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay, localDayRange } from "@/lib/local-day";
+import { offSaleProducts, productKey, scopeToSave, type ProductRef } from "@/lib/promo-code-scope";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useBusy } from "@/lib/use-busy";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 
-type ProductType = "class_package" | "pt_package" | "workshop";
-
-interface ApiProductRef {
-  product_type: ProductType;
-  product_id: string;
-}
-
-interface ApiScopableProduct extends ApiProductRef {
+interface ApiScopableProduct extends ProductRef {
   name: string;
 }
 
@@ -60,22 +54,18 @@ export interface ApiPromoCode {
   expires_at: string | null;
   applies_to_all: boolean;
   status: "active" | "archived";
-  products: ApiProductRef[];
+  products: ProductRef[];
   redemption_count: number;
   terms_frozen: boolean;
 }
 
-const PRODUCT_GROUPS: { type: ProductType; heading: string }[] = [
+const PRODUCT_GROUPS: { type: ProductRef["product_type"]; heading: string }[] = [
   { type: "class_package", heading: "Class packages" },
   { type: "pt_package", heading: "Private session packages" },
   { type: "workshop", heading: "Workshops" },
 ];
 
 const LIST_HREF = "/admin/packages/promo-codes";
-
-function refKey(p: ApiProductRef) {
-  return `${p.product_type}:${p.product_id}`;
-}
 
 /** `expires_at` is a timestamp; the admin picks a day, and it runs to the end of it on the studio's clock. */
 function toDayInput(timezone: string, iso: string | null): string {
@@ -148,7 +138,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
         setMaxRedemptions(res.max_redemptions == null ? "" : String(res.max_redemptions));
         setExpiresOn(toDayInput(timezone, res.expires_at));
         setAppliesToAll(res.applies_to_all);
-        setSelected(new Set(res.products.map(refKey)));
+        setSelected(new Set(res.products.map(productKey)));
       }
     } catch (err) {
       setLoadError(apiMessage(err));
@@ -163,17 +153,11 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
 
   const frozen = row?.terms_frozen ?? false;
 
-  const productRefs = useMemo(
-    () =>
-      catalogue
-        .filter((p) => selected.has(refKey(p)))
-        .map((p) => ({ product_type: p.product_type, product_id: p.product_id })),
-    [catalogue, selected],
-  );
+  const named = useMemo(() => row?.products ?? [], [row]);
+  const productRefs = useMemo(() => scopeToSave(selected, named, catalogue), [catalogue, named, selected]);
+  const offSale = offSaleProducts(named, catalogue).length;
 
-  // Both sides as a save would send them, so "20" for "20.00", or a product
-  // since archived, is not an edit.
-  const offered = new Set(catalogue.map(refKey));
+  // Both sides as a save would send them, so "20" for "20.00" is not an edit.
   const entered = {
     code: customCode.trim().toUpperCase(),
     label: label.trim(),
@@ -181,7 +165,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
     off: amount(kind === "percent" ? percentOff : amountOffSgd),
     cap: amount(maxRedemptions),
     expiresOn,
-    products: appliesToAll ? "all" : productRefs.map(refKey).sort(),
+    products: appliesToAll ? "all" : productRefs.map(productKey).sort(),
   };
   const stored: typeof entered = row
     ? {
@@ -193,10 +177,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
         expiresOn: toDayInput(timezone, row.expires_at),
         products: row.applies_to_all
           ? "all"
-          : row.products
-              .map(refKey)
-              .filter((key) => offered.has(key))
-              .sort(),
+          : row.products.map(productKey).sort(),
       }
     : { code: "", label: "", kind: "amount", off: null, cap: null, expiresOn: "", products: "all" };
   const dirty = !loading && !loadError && !sameValue(entered, stored);
@@ -205,7 +186,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
   const toggleProduct = (p: ApiScopableProduct) => {
     setSelected((prev) => {
       const next = new Set(prev);
-      const key = refKey(p);
+      const key = productKey(p);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
@@ -465,12 +446,12 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
                     </h3>
                     {items.map((p) => (
                       <label
-                        key={refKey(p)}
+                        key={productKey(p)}
                         className="flex min-h-10 items-center gap-2 break-words text-sm text-ink sm:min-h-0"
                       >
                         <input
                           type="checkbox"
-                          checked={selected.has(refKey(p))}
+                          checked={selected.has(productKey(p))}
                           onChange={() => toggleProduct(p)}
                         />
                         {p.name}
@@ -479,6 +460,11 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
                   </div>
                 );
               })}
+              {offSale > 0 && (
+                <p className="text-xs text-muted">
+                  Also covers {offSale} {offSale === 1 ? "product" : "products"} no longer on sale.
+                </p>
+              )}
               {!scopeValid && (
                 <p className="text-xs text-error">Pick at least one product.</p>
               )}
