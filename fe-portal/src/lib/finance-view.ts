@@ -57,6 +57,9 @@ export function staffLine(row: Pick<FinanceRow, "processed_by" | "instructor_nam
  * amount typed in one never moves the next out from under the cursor. `keep` are
  * those to go on showing though the filter would drop them now: to be seen, and
  * undone.
+ *
+ * One made since is after them all, out of its place: put in it, it would push
+ * every row below down by one, and the last of a page onto the next as well.
  */
 export function inPlace(shown: readonly FinanceRow[], now: readonly FinanceRow[], keep: ReadonlySet<string>): FinanceRow[] {
   const fresh = new Map(now.map((r) => [rowKey(r), r]));
@@ -67,6 +70,16 @@ export function inPlace(shown: readonly FinanceRow[], now: readonly FinanceRow[]
     return is ? [is] : [];
   });
   return [...stayed, ...fresh.values()];
+}
+
+/**
+ * The page of the list to show. A list is first read only as far as its opening
+ * pages: `held` of its `count` rows. A page past those stays the one asked for,
+ * and the last one there are rows for is shown until the rest are in.
+ */
+export function pageShown({ asked, pageSize, held, count }: { asked: number; pageSize: number; held: number; count: number }): number {
+  const last = held < count ? Math.floor(held / pageSize) : Math.ceil(count / pageSize);
+  return Math.min(asked, Math.max(1, last));
 }
 
 /** "Through Stripe", "Not through Stripe", or how much of each; null where nothing was paid. */

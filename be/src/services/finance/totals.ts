@@ -102,6 +102,12 @@ export interface FinanceLine {
   editable: boolean
 }
 
+/** A row as far as the sums go: none of what only a listed one says (`getFinanceFigures` in ./list.ts). */
+export type FigureLine = Omit<
+  FinanceLine,
+  'variant' | 'refund_of' | 'location_id' | 'location_name' | 'unattributed' | 'entity_id' | 'entity_name' | 'refunded' | 'processed_by'
+>
+
 export interface FinanceTotals {
   /** Sum of List Price across money-in rows, before anything came off. */
   gross_sgd: number
@@ -326,7 +332,10 @@ function flow(
   }
 }
 
-export const moneyFlow = ({ totals, rows }: Pick<FinanceSummary, 'totals' | 'rows'>): MoneyFlow =>
+export const moneyFlow = ({
+  totals,
+  rows,
+}: Pick<FinanceSummary, 'totals'> & { rows: readonly Pick<FinanceLine, 'stripe_fee_sgd' | 'stripe_fees_missing'>[] }): MoneyFlow =>
   flow(
     {
       sales: toCents(totals.gross_sgd) - toCents(totals.discounts_sgd),

@@ -103,6 +103,222 @@ test('PAYR-37 amounts typed faster than they save all stay on the list', async (
   await expect(box(page, 'Flow')).toHaveValue('')
 })
 
+const LONG = 130
+type Ledger = { whole: 'answer' | 'hold' | 'fail'; release: () => void; wholeReads: number; pay: (number | null)[] }
+
+/** 130 sessions, of which a list opens on the first 100. Reading them all waits, fails or answers, as the test says. */
+async function longReport(page: Page): Promise<Ledger> {
+  const held: (() => void)[] = []
+  const ledger: Ledger = { whole: 'answer', wholeReads: 0, pay: Array.from({ length: LONG }, () => 50), release: () => held.splice(0).forEach(go => go()) }
+  const api = `${studio().urls.api}/portal/admin/finance`
+  await page.route(url => url.href.startsWith(`${api}?`), async route => {
+    const query = new URL(route.request().url()).searchParams
+    const rows = ledger.pay.map((pay_sgd, i) => ({
+      kind: 'instructor_pay', type: 'class', id: `00000000-0000-4000-8000-000000000${String(i + 1).padStart(3, '0')}`, occurred_at: new Date(Date.UTC(2026, 11, 28) - i * 3_600_000).toISOString(),
+      ends_at: null, variant: `Class ${i + 1}`, user_name: 'Anya', location_id: null, location_name: null, unattributed: true, list_price_sgd: null, paid_sgd: null, discount_sgd: null,
+      promo_code: null, refunded: false, complimentary: false, paid_through: [], instructor_id: 'i-1', instructor_name: 'Anya', pay_sgd,
+      unpriced: false, pay_kind: 'class', class_type_id: null, session_type: null, duration_minutes: 60, editable: true,
+    }))
+    if (query.get('sort') === 'amount') rows.reverse()
+    const first = Number(query.get('rows') ?? 0)
+    if (first) return route.fulfill({ json: { ...NO_FIGURES, rows: rows.slice(0, first), row_count: LONG, lists: { sales: false, pay: true }, unpriced_count: 0 } })
+    ledger.wholeReads++
+    if (ledger.whole === 'fail') return route.fulfill({ status: 500, json: { error: 'internal' } })
+    if (ledger.whole === 'hold') await new Promise<void>(go => held.push(go))
+    return route.fulfill({ json: { ...NO_FIGURES, rows, unpriced_count: 0 } })
+  })
+  await page.route(`${api}/pay/class/**`, route => {
+    const i = Number(route.request().url().slice(-3)) - 1
+    const { instructor_pay_sgd: amount, expected_pay_sgd: seen } = route.request().postDataJSON() as { instructor_pay_sgd: number; expected_pay_sgd: number }
+    // As the backend does: an amount nobody here has seen is not written over.
+    if (ledger.pay[i] !== seen && ledger.pay[i] !== amount) return route.fulfill({ status: 409, json: { error: 'pay_changed', current_pay_sgd: ledger.pay[i] } })
+    ledger.pay[i] = amount
+    return route.fulfill({ json: { ok: true } })
+  })
+  return ledger
+}
+
+const pages = (page: Page) => page.getByRole('navigation', { name: 'Transactions pages' })
+const next = (page: Page) => page.getByRole('button', { name: 'Next page' })
+const longBox = (page: Page, n: number) => box(page, `Class ${n},`)
+/** The last of the pages a list opens with: rows 76 to 100. */
+async function toPageFour(page: Page) {
+  for (const n of [2, 3, 4]) {
+    await next(page).click()
+    await expect(pages(page)).toContainText(`${n} / 6`)
+  }
+}
+
+test('FIN-165 Report opens on the first 100 rows and turns past them once the rest is in, with the focus still on Next', async ({ page }) => {
+  const ledger = await longReport(page)
+  await openReport(page)
+  await expect(page.getByText('130 transactions')).toBeVisible()
+  await toPageFour(page)
+  expect(ledger.wholeReads).toBe(0)
+  ledger.whole = 'hold'
+  await next(page).focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => ledger.wholeReads).toBe(1)
+  await expect(next(page)).toBeFocused()
+  // A second press while it waits neither asks again nor skips a page.
+  await page.keyboard.press('Enter')
+  await expect(pages(page)).toContainText('4 / 6')
+  ledger.release()
+  await expect(pages(page)).toContainText('5 / 6')
+  await expect(next(page)).toBeFocused()
+  await expect(longBox(page, 101)).toBeVisible()
+  await expect(longBox(page, 100)).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(longBox(page, 130)).toBeVisible()
+  expect(ledger.wholeReads).toBe(1)
+})
+
+test('PAYR-38 pay typed before turning past the rows held is saved, what is no amount is said and kept, and nothing can be typed while it waits', async ({ page }) => {
+  const ledger = await longReport(page)
+  await openReport(page)
+  await toPageFour(page)
+  ledger.whole = 'hold'
+  await longBox(page, 77).fill('8o')
+  await longBox(page, 78).fill('99')
+  await next(page).click()
+  await expect.poll(() => ledger.pay[77]).toBe(99)
+  // The page waits, and its rows with it.
+  const waiting = page.getByLabel(/^Pay for Class 79,/)
+  await expect(waiting).toBeVisible()
+  await waiting.click({ force: true })
+  await page.keyboard.type('77')
+  await expect(waiting).toHaveValue('50.00')
+  // The save reads the list again, and either answer may turn the page.
+  await expect.poll(() => ledger.wholeReads).toBe(2)
+  ledger.whole = 'answer'
+  ledger.release()
+  await expect(pages(page)).toContainText('5 / 6')
+  await expect(page.getByText(/^Pay for Class 77, .* was not saved\. You had typed 8o\./)).toBeVisible()
+  await page.getByRole('button', { name: 'Previous page' }).click()
+  await expect(longBox(page, 77)).toHaveValue('8o')
+  await expect(longBox(page, 78)).toHaveValue('99.00')
+  await expect(longBox(page, 79)).toHaveValue('50.00')
+})
+
+/** "9" typed for Class 3 as another order lands and takes its row away. `back` brings the row back, with what is stored by then. */
+async function halfTyped(page: Page) {
+  const order = (by: string) => page.getByRole('columnheader', { name: by }).getByRole('button')
+  await expect(longBox(page, 3)).toBeVisible()
+  let land = () => {}
+  await page.route(url => url.pathname.endsWith('/portal/admin/finance') && url.searchParams.get('sort') === 'amount', async route => {
+    await new Promise<void>(go => (land = go))
+    await route.fallback()
+  })
+  const sorted = page.waitForRequest(r => r.url().includes('sort=amount'))
+  await order('Amount').click()
+  await sorted
+  await longBox(page, 3).fill('9')
+  land()
+  await expect(longBox(page, 130)).toBeVisible()
+  await expect(page.getByText(/^Pay for Class 3, .* was not saved\. You had typed 9\./)).toBeVisible()
+  return async () => {
+    await order('Date').click()
+    await expect(longBox(page, 3)).toHaveValue('9')
+    return page.getByRole('row').filter({ has: longBox(page, 3) })
+  }
+}
+/** Down the list by Enter: into Class 3's box from the one above, and out of it. */
+async function enterPast(page: Page) {
+  await longBox(page, 2).focus()
+  await page.keyboard.press('Enter')
+  await expect(longBox(page, 3)).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(longBox(page, 4)).toBeFocused()
+  await page.waitForLoadState('networkidle')
+}
+
+test('PAYR-38 pay half typed when another list takes its row away is said, is in its box when the row is back, and is saved once it is finished', async ({ page }) => {
+  const ledger = await longReport(page)
+  await openReport(page)
+  const row = await (await halfTyped(page))()
+  await expect(row).toContainText('Not saved. The list changed while you were typing.')
+  await enterPast(page)
+  expect(ledger.pay[2]).toBe(50)
+  await expect(longBox(page, 3)).toHaveValue('9')
+  await longBox(page, 3).fill('95')
+  await longBox(page, 3).press('Enter')
+  await expect.poll(() => ledger.pay[2]).toBe(95)
+})
+
+test('PAYR-39 kept pay whose amount somebody else has changed comes back as a conflict, and only Save mine writes over theirs', async ({ page }) => {
+  const ledger = await longReport(page)
+  await openReport(page)
+  const back = await halfTyped(page)
+  ledger.pay[2] = 70
+  const row = await back()
+  await expect(row).toContainText(/Someone else changed this to .*70\.00/)
+  await enterPast(page)
+  expect(ledger.pay[2]).toBe(70)
+  await row.getByRole('button', { name: 'Save mine' }).click()
+  await expect.poll(() => ledger.pay[2]).toBe(9)
+})
+
+test('PAYR-39 Try again on kept pay does not write over a change made since the row came back', async ({ page }) => {
+  const ledger = await longReport(page)
+  await openReport(page)
+  const row = await (await halfTyped(page))()
+  ledger.pay[2] = 70
+  await row.getByRole('button', { name: 'Try again' }).click()
+  await expect(row).toContainText(/Someone else changed this to .*70\.00/)
+  expect(ledger.pay[2]).toBe(70)
+  await row.getByRole('button', { name: 'Keep theirs' }).click()
+  await expect(longBox(page, 3)).toHaveValue('70.00')
+})
+
+test('FIN-166 when the rest of the rows cannot be read the page stays, a save does not turn it, and Try again goes on to the page asked for', async ({ page }) => {
+  const ledger = await longReport(page)
+  await openReport(page)
+  await toPageFour(page)
+  ledger.whole = 'fail'
+  const failed = page.getByText("Couldn't load the rest of the report.")
+  await next(page).click()
+  await expect(failed).toBeVisible()
+  await expect(pages(page)).toContainText('4 / 6')
+  await expect(page.getByText("Couldn't load the latest amounts.")).toHaveCount(0)
+
+  ledger.whole = 'answer'
+  await longBox(page, 80).fill('61')
+  await longBox(page, 80).press('Enter')
+  await expect.poll(() => ledger.pay[79]).toBe(61)
+  await expect(failed).toHaveCount(0)
+  await page.waitForLoadState('networkidle')
+  await expect(pages(page)).toContainText('4 / 6')
+  await expect(longBox(page, 81)).toBeFocused()
+
+  // Opened again, so that the rest is still to be read.
+  await openReport(page)
+  await toPageFour(page)
+  ledger.whole = 'fail'
+  await next(page).click()
+  await expect(failed).toBeVisible()
+  ledger.whole = 'answer'
+  await page.getByRole('button', { name: 'Try loading the rest of the report again' }).click()
+  await expect(pages(page)).toContainText('5 / 6')
+  await expect(next(page)).toBeFocused()
+  await expect(longBox(page, 101)).toBeVisible()
+
+  // Another page size has other pages, so there is no page left to go on to.
+  await openReport(page)
+  await toPageFour(page)
+  ledger.whole = 'fail'
+  await next(page).click()
+  await expect(failed).toBeVisible()
+  await page.getByRole('combobox', { name: 'Transactions per page' }).click()
+  await page.getByRole('option', { name: '50', exact: true }).click()
+  await expect(pages(page)).toContainText('1 / 3')
+  await expect(failed).toHaveCount(0)
+  ledger.whole = 'answer'
+  await next(page).click()
+  await next(page).click()
+  await expect(pages(page)).toContainText('3 / 3')
+  await expect(longBox(page, 101)).toBeVisible()
+})
+
 test('FIN-151 Report never says every session has an amount while it does not know', async ({ page }) => {
   await threeToSet(page)
   await page.route('**/portal/admin/finance/overview?**', route => route.fulfill({ status: 500, json: { error: 'internal' } }))

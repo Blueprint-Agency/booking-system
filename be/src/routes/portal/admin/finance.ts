@@ -91,6 +91,9 @@ const listQuery = z.object({
   sort: z.enum(LEDGER_SORTS).optional(),
   dir: z.enum(['asc', 'desc']).optional(),
 })
+// A page's worth from the top, with `row_count` saying how many there are. Left
+// out, every row comes, as a portal from before this expects. Not for the export.
+const ledgerQuery = listQuery.extend({ rows: z.coerce.number().int().min(1).max(1_000).optional() })
 
 // The summary follows the period and the Entity alone: every other table filter
 // is a question about rows, not about the Entity (FIN-37, FIN-65).
@@ -169,9 +172,10 @@ const app = new Hono()
   // Every Money Event for the filtered period, plus the five figures, what came
   // in and went out, and the per-instructor pay breakdown. The figures cover the
   // WHOLE filtered range, never a page.
-  .get('/', zValidator('query', listQuery), async c =>
-    c.json(await readLedger(tenantId(c), filterFrom(c.req.valid('query')))),
-  )
+  .get('/', zValidator('query', ledgerQuery), async c => {
+    const { rows, ...filter } = c.req.valid('query')
+    return c.json(await readLedger(tenantId(c), filterFrom(filter), rows))
+  })
   // What is waiting on an admin before the money is settled: studio-wide and as
   // of now, whatever period and Entity the figures beside it are for.
   .get('/attention', async c => c.json(await financeAttention(tenantId(c))))

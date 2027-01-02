@@ -50,11 +50,25 @@ export interface PayBox {
   /** What to say beside the box, on `invalid` and `failed`. */
   problem?: string;
   before?: number | null;
+  /**
+   * With `text`: the amount that was stored when the typing began, or that a
+   * conflict has shown since. A save is asked for against this one and never
+   * against whatever is stored by then, or the backend could not tell that
+   * somebody else's amount is being written over.
+   */
+  seen?: number | null;
+  /** The text came back with its row, and nobody has touched it since: only a button saves it. */
+  kept?: true;
 }
 
 export const RESTING: PayBox = { text: null, status: "idle" };
 
-export const typeInto = (text: string): PayBox => ({ text, status: "idle" });
+const against = (seen: number | null | undefined): Pick<PayBox, "seen"> => (seen === undefined ? {} : { seen });
+/** The stored amount the typing in a box is an answer to. */
+export const seenBy = (box: PayBox, stored: number | null): number | null => (box.text === null || box.seen === undefined ? stored : box.seen);
+
+/** `seen` is `seenBy` the box as it was: the first letter typed settles it. */
+export const typeInto = (text: string, seen?: number | null): PayBox => ({ text, status: "idle", ...against(seen) });
 
 /** What the box shows: the typing, else the stored amount. */
 export function shownAmount(box: PayBox, stored: number | null): string {
@@ -74,29 +88,58 @@ export const payPrefix = (shown: string): string => (shown.trim().startsWith("-"
  * The box is left, Enter is pressed (`again`), or Try again is: what it becomes,
  * and the amount to save when there is one. A box already saving starts no second
  * save, so two cannot land out of order. One that failed is tried again only when
- * asked, not each time focus passes through it.
+ * asked, not each time focus passes through it. Kept text is saved only by its
+ * own button (`button`): the Enter that goes down the list may be meant for no
+ * more than to pass it.
  */
 export function commit(
   box: PayBox,
   stored: number | null,
-  { manual = false, again = false }: { manual?: boolean; again?: boolean } = {},
+  { manual = false, again = false, button = false }: { manual?: boolean; again?: boolean; button?: boolean } = {},
 ): { box: PayBox; save?: { amount: number | null } } {
   if (box.text === null || box.status === "saving") return { box };
-  if (!again && (box.status === "failed" || box.status === "conflict")) return { box };
+  if (box.kept && !button) return { box };
+  if (!again && !button && (box.status === "failed" || box.status === "conflict")) return { box };
+  const seen = against(box.seen);
   const parsed = parseAmount(box.text, { negative: manual });
-  if (!parsed.ok) return { box: { text: box.text, status: "invalid", problem: parsed.problem } };
+  if (!parsed.ok) return { box: { text: box.text, status: "invalid", problem: parsed.problem, ...seen } };
   // A manual entry is its amount: without one there is nothing left of it.
   if (manual && parsed.amount === null) {
-    return { box: { text: box.text, status: "invalid", problem: "Enter an amount, or delete the entry" } };
+    return { box: { text: box.text, status: "invalid", problem: "Enter an amount, or delete the entry", ...seen } };
   }
   if (parsed.amount === stored) return { box: RESTING };
-  return { box: { text: box.text, status: "saving" }, save: { amount: parsed.amount } };
+  return { box: { text: box.text, status: "saving", ...seen }, save: { amount: parsed.amount } };
+}
+
+/**
+ * What to keep of a box taken away with its row, or null where nothing typed in
+ * it is lost: it is at rest, holds the stored amount, is saving, or its failure
+ * has been said.
+ */
+export function leftTyping(box: PayBox, stored: number | null, { manual = false }: { manual?: boolean } = {}): PayBox | null {
+  if (box.status !== "idle" && box.status !== "invalid") return null;
+  const { box: next, save } = commit(box, stored, { manual });
+  if (next.text === null) return null;
+  const left = save ? failed(next.text, "The list changed while you were typing.") : next;
+  return { ...left, seen: seenBy(box, stored), kept: true };
+}
+
+/**
+ * A box that was not saved, as its row comes back with `stored`: as it was left,
+ * or a conflict where somebody has changed the amount since it was typed.
+ */
+export function broughtBack(box: PayBox, stored: number | null, { manual = false }: { manual?: boolean } = {}): PayBox {
+  if (box.text === null || seenBy(box, stored) === stored) return box;
+  const typed = parseAmount(box.text, { negative: manual });
+  if (typed.ok && typed.amount === stored) return RESTING;
+  return { ...conflicted(box.text, stored), kept: true };
 }
 
 export const saved = (before: number | null): PayBox => ({ text: null, status: "saved", before });
 export const undone: PayBox = { text: null, status: "undone" };
-export const failed = (text: string, problem: string): PayBox => ({ text, status: "failed", problem });
-export const conflicted = (text: string): PayBox => ({ text, status: "conflict" });
+export const failed = (text: string, problem: string, seen?: number | null): PayBox => ({ text, status: "failed", problem, ...against(seen) });
+/** `theirs` is the amount it says is stored now, which Save mine then replaces knowingly. */
+export const conflicted = (text: string, theirs?: number | null): PayBox => ({ text, status: "conflict", ...against(theirs) });
 
 /** Whether the box holds an amount that is not stored, and must say so. */
 export const unsaved = (box: PayBox): boolean =>

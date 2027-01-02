@@ -2,17 +2,17 @@
  * The Finance overview: the period as a statement, Revenue less Expenses, which
  * an owner reads before they read any individual row.
  *
- * The money half is NOT re-queried. It is `getFinance` over the same period,
- * regrouped: a category breakdown that came from its own SUM would eventually
+ * The money half is NOT re-queried. It is `getFinance`'s own read over the same
+ * period (`getFinanceFigures`), regrouped: a category breakdown that came from its own SUM would eventually
  * disagree with the Gross tile sitting inches above it, and the disagreement
  * would be discovered by an owner, not by a test.
  */
 import { heldOnOpenPurchases } from '../billing/open-purchases'
 import { isMoneyIn } from './events'
-import { getFinance, type FinanceFilter } from './list'
+import { getFinanceFigures, type FinanceFilter } from './list'
 import { revenueByPayment, type RevenueByPayment } from './paid-through'
 import { moneyFlow, toCents } from './totals'
-import type { FinanceInstructorTotal, FinanceLine, FinanceTotals, MoneyFlow } from './totals'
+import type { FigureLine, FinanceInstructorTotal, FinanceLine, FinanceTotals, MoneyFlow } from './totals'
 
 /**
  * What the studio sells, as an owner groups it — coarser than `MoneyEventType`
@@ -83,7 +83,7 @@ interface FinanceOverview extends MoneyFlow {
   classes: []
 }
 
-export function salesByCategory(rows: readonly FinanceLine[]): CategorySales[] {
+export function salesByCategory(rows: readonly FigureLine[]): CategorySales[] {
   const acc = new Map<SaleCategory, { gross: number; collected: number; count: number }>()
   for (const r of rows) {
     const category = saleCategoryOf(r)
@@ -118,7 +118,7 @@ export function salesByCategory(rows: readonly FinanceLine[]): CategorySales[] {
  */
 export async function getFinanceOverview(tenantId: string, filter: FinanceFilter): Promise<FinanceOverview> {
   const [finance, held] = await Promise.all([
-    getFinance(tenantId, { from: filter.from, to: filter.to, entity: filter.entity }),
+    getFinanceFigures(tenantId, filter),
     heldOnOpenPurchases(tenantId),
   ])
   const sales = salesByCategory(finance.rows)

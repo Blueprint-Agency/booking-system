@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { commit, conflicted, failed, parseAmount, payPrefix, RESTING, saved, shownAmount, typeInto, unsaved } from "./pay-box";
+import { broughtBack, commit, conflicted, failed, leftTyping, parseAmount, payPrefix, RESTING, saved, seenBy, shownAmount, typeInto, unsaved } from "./pay-box";
 
 test("PAYR-28 malformed pay is refused in place and never read as an amount or as cleared", () => {
   for (const text of ["8-0", "1e", "1e3", "80.", "80.555", "1,2", "12,34", "--5", "eighty", "80 90", "S$", "NaN", "Infinity"]) {
@@ -59,6 +59,56 @@ test("PAYR-29 a save that did not land keeps the typing, says so, and is tried a
     assert.equal(commit(box, 40).save, undefined, "focus passing through it is not asking");
     assert.deepEqual(commit(box, 40, { again: true }).save, { amount: 60 });
   }
+});
+
+test("PAYR-38 a box taken away with its row keeps what was typed and not stored, and half an amount is not one to save", () => {
+  const left = leftTyping(typeInto("9"), 40);
+  assert.deepEqual([left?.text, left?.status], ["9", "failed"]);
+  assert.ok(unsaved(left!));
+  assert.equal(leftTyping(typeInto("8o"), 40)?.status, "invalid");
+  assert.equal(leftTyping(typeInto(""), 40)?.text, "", "cleared is typed too");
+  // Nothing is lost of these, or it was said already.
+  for (const box of [RESTING, typeInto("40"), { text: "60", status: "saving" as const }, failed("60", "Network error"), conflicted("60"), saved(40)]) {
+    assert.equal(leftTyping(box, 40), null, box.status);
+  }
+});
+
+test("PAYR-39 typing is an answer to the amount stored when it began, whatever is stored by the time it is saved", () => {
+  let box = typeInto("9", seenBy(RESTING, 40));
+  // Somebody else's 50 arrives under it, and the typing goes on.
+  box = typeInto("95", seenBy(box, 50));
+  const { box: saving, save } = commit(box, 50);
+  assert.deepEqual([save?.amount, seenBy(saving, 50)], [95, 40]);
+  // The same of one that failed, a slip corrected, and nothing at all seen there.
+  assert.equal(seenBy(commit(failed("95", "Network error", 40), 50, { again: true }).box, 50), 40);
+  const slip = commit(typeInto("9o", 40), 50).box;
+  assert.equal(seenBy(typeInto("90", seenBy(slip, 50)), 50), 40);
+  assert.equal(seenBy(typeInto("90", null), 50), null);
+  // A conflict has shown theirs, so Save mine is an answer to that.
+  assert.equal(seenBy(commit(conflicted("95", 50), 50, { button: true }).box, 50), 50);
+  assert.equal(seenBy(commit(conflicted("95", 50), 55, { button: true }).box, 55), 50, "and not to one shown to nobody");
+});
+
+test("PAYR-39 kept text comes back as it was left, or as a conflict where the amount has changed, and no Enter saves it", () => {
+  const left = leftTyping(typeInto("9", 40), 40)!;
+  const same = broughtBack(left, 40);
+  assert.deepEqual([same.text, same.status], ["9", "failed"]);
+  const changed = broughtBack(left, 50);
+  assert.deepEqual([changed.text, changed.status], ["9", "conflict"]);
+  const invalid = broughtBack(leftTyping(typeInto("8o", 40), 40)!, 50);
+  assert.deepEqual([invalid.text, invalid.status], ["8o", "conflict"]);
+  for (const box of [same, changed, invalid]) {
+    const entered = commit(box, 50, { again: true });
+    assert.deepEqual(entered, { box }, `${box.status}: passed by`);
+    assert.deepEqual(commit(typeInto("95", seenBy(box, 50)), 50).save, { amount: 95 }, `${box.status}: edited`);
+  }
+  const again = commit(same, 50, { button: true });
+  assert.deepEqual([again.save, seenBy(again.box, 50)], [{ amount: 9 }, 40], "Try again still asks against what was seen");
+  assert.deepEqual(broughtBack(leftTyping(typeInto("50", 40), 40)!, 50), RESTING, "theirs is the same amount");
+  // One that was asked for and failed is asked for again by Enter, as it always was.
+  assert.deepEqual(commit(broughtBack(failed("60", "Network error", 40), 40), 40, { again: true }).save, { amount: 60 });
+  assert.equal(broughtBack(failed("60", "Network error", 40), 50).status, "conflict");
+  assert.equal(broughtBack(RESTING, 50), RESTING);
 });
 
 test("FIN-143 pay reads as money going out, and a deduction never as more of it", () => {
