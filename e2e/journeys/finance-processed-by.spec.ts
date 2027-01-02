@@ -197,8 +197,8 @@ test('FIN-148 what an instructor is paid is added, read on the summary, opened f
   // The older tab's address still opens the pay.
   await page.goto(`${urls.portal}/admin/finance?tab=pay`)
   await expect(report(page).getByLabel('Show', { exact: true })).toContainText('All instructor pay')
-  await page.getByRole('button', { name: 'Add extra pay or deduction' }).click()
-  const form = page.getByRole('dialog', { name: 'Add extra pay or deduction' })
+  await page.getByRole('button', { name: 'Adjust instructor pay' }).click()
+  const form = page.getByRole('dialog', { name: 'Adjust instructor pay' })
   await choose(form.getByLabel('Instructor'), instructor)
   await form.getByLabel('Amount').fill('1234.50')
   await form.getByLabel('Reason').fill(reason)
