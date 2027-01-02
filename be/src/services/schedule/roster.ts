@@ -27,7 +27,7 @@
  * joins, the completed-window filter and the name lookups, which are its own
  * business.
  */
-import { and, eq, inArray, isNull, ne } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, not, or } from 'drizzle-orm'
 import { anyOf } from '../../db/any-of'
 import { db } from '../../db'
 import {
@@ -45,6 +45,7 @@ import { staffUsers } from '../../db/schema/identity'
 import type { ErrorCode } from '../../shared/error-codes'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { recordSessionAssigned } from '../attention/session-assigned'
+import { managesPt } from '../auth/instructor-permissions'
 import { mergeRoster, payMoves, type PayMove, type RosterEntry, type RosterPatch } from './roster-merge'
 
 export type { PayMove, RosterAssignment, RosterPatch } from './roster-merge'
@@ -89,6 +90,9 @@ const sgd = (paySgd: string | null): number | null => (paySgd == null ? null : N
  * `archivedToo` is for what is not a new assignment: someone already on the
  * event, or a one-off pay line for someone who has left.
  *
+ * `forPt` is a new assignment to a private session, which only an active
+ * Instructor who may Manage PT sessions is given (be/docs/adr/0019).
+ *
  * The rows are read `FOR KEY SHARE`, so an archive of one of them and this
  * assignment take turns: whichever is second sees the other
  * (auth/staff-archive.ts). No stronger: a leave submission holds the same row.
@@ -101,7 +105,7 @@ export async function ensureInstructors(
   tenantId: string,
   instructorIds: string[],
   tx?: Tx,
-  { archivedToo = false }: { archivedToo?: boolean } = {},
+  { archivedToo = false, forPt = false }: { archivedToo?: boolean; forPt?: boolean } = {},
 ): Promise<void> {
   if (instructorIds.length === 0) return
   const unique = Array.from(new Set(instructorIds.map(id => id.toLowerCase())))
@@ -128,6 +132,28 @@ export async function ensureInstructors(
     .insert(instructors)
     .values(unique.map(staffUserId => ({ tenantId, staffUserId })))
     .onConflictDoNothing({ target: instructors.staffUserId })
+  if (!forPt) return
+  const [refused] = await exec(tx)
+    .select({ name: staffUsers.name, status: staffUsers.status })
+    .from(staffUsers)
+    .innerJoin(instructors, eq(instructors.staffUserId, staffUsers.id))
+    .where(
+      and(
+        eq(staffUsers.tenantId, tenantId),
+        inArray(staffUsers.id, unique),
+        or(ne(staffUsers.status, 'active'), not(managesPt())),
+      ),
+    )
+    .limit(1)
+  if (refused) {
+    const name = refused.name || 'That instructor'
+    throw new BadRequestError('instructor_not_for_pt', {
+      message:
+        refused.status === 'active'
+          ? `${name} can't be chosen for PT sessions. Pick someone else, or turn on Manage PT sessions for them on the Staff page.`
+          : `${name} hasn't joined yet, so they can't be chosen for PT sessions. Pick someone else.`,
+    })
+  }
 }
 
 /**
@@ -392,7 +418,7 @@ export async function replaceRoster(
     ...(patch.supportingInstructorIds ?? []),
   ].map(id => id.toLowerCase())
   const already = new Set(existing.map(r => r.instructorId))
-  await ensureInstructors(tenantId, named.filter(id => !already.has(id)), tx)
+  await ensureInstructors(tenantId, named.filter(id => !already.has(id)), tx, { forPt: ref.kind === 'pt_session' })
   await ensureInstructors(tenantId, named.filter(id => already.has(id)), tx, { archivedToo: true })
 
   if (ref.kind === 'workshop') {

@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from 'hono'
-import type { InstructorPermission } from '../db/enums'
+import type { InstructorSwitch } from '../db/enums'
 import { ERROR_CODES } from '../shared/error-codes'
 
 /**
@@ -16,7 +16,7 @@ import { ERROR_CODES } from '../shared/error-codes'
  * any ownership check in the service, so an Instructor with the switch off on
  * someone else's class is told about the permission, not the ownership.
  */
-export function requirePermission(key: InstructorPermission): MiddlewareHandler {
+export function requirePermission(key: InstructorSwitch): MiddlewareHandler {
   return async (c, next) => {
     const permissions = c.get('staffPermissions')
     if (!permissions) return c.json({ error: ERROR_CODES.unauthenticated }, 401)

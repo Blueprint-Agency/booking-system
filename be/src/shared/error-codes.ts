@@ -160,6 +160,7 @@ export const ERROR_CODES = {
   import_refused: 'import_refused',
   instructor_not_active: 'instructor_not_active',
   instructor_not_assigned: 'instructor_not_assigned',
+  instructor_not_for_pt: 'instructor_not_for_pt',
   instructor_not_found: 'instructor_not_found',
   instructor_only_applies_to_bound_pt: 'instructor_only_applies_to_bound_pt',
   instructor_required: 'instructor_required',

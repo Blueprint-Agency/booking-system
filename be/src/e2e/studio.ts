@@ -3,6 +3,7 @@ import { and, eq, inArray, like, lt, sql } from 'drizzle-orm'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { Hono } from 'hono'
 import { withTenant } from '../db'
+import { ALL_INSTRUCTOR_PERMISSIONS } from '../db/enums'
 import * as schema from '../db/schema'
 import { env } from '../env'
 import { seedEntities } from '../db/seed/entities'
@@ -353,7 +354,10 @@ export async function createE2eStudio({
   }
   const spareAdmin = await staffMember('admin', 'E2E Spare', 'spare-admin')
   const instructor = await staffMember('instructor', 'E2E Teacher')
-  await db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: instructor.id })
+  // PT too, which a new Instructor starts without: journeys have them run private sessions.
+  await db
+    .insert(schema.instructors)
+    .values({ tenantId: tenant.id, staffUserId: instructor.id, permissions: [...ALL_INSTRUCTOR_PERMISSIONS] })
 
   const catalogue = {
     packageName: 'E2E five pack',

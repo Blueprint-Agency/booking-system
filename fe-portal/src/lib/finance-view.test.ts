@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FinanceRow } from "./finance";
-import { amountOf, cameBack, customerHref, inPlace, itemHref, manualEntryAdded, pageShown, paidLine, paidThroughText, paidWhere, paidWith, pastMonthNotice, rowKey, signedSgd, staffHref, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
+import { amountOf, cameBack, customerHref, figuresMoved, inPlace, itemHref, manualEntryAdded, pageShown, paidLine, paidThroughText, paidWhere, paidWith, pastMonthNotice, rowKey, signedSgd, staffHref, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
+
+test("FIN-169 a change of pay says what it did to Instructor pay and Profit, and nothing where it moved neither", () => {
+  const was = { instructor_pay_sgd: 300, profit_sgd: 50 };
+  assert.equal(figuresMoved(was, { instructor_pay_sgd: 380, profit_sgd: -30 }), "Instructor pay S$380.00, Profit −S$30.00");
+  assert.equal(figuresMoved(was, { ...was }), "");
+  assert.equal(figuresMoved(null, was), "", "there were none to move");
+});
 
 const pay = (id: string, who: string, paySgd: number | null, more: Partial<FinanceRow> = {}): FinanceRow => ({
   kind: "instructor_pay",

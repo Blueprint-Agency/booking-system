@@ -6,9 +6,10 @@
  *
  * Two things it must never do, both easy to do by accident:
  *
- *   1. Total anything. The figures over the list come from the backend and cover
- *      every filtered row; the list is paged, and a page's total would quietly
- *      answer a different question than the one asked.
+ *   1. Total anything. The card of figures is the summary's, of the whole period
+ *      whatever is listed, and the line over the list is the backend's, of every
+ *      filtered row; the list is paged, and a page's total would quietly answer
+ *      a different question than the one asked.
  *   2. Decide which rows are editable. `row.editable` says so. A purchase or a
  *      refund is the payment provider's record, and is only ever read here.
  *
@@ -47,6 +48,7 @@ import {
   financeErrorMessage,
   financeNeedsReload,
   NO_ENTITY_LABEL,
+  type FinanceOverview,
   type FinanceResponse,
   type FinanceRow,
   type LedgerSort,
@@ -97,7 +99,7 @@ import { useRead } from "@/lib/use-read";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { PayAmount, PayHistory, type PayDrafts } from "./pay-amount";
-import { needsAmount } from "./summary";
+import { CARD, needsAmount, NotIncluded, noFeeRecorded } from "./summary";
 
 /** Date, customer, item, who sold or taught it and the amount; the type and how it was paid have columns where there is room. */
 const COLUMNS = cn(
@@ -126,12 +128,15 @@ export function Report({
   onFilter,
   sort,
   onSort,
-  unset,
+  overview,
+  overviewFailed,
+  onRetryOverview,
   focusFirst,
   onFocused,
   reloadKey,
   nameOf,
   onChanged,
+  onReread,
   onReady,
 }: {
   /** Whether this tab is the one shown. It stays mounted, so what is typed outlives a look at another, and reads only while it is. */
@@ -142,8 +147,10 @@ export function Report({
   onFilter: Dispatch<SetStateAction<ReportFilter>>;
   sort: LedgerSort;
   onSort: (sort: LedgerSort) => void;
-  /** How many sessions in the period need an amount, whatever the filter; undefined while the summary has not said. */
-  unset: number | undefined;
+  /** The summary's figures, of the whole period and Entity whatever the filter; null until they are read. */
+  overview: FinanceOverview | null;
+  overviewFailed: boolean;
+  onRetryOverview: () => void;
   /** Somebody came here to fill in amounts: the first box takes the cursor, once. */
   focusFirst: boolean;
   onFocused: () => void;
@@ -153,6 +160,8 @@ export function Report({
   nameOf: (staffId: string) => string | undefined;
   /** An amount was stored or an entry deleted, so the summary's figures have moved. */
   onChanged: () => void;
+  /** Try again is reading the list, and the figures are not to be older than it. */
+  onReread: () => void;
   /** Whether the list answers the filter, and has rows: what Export would give. */
   onReady: (ready: boolean) => void;
 }) {
@@ -171,7 +180,8 @@ export function Report({
   // filter or order leaves the last list up, dimmed, until the new one is in.
   const period = `${JSON.stringify(range)}|${entity}`;
   const asked = `${period}|${JSON.stringify(filter)}|${sort.by}|${sort.down}`;
-  const [loaded, setLoaded] = useState<{ period: string; asked: string; answer: FinanceResponse } | null>(null);
+  const narrowed = narrowedBy(filter) > 0;
+  const [loaded, setLoaded] = useState<{ period: string; asked: string; narrowed: boolean; answer: FinanceResponse } | null>(null);
   const [error, setError] = useState<LoadError | null>(null);
   // Set when a reading behind the list failed: the rows still show, and say so.
   const [stale, setStale] = useState(false);
@@ -213,6 +223,7 @@ export function Report({
         setLoaded((was) => ({
           period,
           asked,
+          narrowed,
           answer: same && was?.asked === asked ? { ...answer, rows: inPlace(was.answer.rows, answer.rows, justSet.current) } : answer,
         }));
         have.current = asked;
@@ -232,7 +243,7 @@ export function Report({
         setError(loadError(err));
       }
     },
-    [api, timezone, filter, sort, range, entity, period, asked],
+    [api, timezone, filter, sort, range, entity, period, asked, narrowed],
   );
   // Read on coming to the tab, too. A row just added takes its own place in the order.
   const added = useRef(reloadKey);
@@ -323,16 +334,26 @@ export function Report({
     }
     // One changed a moment ago is kept on the list, but not once it is gone.
     justSet.current = new Set([...justSet.current].filter((key) => key !== rowKey(row)));
-    await reload.current();
     onChanged();
+    await reload.current();
+  }
+
+  function again() {
+    onReread();
+    return load();
+  }
+  const card = useRef<HTMLDivElement>(null);
+  function figuresAgain() {
+    // The button goes as the reading starts: the card it stood in keeps the focus.
+    card.current?.focus({ preventScroll: true });
+    onRetryOverview();
   }
 
   const onlyUnset = filter.show === NEEDS_AMOUNT;
   const selects = [whatOf(filter), filter.paid, filter.by, filter.location].filter(Boolean).length;
-  const narrowed = narrowedBy(filter) > 0;
   // Narrowed by what is no choice of the dropdowns, a line of Summary or an older address: each reads it all the same.
   const other = unlisted(filter);
-  const toSet = unsetCount(unset, filter, current ? data?.unpriced_count : undefined);
+  const toSet = unsetCount(overview?.unpriced_count, filter, current ? data?.unpriced_count : undefined);
   const edited = new Set((data?.edited_pay ?? []).map((e) => `${e.pay_kind}:${e.id}:${e.instructor_id}`));
   const pastMonth = (data?.lists?.pay ?? rows.some((r) => r.editable)) ? pastMonthNotice(range, today) : null;
   const head = (by: LedgerSortKey, label: string, className?: string, end?: boolean) => (
@@ -348,18 +369,35 @@ export function Report({
 
   return (
     <div className="space-y-3">
-      {((toSet ?? 0) > 0 || onlyUnset) && (
-        <p className="flex items-center justify-between gap-x-4 rounded-lg bg-warning/15 px-3.5 py-2.5 text-sm font-medium text-warning-ink">
-          <span className="min-w-0">{toSet ? `${needsAmount(toSet)}. Not in the totals yet.` : toSet === 0 ? "Every session has an amount." : "Only sessions that need an amount."}</span>
-          <button
-            type="button"
-            onClick={() => narrow(onlyUnset ? { show: "" } : { ...NO_FILTER, show: NEEDS_AMOUNT })}
-            className="shrink-0 rounded font-semibold underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            {onlyUnset ? "Show everything" : "Show them"}
-          </button>
-        </p>
-      )}
+      <div className="mb-part space-y-3 md:mb-6">
+        <div
+          ref={card}
+          role="group"
+          aria-label="The period's figures"
+          tabIndex={-1}
+          className="rounded-xl outline-none focus-visible:rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {overviewFailed ? (
+            <div className={CARD}>
+              <LoadFailure what="the period's figures" onRetry={figuresAgain} />
+            </div>
+          ) : (
+            <PeriodFigures overview={overview} />
+          )}
+        </div>
+        {((toSet ?? 0) > 0 || onlyUnset) && (
+          <NotIncluded words={toSet ? `${needsAmount(toSet)}. Not in the totals yet.` : toSet === 0 ? "Every session has an amount." : "Only sessions that need an amount."}>
+            <button
+              type="button"
+              onClick={() => narrow(onlyUnset ? { show: "" } : { ...NO_FILTER, show: NEEDS_AMOUNT })}
+              className="shrink-0 rounded font-semibold underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {onlyUnset ? "Show everything" : "Show them"}
+            </button>
+          </NotIncluded>
+        )}
+        {(overview?.stripe_fees_missing ?? 0) > 0 && <NotIncluded words={noFeeRecorded(overview!.stripe_fees_missing)} />}
+      </div>
 
       <FilterBar
         on={selects}
@@ -402,11 +440,11 @@ export function Report({
       {locations.status === "failed" && (
         <LoadFailure what="the locations" variant="inline" detail="The Location filter is incomplete." onRetry={retryLocations} />
       )}
-      {stale && <LoadFailure what="the latest amounts" variant="inline" onRetry={() => load()} />}
+      {stale && <LoadFailure what="the latest amounts" variant="inline" onRetry={again} />}
 
       <div>
-        <ListCount onClear={narrowed ? () => narrow(NO_FILTER) : undefined}>
-          {data && !error && <Totals data={data} count={count} narrowed={narrowed} />}
+        <ListCount busy={data !== null && !error && !current} onClear={narrowed ? () => narrow(NO_FILTER) : undefined}>
+          {data && !error && <Listed data={data} count={count} narrowed={loaded!.narrowed} />}
         </ListCount>
         {pastMonth && <p className="text-xs text-muted">{pastMonth}</p>}
       </div>
@@ -414,7 +452,7 @@ export function Report({
       {/* A list that failed to load is never drawn as "Nothing in this period". */}
       {error ? (
         <TableCard>
-          <LoadFailure what="the report" detail={error.detail} onRetry={() => load()} />
+          <LoadFailure what="the report" detail={error.detail} onRetry={again} />
         </TableCard>
       ) : !data ? (
         <div className="flex justify-center py-16 text-muted">
@@ -507,19 +545,54 @@ export function Report({
 export { NEWEST };
 
 /**
- * The summary's own figures under the same names, over what is listed. Profit is
- * the whole studio's, so a narrowed list has none, and says only what it holds.
+ * The whole period's figures, the summary's own by the same names: a list down to
+ * the table's first width, a row of four from it. Before they are read each has
+ * its place, empty, so the card is as tall then as after. What they leave out is
+ * said under it once they are read, and does move the list down.
  */
-function Totals({ data, count, narrowed }: { data: FinanceResponse; count: number; narrowed: boolean }) {
-  const sales = !narrowed || (data.lists?.sales ?? data.rows.some((r) => r.pay_kind === null && r.kind !== "fee"));
-  const pay = !narrowed || (data.lists?.pay ?? data.rows.some((r) => r.pay_kind !== null));
+function PeriodFigures({ overview }: { overview: FinanceOverview | null }) {
+  const figures: [label: string, sgd: number | undefined][] = [
+    ["Revenue", overview?.revenue_sgd],
+    ["Instructor pay", overview?.instructor_pay_sgd],
+    ["Stripe fees", overview?.stripe_fees_sgd],
+    ["Profit", overview?.profit_sgd],
+  ];
+  return (
+    <div className="@container">
+      <dl aria-busy={!overview} className={cn(CARD, "px-4 py-1 @[640px]:grid @[640px]:grid-cols-4 @[640px]:p-0")}>
+        {figures.map(([label, sgd]) => (
+          <div
+            key={label}
+            className={cn(
+              "group flex items-baseline justify-between gap-4 py-2 last:mt-1 last:border-t last:border-border last:py-2.5",
+              "@[640px]:block @[640px]:border-warm @[640px]:px-3.5 @[640px]:py-4 @[640px]:not-first:border-l @[640px]:last:mt-0 @[640px]:last:border-t-0 @[640px]:last:border-warm @[640px]:last:py-4 @[940px]:px-5.5",
+            )}
+          >
+            <dt className="text-sm text-muted @max-[640px]:group-last:font-semibold @max-[640px]:group-last:text-ink">{label}</dt>
+            {/* Beside the open menu a cell is narrow: a figure of seven digits still stands on one line. */}
+            <dd className="whitespace-nowrap text-sm font-semibold tabular-nums text-ink group-last:text-base @[640px]:mt-1 @[640px]:text-base @[940px]:text-title @[940px]:group-last:text-title">
+              {sgd === undefined ? <span aria-hidden className="inline-block w-20 rounded-sm bg-warm">&nbsp;</span> : signedSgd(sgd)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+/**
+ * How many are listed and, of a narrowed list, its own figures: only those it
+ * holds, and no Profit, which is the whole studio's.
+ */
+function Listed({ data, count, narrowed }: { data: FinanceResponse; count: number; narrowed: boolean }) {
+  const sales = data.lists?.sales ?? data.rows.some((r) => r.pay_kind === null && r.kind !== "fee");
+  const pay = data.lists?.pay ?? data.rows.some((r) => r.pay_kind !== null);
   return (
     <>
       <span>{plural(count, "transaction")}</span>
-      {sales && <Figure label="Revenue" sgd={data.revenue_sgd} />}
-      {pay && <Figure label="Instructor pay" sgd={data.instructor_pay_sgd} />}
-      {(!narrowed || data.stripe_fees_sgd > 0) && <Figure label="Stripe fees" sgd={data.stripe_fees_sgd} />}
-      {!narrowed && <Figure label="Profit" sgd={data.profit_sgd} />}
+      {narrowed && sales && <Figure label="Revenue" sgd={data.revenue_sgd} />}
+      {narrowed && pay && <Figure label="Instructor pay" sgd={data.instructor_pay_sgd} />}
+      {narrowed && data.stripe_fees_sgd > 0 && <Figure label="Stripe fees" sgd={data.stripe_fees_sgd} />}
     </>
   );
 }

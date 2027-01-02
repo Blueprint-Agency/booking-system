@@ -95,8 +95,9 @@ const app = new Hono()
     const rows = await merchSvc.listMerch(tenantId(c), { includeArchived: false })
     return c.json({ merch: rows.map(merchSvc.serializeMerch) })
   })
+  // Who a member may choose for an Instructor-Bound PT package, and nothing else reads it.
   .get('/instructors', async c => {
-    const instructors = await classCatalog.listActiveInstructors(tenantId(c))
+    const instructors = await classCatalog.listPtInstructors(tenantId(c))
     return c.json({ instructors })
   })
   // Active class types — used by the fe-client PT request form's class type dropdown.

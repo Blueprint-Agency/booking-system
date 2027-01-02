@@ -35,7 +35,7 @@ const app = new Hono()
   .get('/', zValidator('query', listQuery), async c => {
     const q = c.req.valid('query')
     const rows = await svc.listInstructors(tenantId(c), { status: q.status })
-    return c.json({ instructors: rows.map(serialize) })
+    return c.json({ instructors: rows.map(r => ({ ...serialize(r), for_pt: r.forPt })) })
   })
   .post('/', zValidator('json', createSchema), async c => {
     const body = c.req.valid('json')

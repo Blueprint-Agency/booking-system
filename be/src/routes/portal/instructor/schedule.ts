@@ -43,10 +43,10 @@ import { studioTimetableRoutes, timetableRoutes } from '../timetable-read'
  *                           main-instructor check lives in the service.
  *
  * Creating a class, previewing or creating a series, and cancelling a class are
- * the **Schedule classes** Instructor Permission (be/docs/adr/0012); booking a
- * member onto a class, reading their packages and the three waitlist actions
- * are **Manage rosters**. The timetable is neither: it is what an Instructor
- * teaches from.
+ * the **Schedule classes** Instructor Permission (be/docs/adr/0012). Booking a
+ * member onto a class, reading their packages and the three waitlist actions are
+ * every Instructor's, on a class they lead (be/docs/adr/0019), and so is the
+ * timetable.
  *
  * Most of these routes are written once for both portals (the Admin's mount is
  * `../admin/schedule.ts`), so no permission is applied inside them. Each gated
@@ -56,18 +56,12 @@ import { studioTimetableRoutes, timetableRoutes } from '../timetable-read'
  * `403 forbidden_permission`, never told about ownership or a malformed body.
  */
 const schedulesClasses = requirePermission('schedule_classes')
-const managesRosters = requirePermission('manage_rosters')
 
 const app = new Hono()
   .on('POST', '/classes', schedulesClasses)
   .on('POST', '/series/preview', schedulesClasses)
   .on('POST', '/series', schedulesClasses)
   .on('POST', '/classes/:id/cancel', schedulesClasses)
-  .on('GET', '/classes/:id/members', managesRosters)
-  .on('GET', '/classes/:id/packages', managesRosters)
-  .on('POST', '/classes/:id/bookings', managesRosters)
-  // `/*` matches the bare `/classes/:id/waitlist` (join) too.
-  .use('/classes/:id/waitlist/*', managesRosters)
   // The class waitlist of a class the caller teaches: put a member in line,
   // Add to class (never an overbook), Remove (spec-waitlist.md §7).
   .route('/', classWaitlistRoutes('instructor'))

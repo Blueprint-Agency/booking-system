@@ -25,7 +25,7 @@ import { deliverStaffSale } from '../billing/webhook-handler'
 import { tenantTimezone } from '../tenants/tenants'
 import { ADD_ON_ATTACHED_REASON, ADD_ON_REMOVED_REASON, holdAddOnSales, keepAddOnSale, keepSaleLocations } from './add-on-sale'
 import { isVoided, lockPackages, recordAdjustment, type Tx } from './ledger'
-import { listActiveInstructors } from '../schedule/client-catalog'
+import { listPtInstructors } from '../schedule/client-catalog'
 import { activationExpiry, computeActive } from './validity'
 import { boundInstructorChange, homeLocationMove, liveUnlimited } from './purchase'
 
@@ -441,13 +441,13 @@ export async function setBoundInstructor(
   return db.transaction(async tx => {
     const pkg = await editablePackage(tx, input)
 
-    // The Tenant's active instructors, read only when there is a pick to check
+    // The Tenant's PT instructors, read only when there is a pick to check
     // against them — clearing a binding needs no roster. Same set the checkout
     // picker is fed from, so the two paths refuse the same people. Read through
     // the transaction's own handle: tenant context is transaction-local, so a
     // read on another pooled connection is outside it.
     const roster = input.instructorId
-      ? (await listActiveInstructors(input.tenantId, tx)).map(i => i.id)
+      ? (await listPtInstructors(input.tenantId, tx)).map(i => i.id)
       : []
 
     const change = boundInstructorChange(pkg.kind, pkg.boundInstructorId, input.instructorId, roster)

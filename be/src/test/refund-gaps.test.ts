@@ -221,7 +221,7 @@ describe('money that goes back another way', { skip: integrationTestsEnabled ? f
     admin = await fixtures.staffAt(one, fixtures.at('admin'), 'admin')
     instructor = await fixtures.staffAt(one, fixtures.at('instructor'), 'instructor')
     coach = await fixtures.staffAt(one, fixtures.at('coach'), 'instructor')
-    await fixtures.insertRow('instructors', one.id, { staff_user_id: coach.row.id })
+    await fixtures.insertRow('instructors', one.id, { staff_user_id: coach.row.id, permissions: '{schedule_classes,take_pt_bookings,manage_rosters}' })
     const location = await fixtures.insertRow('locations', one.id, { name: `Gaps premises ${run}` })
     const room = await fixtures.insertRow('rooms', one.id, { location_id: location.id, name: `Gaps room ${run}` })
     place = { locationId: location.id as string, roomId: room.id as string }

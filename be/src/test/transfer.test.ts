@@ -348,6 +348,30 @@ describe('moving a studio between deployments', () => {
     assert.deepEqual([...rows].map(r => r.permissions), ['{schedule_classes,take_pt_bookings,manage_rosters}'])
   })
 
+  test('STF-74 the day a staff member joined travels in the archive, and an archive from before it was kept restores without', options, async () => {
+    const source = await studioWithData(`joinedsrc-${Date.now()}`)
+    const archive = await transfer.exportTenant(source)
+    withoutStaffRows(archive)
+    const teacher = {
+      tenant_id: source,
+      name: 'Long Serving',
+      languages: [],
+      role: 'instructor',
+      status: 'active',
+    }
+    archive.rows.staff_users = [
+      { ...teacher, id: randomUUID(), auth_user_id: randomUUID(), email: 'set@joined.test', joined_on: '2019-06-01' },
+      { ...teacher, id: randomUUID(), auth_user_id: randomUUID(), email: 'old@joined.test' },
+    ]
+    const target = await emptyTenant(`joineddst-${Date.now()}`)
+    await transfer.importTenant(target, archive)
+
+    // Read back out of the copy's own export, so both directions carry it.
+    const again = await transfer.exportTenant(target)
+    const joined = Object.fromEntries(again.rows.staff_users!.map((r: any) => [r.email, r.joined_on]))
+    assert.deepEqual(joined, { 'set@joined.test': '2019-06-01', 'old@joined.test': null })
+  })
+
   test('TEN-159 where a sale was sold and what it was travel in the archive onto the copy’s own rows, and an archive from before Finance kept them restores without', options, async () => {
     const source = await studioWithData(`assoldsrc-${Date.now()}`)
     const one = async (statement: ReturnType<typeof sql>) => (await harness.db.execute<{ id: string }>(statement))[0]!.id

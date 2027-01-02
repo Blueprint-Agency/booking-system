@@ -346,22 +346,19 @@ describe('Staff attention: waitlist and series', { skip: integrationTestsEnabled
     }
   })
 
-  test('ATN-206 an instructor who can’t manage rosters is not shown a free seat they could not fill, and is once an admin lets them', async () => {
+  test('ATN-206 an instructor is shown a free seat on a class they lead whatever their switches, and not one on a colleague’s', async () => {
     harness.clock.set(T0)
     const studio = await freshStudio()
     const admin = await adminAt(studio)
     const tara = await instructorAt(studio, admin, 'tara')
     const cls = await classIn(studio, tara, admin, 2 * HOUR)
     await wait(studio, cls.id)
-    const permit = (permissions: string[]) => send(`/portal/admin/staff/${tara.id}`, admin.headers, 'PATCH', { permissions })
+    const omar = await instructorAt(studio, admin, 'omar')
 
-    await json(await permit(['take_pt_bookings', 'schedule_classes']), 200)
-    assert.deepEqual(await itemsOf(tara, 'waitlist_seat_free'), [])
-    assert.equal((await summary(tara)).needs_action, 0)
-    assert.equal((await itemsOf(admin, 'waitlist_seat_free')).length, 1)
-
-    await json(await permit(['take_pt_bookings', 'schedule_classes', 'manage_rosters']), 200)
+    await json(await send(`/portal/admin/staff/${tara.id}`, admin.headers, 'PATCH', { permissions: [] }), 200)
     assert.equal((await itemsOf(tara, 'waitlist_seat_free')).length, 1)
+    assert.equal((await summary(tara)).needs_action, 1)
+    assert.deepEqual(await itemsOf(omar, 'waitlist_seat_free'), [])
   })
 
   // ── series_ending ───────────────────────────────────────────────────

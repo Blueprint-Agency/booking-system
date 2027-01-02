@@ -1,6 +1,7 @@
 "use client";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { MoreVertical } from "lucide-react";
+import { placeList } from "@/lib/select-menu";
 import { cn } from "@/lib/utils";
 
 export interface MenuAction {
@@ -14,6 +15,10 @@ export interface MenuAction {
  * The three-dot menu on a row. Opening it puts focus on the first action; the
  * arrow keys move, Escape closes. Focus goes back to the button before an
  * action runs, so a dialog it opens returns there when it closes.
+ *
+ * The menu is in the browser's top layer, as `SelectMenu`'s list is, so neither
+ * the table it is in nor a phone's tab bar cuts it off, and it opens upward
+ * where there is no room below.
  */
 export function ActionsMenu({
   label,
@@ -30,11 +35,43 @@ export function ActionsMenu({
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
 
+  // Placed before it paints, and again whenever the page moves under it.
+  useLayoutEffect(() => {
+    const popup = menu.current;
+    if (!open || !popup) return;
+    if (popup.showPopover && !popup.matches(":popover-open")) popup.showPopover();
+    const { offsetWidth: width, offsetHeight: height } = popup;
+    const place = () => {
+      if (!button.current) return;
+      const trigger = button.current.getBoundingClientRect();
+      const view = window.visualViewport;
+      const at = placeList(
+        // Its right edge under the button's.
+        { top: trigger.top, height: trigger.height, left: trigger.right - width, width },
+        { width, height },
+        {
+          top: view?.offsetTop ?? 0,
+          left: view?.offsetLeft ?? 0,
+          width: view?.width ?? window.innerWidth,
+          height: view?.height ?? window.innerHeight,
+        },
+      );
+      popup.style.top = `${at.top}px`;
+      popup.style.left = `${at.left}px`;
+      popup.style.maxHeight = `${at.maxHeight}px`;
+    };
+    place();
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
-    // All of it, and not only the row in focus, clear of a phone's tab bar.
-    menu.current?.scrollIntoView({ block: "nearest" });
+    menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
     const onDown = (e: MouseEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
@@ -100,8 +137,9 @@ export function ActionsMenu({
           ref={menu}
           role="menu"
           aria-label={label}
+          popover="manual"
           onKeyDown={onKeyDown}
-          className="absolute right-0 top-full z-20 mt-1 w-56 max-w-[calc(100vw-2.5rem)] rounded-lg border border-border bg-card p-1 shadow-modal"
+          className="fixed inset-auto z-50 m-0 h-auto w-56 max-w-[calc(100vw-2.5rem)] overflow-y-auto rounded-lg border border-border bg-card p-1 text-ink shadow-modal"
         >
           {actions.map((a) => (
             <button

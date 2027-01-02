@@ -54,7 +54,9 @@ function PackageChoice({
   onBook: () => void;
   onCancel: () => void;
 }) {
-  const note = pick.options.find((o) => o.id === chosen)?.note;
+  const picked = pick.options.find((o) => o.id === chosen);
+  // The select itself already says an expired one has expired.
+  const note = picked?.expired ? null : picked?.note;
   return (
     <div className="mt-2 space-y-1.5 rounded-md border border-border bg-card p-2.5">
       <label htmlFor="roster-package" className="text-xs font-medium text-muted">

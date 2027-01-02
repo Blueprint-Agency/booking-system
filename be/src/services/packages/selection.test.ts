@@ -493,4 +493,35 @@ const ok = (r: ReturnType<typeof selectPackage>) => {
   assert.deepStrictEqual(select([disputed]), { ok: false, refusal: 'package_payment_disputed' })
 }
 
+// --- staff adding to a class that has started -----------------------------------
+
+// A package that has expired since pays after every live one, or when picked; one
+// over by the class, or bought after it, is not read at all. The rest of the
+// rule is unchanged, and without staff's flag none of it applies.
+{
+  const past = { classStartsAt: new Date('2026-05-20T09:00:00Z'), expiredSincePays: true }
+  const since = (over: Partial<CandidatePackage> = {}) =>
+    bundle({ purchasedAt: new Date('2026-02-01T00:00:00Z'), expiresAt: new Date('2026-05-25T00:00:00Z'), ...over })
+  const over = since()
+  const live = dormantBundle()
+  assert.strictEqual(ok(select([over], past)).clientPackageId, over.id)
+  assert.strictEqual(ok(select([over], past)).activateUntil, null, 'nothing is started or extended')
+  assert.strictEqual(ok(select([over, live], past)).clientPackageId, live.id)
+  assert.strictEqual(ok(select([over, live], { ...past, clientPackageId: over.id })).clientPackageId, over.id)
+
+  const none = { ok: false, refusal: 'insufficient_credits' }
+  assert.deepStrictEqual(select([over], { ...past, expiredSincePays: false }), none)
+  assert.deepStrictEqual(select([since({ expiresAt: new Date('2026-05-20T08:59:59Z') })], past), none)
+  assert.deepStrictEqual(select([since({ purchasedAt: new Date('2026-05-21T00:00:00Z') })], past), none)
+  assert.deepStrictEqual(select([since({ creditsOrSessionsRemaining: 0 })], past), none)
+  assert.deepStrictEqual(select([since({ entityId: 'pilates' })], { ...past, classEntityId: 'yoga' }), none)
+  assert.deepStrictEqual(select([over], { ...past, rule: { mode: 'only', packageIds: [CATALOGUE_PLAN] } }), {
+    ok: false,
+    refusal: 'not_accepted',
+  })
+  // A live one bought after the class pays, as it always has.
+  const later = bundle({ purchasedAt: new Date('2026-05-30T00:00:00Z') })
+  assert.strictEqual(ok(select([over, later], past)).clientPackageId, later.id)
+}
+
 console.log('packages/selection.test ok')

@@ -39,10 +39,8 @@ function classError(err: unknown): string {
  * An instructor's own class (spec-waitlist.md §10), drawn as the Admin's class
  * page is: its details and seats, and on the Attendance tab its client list,
  * with Add member into a free online seat, else a buffer seat (or the waitlist)
- * before, during or after the class. Without Manage rosters the list and the
- * line stay; Add member, Cancel and the line's actions go. With Schedule
- * classes they may cancel the class. No pay and no editing — those are the
- * admin's.
+ * before, during or after the class. With Schedule classes they may cancel the
+ * class. No pay and no editing — those are the admin's.
  */
 export default function InstructorClassPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -68,10 +66,7 @@ function ClassPage({
 }) {
   const { may } = useWorkspace();
   const timezone = useStudioZone();
-  // Add member (and its waitlist offer), Cancel and the Waitlist actions are
-  // Manage rosters; the roster and the line are not.
-  const managesRosters = may("manage_rosters");
-  // Cancelling the class is Schedule classes'.
+  // Cancelling the class is Schedule classes'; its roster is theirs to work.
   const canSchedule = may("schedule_classes");
   const [cancelOpen, setCancelOpen] = useState(false);
   const state = computeEventState({
@@ -91,9 +86,9 @@ function ClassPage({
       title={title}
       data={data}
       stale={stale}
-      canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters })}
+      canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled" })}
       waitlist={data}
-      canWorkWaitlist={managesRosters && data.lifecycle === "active"}
+      canWorkWaitlist={data.lifecycle === "active"}
       onChanged={onChanged}
       details={
         <div className="flex flex-col gap-4 [&>section]:my-0">

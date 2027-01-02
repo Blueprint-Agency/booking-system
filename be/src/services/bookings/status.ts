@@ -243,8 +243,8 @@ function takesAgain(b: StatusFacts, now: Date): Spend {
  *     **brought back**: it takes a place again, and a credit that went back is
  *     taken again. So is one that is made a Late cancel instead.
  *
- * What is never offered: anything but attendance without Manage rosters
- * (`mayCancel`, which an Admin always has); a cancel of a private session, done
+ * What is never offered: anything but attendance where the reader may not cancel
+ * (`mayCancel`, off for a private session); a cancel of a private session, done
  * on its own page; a Late cancel on a ClassPass booking, which spent no credit
  * here; bringing back one ClassPass itself cancelled; and any change on a
  * cancelled class, but for returning a Late cancel's credit. Bringing back a

@@ -104,14 +104,11 @@ function Total({ label, sgd }: { label: string; sgd: number }) {
   );
 }
 
-const Group = ({ children }: { children: string }) => <h3 className="mb-0.5 mt-4 text-xs font-medium text-muted">{children}</h3>;
-
 function Revenue({ overview, onOpen }: { overview: FinanceOverview; onOpen: Open }) {
   const { totals, revenue_by_payment: paid } = overview;
   return (
     <section className={SECTION} aria-label="Revenue">
       <h2 className={TITLE}>Revenue</h2>
-      <Group>By what was sold</Group>
       {overview.sales_by_category
         .filter((c) => c.count > 0)
         .map((c) => (
@@ -160,22 +157,24 @@ function Expenses({ overview, onOpen }: { overview: FinanceOverview; onOpen: Ope
       <Line label="Stripe fees" sgd={overview.stripe_fees_sgd} onOpen={() => onOpen({ paid: "stripe" })} />
       <Total label="Total" sgd={overview.expenses_sgd} />
       {unset > 0 && (
-        <NotIncluded words={`${needsAmount(unset)}, so not included.`}>
+        <NotIncluded className="mb-2" words={`${needsAmount(unset)}, so not included.`}>
           <button type="button" onClick={() => onOpen({ show: NEEDS_AMOUNT })} className={cn("shrink-0 font-semibold underline underline-offset-2", FOCUS)}>
             Add
           </button>
         </NotIncluded>
       )}
-      {noFee > 0 && <NotIncluded words={`${plural(noFee, "payment")} ${noFee === 1 ? "has" : "have"} no Stripe fee recorded, so not included.`} />}
+      {noFee > 0 && <NotIncluded className="mb-2" words={noFeeRecorded(noFee)} />}
     </section>
   );
 }
 
 export const needsAmount = (n: number) => `${plural(n, "session")} ${n === 1 ? "needs" : "need"} an amount`;
+export const noFeeRecorded = (n: number) => `${plural(n, "payment")} ${n === 1 ? "has" : "have"} no Stripe fee recorded, so not included.`;
 
-const NotIncluded = ({ words, children }: { words: string; children?: React.ReactNode }) => (
-  <p className="mb-2 flex items-center justify-between gap-4 rounded-lg bg-warning/15 px-3.5 py-2.5 text-sm font-medium text-warning-ink">
-    <span>{words}</span>
+/** What the figures leave out, said beside them. */
+export const NotIncluded = ({ words, className, children }: { words: string; className?: string; children?: React.ReactNode }) => (
+  <p className={cn("flex items-center justify-between gap-4 rounded-lg bg-warning/15 px-3.5 py-2.5 text-sm font-medium text-warning-ink", className)}>
+    <span className="min-w-0">{words}</span>
     {children}
   </p>
 );

@@ -3,6 +3,7 @@ import { db } from '../../db'
 import { staffUsers } from '../../db/schema/identity'
 import { ConflictError, NotFoundError, BadRequestError } from '../../shared/errors'
 import { inviterNameFor, mailInvitation, writePendingStaff } from '../auth/invitations'
+import { permissionsView, withInstructorPermissions } from '../auth/instructor-permissions'
 import { assertBioWithin } from '../auth/staff-bio'
 import { requireTenantUrl } from '../tenants/urls'
 
@@ -58,7 +59,7 @@ export async function listInstructors(
   opts: {
     status?: 'pending' | 'active' | 'archived'
   },
-): Promise<InstructorView[]> {
+): Promise<(InstructorView & { forPt: boolean })[]> {
   const filters = [
     eq(staffUsers.tenantId, tenantId),
     eq(staffUsers.role, 'instructor'),
@@ -67,7 +68,12 @@ export async function listInstructors(
   if (opts.status) filters.push(eq(staffUsers.status, opts.status))
 
   const rows = await db.select().from(staffUsers).where(and(...filters))
-  return rows.map(toView)
+  const held = await withInstructorPermissions(tenantId, rows)
+  return held.map(row => ({
+    ...toView(row),
+    // Whether a PT session may be newly given to them (`ensureInstructors`, `forPt`).
+    forPt: row.status === 'active' && permissionsView('instructor', row.permissions)!.includes('take_pt_bookings'),
+  }))
 }
 
 export const getInstructor = loadById
