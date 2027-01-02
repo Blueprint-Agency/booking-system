@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button, Dialog, DialogFooter, Label, LoadFailure, SelectMenu } from "@/components/ui";
+import { NewTabLink } from "@/components/ui/new-tab-link";
 import {
   chosenNow,
   fetchProcessors,
@@ -66,6 +67,7 @@ export function ProcessedByValue({
   value,
   what,
   onChanged,
+  href,
   className,
 }: {
   value: ProcessedBy;
@@ -73,12 +75,16 @@ export function ProcessedByValue({
   what: string;
   /** Left out for somebody who may only read it. */
   onChanged?: (now: ProcessedBy) => void;
+  /** Their page, opened in a new tab. Left out, the name is plain. */
+  href?: string | null;
   className?: string;
 }) {
   const [changing, setChanging] = useState(false);
   return (
     <span className={cn("inline-flex min-w-0 flex-wrap items-baseline gap-x-2", className)}>
-      <span className={cn("min-w-0 break-words", value.by === "not_set" && "text-muted")}>{sellerName(value)}</span>
+      <span className={cn("min-w-0 break-words", value.by === "not_set" && "text-muted")}>
+        {href ? <NewTabLink href={href}>{sellerName(value)}</NewTabLink> : sellerName(value)}
+      </span>
       {onChanged && (
         <button
           type="button"
