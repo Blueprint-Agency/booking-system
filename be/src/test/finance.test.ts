@@ -1034,7 +1034,7 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
         JSON.stringify(query),
       )
       const file = await csv(adminAtOne, { ...PERIOD, ...query })
-      assert.deepEqual(file.map(r => r.Customer || r['Conducted by']), l.rows.map(r => r.user_name ?? ''), JSON.stringify(query))
+      assert.deepEqual(file.map(r => r.Customer || r.Staff), l.rows.map(r => r.user_name ?? ''), JSON.stringify(query))
     }
   })
 
@@ -1298,7 +1298,7 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
         const isPay = r.kind === 'instructor_pay' || r.kind === 'manual'
         assert.equal(line.Type, typeSaid(r))
         assert.equal(line.Customer, isPay ? '' : (r.user_name ?? ''))
-        if (isPay) assert.equal(line['Conducted by'], r.user_name)
+        if (isPay) assert.equal(line.Staff, r.user_name)
         assert.equal(line['List price'], r.list_price_sgd == null ? '' : String(r.list_price_sgd))
         assert.equal(line.Discount, r.discount_sgd == null ? '' : String(r.discount_sgd))
         // Money in above zero, pay below it, and a session with no amount said to have none.
@@ -1334,7 +1334,7 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
         const screen = await ledger(adminAtOne, query)
         const file = await csv(adminAtOne, query)
         assert.deepEqual(
-          file.map(line => [line.Type, line.Customer || line['Conducted by'], line.Item]),
+          file.map(line => [line.Type, line.Customer || line.Staff, line.Item]),
           screen.rows.map(r => [typeSaid(r), r.user_name ?? '', (r as Line & { refund_of: string | null }).refund_of ?? r.variant ?? '']),
           `${sort} ${dir}`,
         )
@@ -1365,7 +1365,7 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(res.headers.get('cache-control'), 'private, no-store')
   })
 
-  test('FIN-143 Conducted by an instructor lists their own sessions, and their pay is the summary’s line for them', async () => {
+  test('FIN-143 an instructor’s name lists their own sessions, and their pay is the summary’s line for them', async () => {
     const o = await overview(adminAtOne, PERIOD)
     for (const who of o.by_instructor) {
       const theirs_ = await ledger(adminAtOne, { ...PERIOD, side: 'pay', processed_by: who.instructor_id })
@@ -1483,7 +1483,7 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
 
     const file = await csv(adminAtOne, PERIOD)
     assert.equal(file.length, 17)
-    assert.ok(!file.some(line => line.Customer === kai.name || line['Conducted by'] === teacherAtTwo.name))
+    assert.ok(!file.some(line => line.Customer === kai.name || line.Staff === teacherAtTwo.name))
     assert.ok(!file.some(line => line.Item === `Their mat ${run}` || line.Item === `Their bonus ${run}`))
 
     // Studio two: exactly its own, and none of studio one's.
@@ -1500,7 +1500,7 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.deepEqual(theirOverview.totals, theirTotals)
     const theirFile = await csv(adminAtTwo, PERIOD)
     assert.equal(theirFile.length, 6)
-    assert.ok(!theirFile.some(line => [mia.name, noor.name, tara.name, omar.name].some(name => line.Customer === name || line['Conducted by'] === name)))
+    assert.ok(!theirFile.some(line => [mia.name, noor.name, tara.name, omar.name].some(name => line.Customer === name || line.Staff === name)))
   })
 
   test('TEN-11 another studio’s Manual Entry and Instructor Pay cannot be edited or deleted', async () => {

@@ -53,12 +53,12 @@ import {
   type LedgerSortKey,
 } from "@/lib/finance";
 import {
-  conductedByOptions,
   narrowedBy,
   NEEDS_AMOUNT,
   NO_FILTER,
   PAID_OPTIONS,
   SHOW_OPTIONS,
+  staffOptions,
   toLedger,
   TYPE_OPTIONS,
   unsetCount,
@@ -67,13 +67,15 @@ import {
 import {
   amountOf,
   cameBack,
-  conductedBy,
   inPlace,
   paidThroughText,
   pastMonthNotice,
   plural,
   rowKey,
   signedSgd,
+  staffLine,
+  staffOf,
+  staffRole,
   typeOf,
   whatFor,
   whenOf,
@@ -87,7 +89,7 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { LINK, PayAmount, PayHistory, type PayDrafts } from "./pay-amount";
 import { needsAmount } from "./summary";
 
-/** Date, customer, item, who conducted it and the amount; the type and how it was paid have columns where there is room. */
+/** Date, customer, item, who sold or taught it and the amount; the type and how it was paid have columns where there is room. */
 const COLUMNS = cn(
   "@[640px]:grid-cols-[4.5rem_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1fr)_9rem]",
   "@[940px]:grid-cols-[4.5rem_minmax(0,1.2fr)_minmax(0,1.5fr)_6.5rem_7.5rem_minmax(0,1fr)_9rem]",
@@ -322,10 +324,10 @@ export function Report({
         <FilterSelect label="Paid with" value={filter.paid} onChange={(paid) => narrow({ paid })} options={PAID_OPTIONS} />
         {/* A refund goes with the sale it returned, and instructor pay with the instructor. */}
         <FilterSelect
-          label="Conducted by"
+          label="Staff"
           value={filter.by}
           onChange={(by) => narrow({ by })}
-          options={conductedByOptions(processors.status === "loaded" ? processors.data : [], filter.by, nameOf)}
+          options={staffOptions(processors.status === "loaded" ? processors.data : [], filter.by, nameOf)}
         />
         <FilterSelect
           label="Location"
@@ -340,7 +342,7 @@ export function Report({
         />
       </FilterBar>
       {processors.status === "failed" && (
-        <LoadFailure what="your staff" variant="inline" detail="The Conducted by filter is incomplete." onRetry={retryProcessors} />
+        <LoadFailure what="your staff" variant="inline" detail="The Staff filter is incomplete." onRetry={retryProcessors} />
       )}
       {locations.status === "failed" && (
         <LoadFailure what="the locations" variant="inline" detail="The Location filter is incomplete." onRetry={retryLocations} />
@@ -379,7 +381,7 @@ export function Report({
                     {head("item", "Item")}
                     {head("type", "Type", "@max-[940px]:hidden")}
                     {head("method", "Paid with", "@max-[940px]:hidden")}
-                    {head("conducted_by", "Conducted by")}
+                    {head("conducted_by", "Staff")}
                     {head("amount", "Amount", "pr-3", true)}
                   </TableHead>
                   <div role="rowgroup">
@@ -489,7 +491,8 @@ function ReportRow({
   const isPay = row.pay_kind !== null;
   const item = whatFor(row);
   const type = typeOf(row);
-  const by = conductedBy(row);
+  const by = staffOf(row);
+  const byLine = staffLine(row);
   const amount = amountOf(row);
   const off = row.discount_sgd ?? 0;
   const name = row.user_name ?? (row.kind === "fee" ? "Stripe" : "No name");
@@ -507,7 +510,7 @@ function ReportRow({
             type="button"
             data-compact
             aria-expanded={open}
-            aria-label={isPay ? `${name}, ${item ?? type}, ${when.day}` : undefined}
+            aria-label={isPay ? `${byLine ?? name}, ${item ?? type}, ${when.day}` : undefined}
             onClick={onToggle}
             // Pressed anywhere on the row but on what acts by itself.
             className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
@@ -516,14 +519,14 @@ function ReportRow({
               aria-hidden
               className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-90")}
             />
-            {/* An instructor is no customer: where there are columns, their name is under Conducted by. */}
-            <span className={cn("min-w-0 break-words", isPay && NARROW)}>{name}</span>
+            {/* An instructor is no customer: where there are columns, their name is under Staff. */}
+            <span className={cn("min-w-0 break-words", isPay && NARROW)}>{isPay ? (byLine ?? name) : name}</span>
             {isPay && <span className={cn(COLUMN, "font-normal text-muted")}>–</span>}
           </button>
           <span className={cn(NARROW, "block pl-[22px] text-xs text-muted")}>
             <span className="block break-words">{[item, type === item ? null : type].filter(Boolean).join(", ")}</span>
             <span className="block break-words">{[when.day, row.method_label ?? row.location_name].filter(Boolean).join(", ")}</span>
-            {!isPay && by && <span className="block break-words">Conducted by {by}</span>}
+            {!isPay && byLine && <span className="block break-words">{byLine}</span>}
           </span>
         </Cell>
         <Cell className={cn(COLUMN, TEXT)}>
@@ -579,7 +582,7 @@ function Details({
   onProcessedBy: () => void;
 }) {
   const processed = row.processed_by;
-  // A refund says whose sale it returned; who added that sale is on the sale.
+  // A refund says who sold what it returned; who confirmed the money is on the sale.
   const ownSale = processed && row.kind !== "refund" && row.kind !== "fee" ? processed : null;
   const { read: details, retry } = useRead<SaleDetails>(`sale-details:${ownSale?.sale.id}`, (api) => fetchSaleDetails(api, ownSale!), {
     enabled: ownSale !== null,
@@ -610,19 +613,17 @@ function Details({
     ["Stripe fee", fee !== null ? signedSgd(fee) : row.stripe_fees_missing ? "Not recorded" : null],
     ["You receive", fee !== null && through === "Through Stripe" && !row.stripe_fees_missing && (row.paid_sgd ?? 0) > 0 && signedSgd((Math.round(row.paid_sgd! * 100) - Math.round(fee * 100)) / 100)],
     [
-      "Conducted by",
+      staffRole(row),
       processed ? (
         <ProcessedByValue
           value={processed}
           what={row.variant ?? typeOf(row)}
-          customerName={row.user_name ?? "Customer"}
           onChanged={ownSale ? onProcessedBy : undefined}
         />
       ) : (
         row.instructor_name
       ),
     ],
-    ["Added by", known?.added_by],
     ["PayNow confirmed by", known?.paynow_confirmed_by],
     ["Changes to this amount", isPay && edited && <PayHistory row={row} />],
   ];
@@ -642,7 +643,7 @@ function Details({
             ),
         )}
       </dl>
-      {details.status === "failed" && <LoadFailure what="who added this sale" variant="inline" onRetry={retry} />}
+      {details.status === "failed" && row.method_label?.includes("PayNow") && <LoadFailure what="who confirmed the PayNow" variant="inline" onRetry={retry} />}
       {row.pay_kind === "manual" && row.editable && (
         <button type="button" onClick={onDelete} className="min-h-9 rounded font-semibold text-error hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-error">
           Delete this entry

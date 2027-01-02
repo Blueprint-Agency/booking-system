@@ -1,4 +1,4 @@
-/** What the ledger reads beside its rows, by the Purchase a row names: its Receipt, and for the export who added it. */
+/** What the ledger reads beside its rows, by the Purchase a row names: its Receipt, and for the export who recorded it. */
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { anyOf } from '../../db/any-of'
@@ -31,7 +31,7 @@ export async function receiptsOf(tenantId: string, rows: readonly FinanceLine[])
 }
 
 /** Who typed in each sale staff added, by name; nobody for one the customer made. */
-export async function addedByOf(tenantId: string, rows: readonly FinanceLine[]) {
+export async function recordedByOf(tenantId: string, rows: readonly FinanceLine[]) {
   const ids = purchasesOf(rows)
   const purchaseId = sql<string>`${auditLog.payload}->>'purchaseId'`
   const found = ids.length

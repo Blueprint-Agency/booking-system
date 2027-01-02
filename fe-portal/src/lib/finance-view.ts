@@ -7,6 +7,7 @@ import type { DateRange } from "./date-range";
 import { FINANCE_TYPE_LABEL, type FinanceRow } from "./finance";
 import { formatPlainDay, formatSgd, formatTime } from "./formatters";
 import { localDay } from "./local-day";
+import { sellerName } from "./processed-by";
 import { startOfMonth } from "./studio-time";
 
 /** A row's own key: a session paying several people lists them all under one id. */
@@ -37,9 +38,19 @@ export function typeOf(row: Pick<FinanceRow, "type" | "pay_kind" | "pay_sgd" | "
   return row.type === "pt_session" && row.session_type ? `${label}, ${row.session_type === "2on1" ? "2-on-1" : "1-on-1"}` : label;
 }
 
-/** Who conducted a row: a sale's own, and on instructor pay the instructor. */
-export const conductedBy = (row: Pick<FinanceRow, "processed_by" | "instructor_name">): string | null =>
-  row.processed_by?.name ?? row.instructor_name;
+/** Who a row is down to: whoever sold it, and on instructor pay the instructor. */
+export const staffOf = (row: Pick<FinanceRow, "processed_by" | "instructor_name">): string | null =>
+  row.processed_by ? sellerName(row.processed_by) : row.instructor_name;
+
+/** What they did. Extra pay and a deduction are for no teaching. */
+export const staffRole = (row: Pick<FinanceRow, "pay_kind">): "Sold by" | "Taught by" | "Instructor" =>
+  row.pay_kind === null ? "Sold by" : row.pay_kind === "manual" ? "Instructor" : "Taught by";
+
+/** The two in one line: "Sold by Jo", "Taught by Anya". A self-purchase says it alone. */
+export function staffLine(row: Pick<FinanceRow, "processed_by" | "instructor_name" | "pay_kind">): string | null {
+  const name = staffOf(row);
+  return name && row.processed_by?.by !== "customer" ? `${staffRole(row)} ${name}` : name;
+}
 
 /**
  * The rows as they stand after a change among them, each where it was, so an

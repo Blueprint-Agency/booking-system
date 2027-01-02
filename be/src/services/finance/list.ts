@@ -90,7 +90,7 @@ export interface FinanceFilter {
    */
   methods?: readonly MethodCategory[]
   /**
-   * Narrow to what one person **Conducted**: CUSTOMER, a staff id, or NOT_SET. A
+   * Narrow to what one person **Sold**: CUSTOMER, a staff id, or NOT_SET. A
    * Refund goes with its sale, and Instructor Pay with the instructor.
    */
   processedBy?: string

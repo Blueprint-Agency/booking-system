@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseFinancePeriod, parseFinanceTab } from "./finance";
-import { conductedByOptions, financeSearch, NEEDS_AMOUNT, NO_FILTER, PAID_OPTIONS, parseReportFilter, SHOW_OPTIONS, toLedger, TYPE_OPTIONS, unsetCount } from "./finance-report";
+import { financeSearch, NEEDS_AMOUNT, NO_FILTER, PAID_OPTIONS, parseReportFilter, SHOW_OPTIONS, staffOptions, toLedger, TYPE_OPTIONS, unsetCount } from "./finance-report";
 
 const MONTH = { from: "2026-12-01", to: "2026-12-31" };
 const ANYA = "0a08f14d-d856-488a-9fed-cc4358b70401";
@@ -67,11 +67,12 @@ test("FIN-130 no filter offers two choices of one value, and each starts on ever
   }
 });
 
-test("FIN-143 Conducted by goes on naming the instructor the summary opened it on", () => {
+test("FIN-143 the Staff filter goes on naming the instructor the summary opened it on", () => {
   const staff = [{ id: "s-1", name: "Jo", left: true, has_sales: false }];
-  const names = (chosen: string) => conductedByOptions(staff, chosen, (id) => (id === ANYA ? "Anya" : undefined)).map((o) => o.label);
+  const names = (chosen: string) => staffOptions(staff, chosen, (id) => (id === ANYA ? "Anya" : undefined)).map((o) => o.label);
   assert.ok(!names("").includes("Jo"), "left, with no sales");
   assert.equal(names("s-1").at(-1), "Jo");
   assert.equal(names(ANYA).at(-1), "Anya");
-  assert.equal(names("customer").filter((n) => n === "Customer").length, 1);
+  assert.equal(names("customer").filter((n) => n === "Self-purchase").length, 1);
+  assert.equal(names("")[0], "Any staff");
 });

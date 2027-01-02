@@ -195,7 +195,7 @@ export interface FinanceRow {
   stripe_fees_missing?: number;
   /** The Receipt of the sale; a Refund's is its sale's. */
   receipt?: { id: string; number: string } | null;
-  /** Who conducted the sale; a Refund's is its sale's. Null on instructor pay, which is the instructor's. */
+  /** Who sold it; a Refund's is its sale's. Null on instructor pay, which is the instructor's. */
   processed_by?: ProcessedBy | null;
   instructor_id: string | null;
   instructor_name: string | null;

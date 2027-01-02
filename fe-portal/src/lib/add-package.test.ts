@@ -71,7 +71,7 @@ test("PKG-136 the form offers Card, PayNow, Cash and Gift, and cash is sent for 
   }
 });
 
-test("FIN-117 no sale, whatever is sold, can be added until staff say who conducted it", () => {
+test("FIN-117 no sale, whatever is sold, can be added until staff say who sold it", () => {
   const [item] = merchChoices([mat]);
   const [place] = workshopChoices(SG, [retreat]);
   for (const sold of [{}, { chosen: item!, price: "45.00" }, { chosen: place!, price: "780.00" }]) {

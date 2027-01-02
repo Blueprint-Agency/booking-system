@@ -71,9 +71,9 @@ export const PAID_OPTIONS: SelectMenuOption[] = [
   ...methods.map(([m, label]) => ({ value: m, label, group: "Paid with" })),
 ];
 
-/** The Conducted by choices; `chosen` is among them even where the list of staff would leave them out. */
-export function conductedByOptions(staff: readonly Processor[], chosen: string, nameOf: (id: string) => string | undefined): SelectMenuOption[] {
-  const options = [{ value: "", label: "Conducted by anyone" }, ...processorFilterOptions(staff)];
+/** The Staff choices; `chosen` is among them even where the list of staff would leave them out. */
+export function staffOptions(staff: readonly Processor[], chosen: string, nameOf: (id: string) => string | undefined): SelectMenuOption[] {
+  const options = [{ value: "", label: "Any staff" }, ...processorFilterOptions(staff)];
   if (!chosen || options.some((o) => o.value === chosen)) return options;
   return [...options, { value: chosen, label: staff.find((s) => s.id === chosen)?.name ?? nameOf(chosen) ?? "This person", group: "Staff" }];
 }

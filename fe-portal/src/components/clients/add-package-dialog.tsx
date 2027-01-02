@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
-import { Button, Dialog, DialogFooter, Input, Label, namedOptions, Notice, RadioGroup, SelectMenu } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, namedOptions, Notice, SelectMenu } from "@/components/ui";
 import {
   addPackagePayload,
   addPackageSummary,
@@ -17,6 +17,7 @@ import {
   type StaffSaleMethod,
 } from "@/lib/add-package";
 import { useStudioZone } from "@/components/brand/brand-provider";
+import { PaymentMethodField } from "@/components/sales/payment-method";
 import { ProcessedByField } from "@/components/sales/processed-by";
 import { fetchBindableInstructors, type CatalogInstructor } from "@/lib/catalog";
 import { workshopClashWarning, type TimeClash } from "@/lib/time-clash";
@@ -250,22 +251,18 @@ export function AddPackageDialog({
           </div>
         )}
 
-        <div className="space-y-1.5">
-          <Label>Payment method</Label>
-          <RadioGroup
-            label="Payment method"
-            value={gift ? "gift" : method}
-            onValueChange={(next) => {
-              // Leaving a gift puts a price back, so the pick is not undone by the S$0 still there.
-              if (gift && next !== "gift") setPrice(chosen?.priceSgd ?? "");
-              setMethod(next);
-            }}
-            options={STAFF_SALE_METHODS}
-            className="grid grid-cols-2 gap-2 space-y-0"
-          />
-        </div>
+        <PaymentMethodField
+          value={gift ? "gift" : method}
+          onChange={(next) => {
+            // Leaving a gift puts a price back, so the pick is not undone by the S$0 still there.
+            if (gift && next !== "gift") setPrice(chosen?.priceSgd ?? "");
+            setMethod(next);
+          }}
+          options={STAFF_SALE_METHODS}
+          className="grid-cols-2"
+        />
 
-        <ProcessedByField id="add-processed-by" customerName={memberName} value={processedBy} onChange={setProcessedBy} />
+        <ProcessedByField id="add-processed-by" value={processedBy} onChange={setProcessedBy} />
 
         <div className="space-y-1.5">
           <Label htmlFor="add-price">Price (SGD)</Label>

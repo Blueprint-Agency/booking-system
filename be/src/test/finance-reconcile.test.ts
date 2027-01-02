@@ -901,10 +901,11 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     const res = await harness.app.request(`/api/v1/portal/admin/finance/export?${new URLSearchParams(EXPORT_MONTH)}`, { headers: admin })
     const [header, line, ...rest] = (await res.text()).replace(/^\uFEFF/, '').split('\r\n')
     assert.deepEqual(rest, [])
+    assert.equal(header!.split(',').at(-1), 'Recorded by')
     const cells = Object.fromEntries(line!.split(',').map((cell, i) => [header!.split(',')[i]!, cell]))
     assert.deepEqual(
-      ['Receipt no.', 'Customer', 'Paid with', 'Amount through Stripe', 'Amount not through Stripe', 'Amount', 'Stripe fee', 'Conducted by', 'Added by'].map(h => cells[h]),
-      [number, `export ${run}`, 'Card + PayNow', '100', '50', '150', '3.9', `export ${run}`, staff!.name],
+      ['Receipt no.', 'Customer', 'Paid with', 'Amount through Stripe', 'Amount not through Stripe', 'Amount', 'Stripe fee', 'Staff', 'Recorded by'].map(h => cells[h]),
+      [number, `export ${run}`, 'Card + PayNow', '100', '50', '150', '3.9', 'Self-purchase', staff!.name],
     )
   })
 })

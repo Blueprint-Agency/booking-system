@@ -33,6 +33,6 @@ export function typeLabel(r: Pick<FinanceLine, 'type' | 'pay_kind' | 'pay_sgd'>)
 export const itemOf = (r: Pick<FinanceLine, 'variant' | 'refund_of'>): string | null =>
   [r.variant, r.refund_of].filter(Boolean).join(', ') || null
 
-/** Who conducted it: the sale's own, and on Instructor Pay the instructor. */
-export const conductedBy = (r: Pick<FinanceLine, 'processed_by' | 'instructor_name'>): string | null =>
-  r.processed_by?.name ?? r.instructor_name
+/** Who it is down to: whoever sold it, and on Instructor Pay the instructor. A customer's own is not their name again. */
+export const staffOf = (r: Pick<FinanceLine, 'processed_by' | 'instructor_name'>): string | null =>
+  r.processed_by ? (r.processed_by.by === 'customer' ? 'Self-purchase' : r.processed_by.name) : r.instructor_name
