@@ -62,7 +62,7 @@ test("what the catalog holds is not asked for again", async () => {
   assert.deepEqual(after, before.filter((read) => read !== "/portal/admin/instructors"));
 });
 
-test("the journey that opens the pages opens every one listed here", () => {
+test("ADM-37 the journey that opens the pages opens every one listed here", () => {
   const journey = readFileSync(new URL("../../../e2e/journeys/early-reads.spec.ts", import.meta.url), "utf8");
   assert.deepEqual(
     ADDRESSES.filter((address) => !journey.includes(`'${address}'`)),

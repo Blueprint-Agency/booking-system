@@ -133,7 +133,7 @@ test("an answer is never handed to another session, nor after 15 seconds", async
   assert.equal(await ask("/portal/admin/clients/1"), "page's own /portal/admin/clients/1");
 });
 
-test("a read sent by a click is asked again when the page's code took more than two seconds to come", async () => {
+test("ADM-39 a read sent by a click is asked again when the page's code took more than two seconds to come", async () => {
   const window = open("/admin/customers", []);
   const follow = () => {
     sendEarlyReads(["/portal/admin/clients/1"], "/admin/customers/1");
@@ -195,7 +195,7 @@ test("an early read lost to the network is sent again", async () => {
   assert.equal(await ask("/x"), "page's own /x");
 });
 
-test("an early read the backend never answered is the page's own timeout: it is not sent again for another wait", async () => {
+test("ADM-39 an early read the backend never answered is the page's own timeout: it is not sent again for another wait", async () => {
   held(Promise.reject(new DOMException("The operation timed out.", "TimeoutError")));
   let again = 0;
   globalThis.fetch = (async () => {
@@ -206,7 +206,7 @@ test("an early read the backend never answered is the page's own timeout: it is 
   assert.equal(again, 0);
 });
 
-test("an early answer that failed is not the page's: it asks for itself", async () => {
+test("ADM-39 an early answer that failed is not the page's: it asks for itself", async () => {
   for (const status of [500, 429, 404, 403]) {
     held(Promise.resolve(new Response("early refusal", { status })));
     assert.equal(await ask("/x"), "page's own /x", String(status));
