@@ -9,6 +9,7 @@ import {
   memberSearchNotice,
   offersAddMember,
   packagePick,
+  payingPackageOptions,
   seatsSummary,
   sourceBadge,
   staffBookingRefusal,
@@ -77,13 +78,13 @@ test("BKG-61 Add member is offered on a class whether or not it has started, and
   assert.strictEqual(offersAddMember({ ...open, kind: "pt" }), false);
 });
 
-test("BKG-61 once a class has started, a refusal says a package that has ended can't pay, and sends an instructor to an admin for a full room", () => {
+test("BKG-61 once a class has started, a refusal says a package that had expired before it can't pay, and sends an instructor to an admin for a full room", () => {
   const started = { started: true };
   assert.deepStrictEqual(
     staffBookingRefusal(new ApiError(409, { error: "insufficient_credits" }), "admin", SINGAPORE, started),
     {
       kind: "error",
-      message: "This member has no package today that can pay for this class. One that has already ended can't be used.",
+      message: "This member has no package that can pay for this class. One that had expired before the class can't be used.",
     },
   );
   const full = new ApiError(409, { error: "class_full", waitlist_open: false });
@@ -175,6 +176,24 @@ test("BKG-36 more than one Eligible package offers a select, the Default payer c
   );
   assert.strictEqual(pick.options[1]!.label, "10 Class Pass · 4 credits left");
   assert.strictEqual(pick.options[2]!.label, "Monthly Unlimited · Unlimited");
+});
+
+test("BKG-58 a package that has expired since the class can be picked, and says when it expired in the select", () => {
+  const pick = packagePick(
+    {
+      default_client_package_id: "run",
+      packages: [pkg({ id: "run" }), pkg({ id: "over", expires_at: "2027-01-01T04:00:00.000Z" })],
+    },
+    SINGAPORE,
+    new Date("2027-01-03T04:00:00.000Z"),
+  );
+  assert.ok(pick);
+  assert.strictEqual(pick.defaultId, "run");
+  assert.deepStrictEqual(pick.options.map((o) => [o.id, o.disabled, o.note]), [
+    ["run", false, null],
+    ["over", false, "Expired 1 Jan 2027"],
+  ]);
+  assert.deepStrictEqual(payingPackageOptions(pick.options).map((o) => o.detail), [undefined, "Expired 1 Jan 2027"]);
 });
 
 test("RFD-52 a member's package being refunded is greyed with that reason in the select, and a refused booking says so", () => {

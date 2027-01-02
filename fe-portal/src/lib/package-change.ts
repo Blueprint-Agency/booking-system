@@ -73,7 +73,15 @@ function remainingText(p: ChangePackage): string {
   return p.total !== null && left <= p.total ? `${left} of ${p.total}` : String(left);
 }
 
-const isOver = (p: ChangePackage, now: Date) => p.expires_at !== null && Date.parse(p.expires_at) <= now.getTime();
+const isOver = (p: Pick<ChangePackage, "expires_at">, now: Date) =>
+  p.expires_at !== null && Date.parse(p.expires_at) <= now.getTime();
+
+/** "Expired 12 Aug 2026"; null on a package that has not ended. */
+export const expiredText = (
+  timezone: string,
+  p: Pick<ChangePackage, "expires_at">,
+  now: Date = new Date(),
+): string | null => (isOver(p, now) ? `Expired ${formatDate(timezone, p.expires_at!, DAY)}` : null);
 
 /** What the package is, as the first panel lists it. */
 export function packageFacts(timezone: string, p: ChangePackage, now: Date = new Date()): [name: string, value: string][] {
@@ -102,7 +110,9 @@ export function optionDetail(
   now: Date = new Date(),
 ): string {
   const end =
-    p.expires_at === null ? "Not started" : `${isOver(p, now) ? "Expired" : "Expires"} ${formatDate(timezone, p.expires_at, DAY)}`;
+    p.expires_at === null
+      ? "Not started"
+      : (expiredText(timezone, p, now) ?? `Expires ${formatDate(timezone, p.expires_at, DAY)}`);
   const twin = others.some((o) => o.client_package_id !== p.client_package_id && o.name === p.name);
   return twin ? `${end}. ${boughtText(timezone, p)}` : end;
 }

@@ -14,7 +14,7 @@ import { findMembers, type FoundMember } from '../clients/manage'
 import type { SelectionRefusal } from '../packages/selection'
 import {
   assertStaffReaches,
-  classifyMembersForClass,
+  classifyMembersForStaff,
   readBookableClass,
   type MemberPackageForClass,
   type StaffBookClassInput,
@@ -63,7 +63,7 @@ export async function searchMembersForClass(
         inArray(bookings.state, ['confirmed', 'no_show']),
       ),
     )
-  const held = await classifyMembersForClass(tenantId, ids, cls)
+  const held = await classifyMembersForStaff(tenantId, ids, cls)
 
   return {
     members: members.map(m => {
