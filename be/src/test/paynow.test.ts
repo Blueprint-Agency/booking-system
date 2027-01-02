@@ -682,6 +682,38 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.equal((await packagesOf(mia)).length, 1)
   })
 
+  test('PRM-30 a payment marked not received can still be confirmed when the sale the code was used on since has been refunded', async () => {
+    const mia = await member()
+    const code = `PR${run.toUpperCase()}`
+    const promo = await fixtures.insertRow('promo_codes', one.id, { code, kind: 'percent', percent_off: 50, max_redemptions: 1, applies_to_all: true })
+    const redemptions = async () =>
+      (
+        await harness.db
+          .select()
+          .from(schema.promoCodeRedemptions)
+          .where(and(eq(schema.promoCodeRedemptions.promoCodeId, String(promo.id)), eq(schema.promoCodeRedemptions.clientId, mia.clientId)))
+      )
+        .map(r => [r.status, r.discountSgd])
+        .sort()
+
+    const late = await buyBundle(mia, { promo_code: code })
+    await submit(mia, late)
+    await reject(late)
+    const other = await buyBundle(mia, { promo_code: code })
+    await submit(mia, other)
+    assert.equal((await confirm(other)).status, 200)
+    const [pkg] = await packagesOf(mia)
+    const refund = await call(admin.headers, 'POST', `/portal/admin/clients/${mia.clientId}/packages/${pkg!.id}/refund`, { reason: 'Changed their mind' })
+    assert.equal(refund.status, 200, refund.text)
+    assert.deepEqual(await redemptions(), [['refunded', '90.00']], 'the code is free again')
+
+    const found = await confirm(late)
+    assert.equal(found.status, 200, found.text)
+    assert.deepEqual(await redemptions(), [['consumed', '90.00'], ['refunded', '90.00']], 'this sale spends it')
+    const again = await checkout(mia, 'package', { package_kind: 'class', package_id: bundleId, promo_code: code })
+    assert.equal(again.body.error, 'promo_code_invalid', again.text)
+  })
+
   test('PAY-106 a run of cancelled payments does not push a confirmed one off the staff page', async () => {
     const mia = await member()
     const sold = await buyBundle(mia)

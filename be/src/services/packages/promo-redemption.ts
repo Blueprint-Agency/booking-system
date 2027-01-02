@@ -18,7 +18,7 @@
  * one row per member and code, so a second checkout takes it over, and the
  * checkout it was taken from has to stop being payable at the discount.
  */
-import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { purchases } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
@@ -480,15 +480,18 @@ export const releasePromoCodeHold = (args: {
  * rejected or the member cancelled, that staff now confirm. Its price already
  * has the discount in it, so the member must not have the code anywhere else.
  * Refused when it was spent, or waits on staff, on another sale since; a newer
- * checkout still unpaid is ended, as a newer checkout ends an older one.
+ * checkout still unpaid is ended, as a newer checkout ends an older one. Spent
+ * and then refunded, it is the member's again, and is held afresh here (PRM-30).
  */
 export async function reclaimPromoCodeHold(args: {
   tenantId: string
   promoCodeId: string
   clientId: string
   productName: string
+  /** What the code took off this payment, for a Redemption made afresh. */
+  discountSgd: string
 }): Promise<void> {
-  const { tenantId, promoCodeId, clientId, productName } = args
+  const { tenantId, promoCodeId, clientId, productName, discountSgd } = args
   await db.transaction(async tx => {
     // The lock a checkout takes, so the two take turns on the code.
     await tx
@@ -496,19 +499,24 @@ export async function reclaimPromoCodeHold(args: {
       .from(promoCodes)
       .where(and(eq(promoCodes.tenantId, tenantId), eq(promoCodes.id, promoCodeId)))
       .for(CODE_LOCK)
-    const [held] = await tx
-      .select({ id: promoCodeRedemptions.id })
+    const [live] = await tx
+      .select({ status: promoCodeRedemptions.status })
       .from(promoCodeRedemptions)
       .where(
         and(
           eq(promoCodeRedemptions.tenantId, tenantId),
           eq(promoCodeRedemptions.promoCodeId, promoCodeId),
           eq(promoCodeRedemptions.clientId, clientId),
-          eq(promoCodeRedemptions.status, 'held'),
+          ne(promoCodeRedemptions.status, 'refunded'),
         ),
       )
       .limit(1)
-    if (!held) refuse('already_redeemed', productName)
+    if (live?.status === 'consumed') refuse('already_redeemed', productName)
+    if (!live) {
+      await tx
+        .insert(promoCodeRedemptions)
+        .values({ tenantId, promoCodeId, clientId, status: 'held', heldUntil: paynowReviewEnd(), discountSgd })
+    }
     await endEarlierCheckouts(tx, tenantId, clientId, promoCodeId, productName)
   })
 }
