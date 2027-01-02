@@ -5,7 +5,7 @@ import { DangerAction, DetailFooter } from "@/components/clients/detail-footer";
 import { StatusText } from "@/components/clients/status-text";
 import { soldByRow } from "@/components/sales/processed-by";
 import { Dialog, FactAction, FactRows } from "@/components/ui";
-import { packageAlerts, pastReason, type ApiPackage } from "@/lib/customer-profile";
+import { packageAlerts, packageKinds, pastReason, type ApiPackage } from "@/lib/customer-profile";
 import { packageActions, type PackageAction } from "@/lib/package-actions";
 import { packageFields, runningLow } from "@/lib/package-fields";
 import { cn } from "@/lib/utils";
@@ -50,7 +50,7 @@ export function PackageDialog({
   const session = pkg.kind === "pt";
   const reason = pastReason(pkg);
   const states = [...packageAlerts(pkg), ...(reason ? [reason] : [])];
-  const type = [(pkg.is_trial || pkg.kind === "trial") && "Trial", pkg.complimentary && "Gift"].filter(Boolean).join(", ");
+  const type = packageKinds(pkg).filter((k) => k !== "Offline").join(", "); // Offline is said beside the amount.
   const ends = actions.filter((a) => a.action === "refund" || a.action === "remove");
 
   return (

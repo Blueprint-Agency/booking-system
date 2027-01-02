@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, use, useState } from "react";
+import { Suspense, use } from "react";
 import { toast } from "sonner";
 import { AccountTab } from "@/components/clients/account-tab";
 import { BookingDialog, BookingsTab } from "@/components/clients/bookings-tab";
@@ -31,7 +31,7 @@ import { downloadFile } from "@/lib/download";
 import { getPortalToken } from "@/lib/portal-auth";
 import { runsStudio } from "@/lib/staff-role";
 import { useBusy } from "@/lib/use-busy";
-import { useCustomerPage } from "@/lib/use-customer-page";
+import { STALE_WARNING, useCustomerPage } from "@/lib/use-customer-page";
 import { useWorkspace } from "@/lib/workspace-context";
 
 const BACK = { href: "/admin/customers", label: "Customers" };
@@ -56,8 +56,7 @@ export default function CustomerPage({ params }: { params: Promise<{ id: string 
 function Customer({ id }: { id: string }) {
   const { role } = useWorkspace();
   const canEdit = runsStudio(role);
-  const { profile, error, load, view, show, opened, setOpened, wanted } = useCustomerPage(id);
-  const [action, setAction] = useState<CustomerAction | null>(null);
+  const { profile, error, load, view, show, opened, open, closeOpened, action, setAction, wanted } = useCustomerPage(id);
   const [exporting, runExport] = useBusy();
 
   // Everything the studio holds about this member, for an access request.
@@ -91,6 +90,9 @@ function Customer({ id }: { id: string }) {
 
   const blocked = Boolean(profile.deleted_at);
   const mayChange = canEdit && !blocked;
+  // The last read failed, so the page may be from before a save. Nothing that
+  // moves money or credits is offered until it is read: it would be done twice.
+  const stale = error !== null;
 
   return (
     <div>
@@ -100,25 +102,33 @@ function Customer({ id }: { id: string }) {
         picture={<Avatar name={profile.name} src={profile.photo_url} size={48} className="text-sm" />}
         tag={blocked ? <StatusTag status="blocked" /> : profile.booking_ban ? <StatusTag status="bookingBan" /> : undefined}
         facts={<CustomerContact profile={profile} onAddPhone={mayChange ? () => setAction({ kind: "profile" }) : undefined} />}
-        actions={mayChange ? <Button onClick={() => setAction({ kind: "sale" })}>Add sale</Button> : undefined}
+        actions={
+          mayChange ? (
+            <Button disabled={stale} onClick={() => setAction({ kind: "sale" })}>
+              Add sale
+            </Button>
+          ) : undefined
+        }
       />
 
       <div className="space-y-3">
         {/* A refresh after a save that failed must not hide the page: it would
             read as the save failing, and a sale would be recorded twice. */}
-        {error && (
-          <LoadFailure
-            what="the customer"
-            variant="inline"
-            sentence="Couldn't refresh this page, so it may be out of date. If you just saved a change, check it here before saving it again."
-            detail={error}
-            onRetry={load}
-          />
+        {stale && (
+          <div id={STALE_WARNING}>
+            <LoadFailure
+              what="the customer"
+              variant="inline"
+              sentence="Couldn't refresh this page, so it may be out of date. If you just saved a change, it was probably saved. Try again to check before changing anything else."
+              detail={error}
+              onRetry={load}
+            />
+          </div>
         )}
         {!canEdit && (
           <p className="text-sm text-muted">You can only read this page. Admins change packages and credits.</p>
         )}
-        <CustomerNotices profile={profile} canEdit={canEdit} reload={load} onOpen={setOpened} wanted={wanted} />
+        <CustomerNotices profile={profile} canEdit={canEdit} stale={stale} reload={load} onOpen={open} wanted={wanted} />
 
         <div>
           <div id="customer-tabs" className="scroll-mt-20">
@@ -131,15 +141,15 @@ function Customer({ id }: { id: string }) {
               profile={profile}
               shown={view.packages}
               onShow={(packages) => show({ packages })}
-              onOpen={setOpened}
+              onOpen={open}
               wanted={wanted}
             />
           </div>
           <div {...tabPanelProps("customer", "bookings")} hidden={view.tab !== "bookings"}>
-            <BookingsTab profile={profile} asked={view.bookings} onShow={(bookings) => show({ bookings })} onOpen={setOpened} />
+            <BookingsTab profile={profile} asked={view.bookings} onShow={(bookings) => show({ bookings })} onOpen={open} />
           </div>
           <div {...tabPanelProps("customer", "payments")} hidden={view.tab !== "payments"}>
-            <PaymentsTab profile={profile} onOpen={setOpened} wanted={wanted} />
+            <PaymentsTab profile={profile} onOpen={open} wanted={wanted} />
           </div>
           {view.tab === "account" && (
             <div {...tabPanelProps("customer", "account")}>
@@ -161,10 +171,10 @@ function Customer({ id }: { id: string }) {
           key={`${opened.kind}-${opened.id}`}
           opened={opened}
           profile={profile}
-          canEdit={canEdit}
+          canEdit={canEdit && !stale}
           reload={load}
           onAction={setAction}
-          onClose={() => setOpened(null)}
+          onClose={closeOpened}
         />
       )}
       {canEdit && action && (

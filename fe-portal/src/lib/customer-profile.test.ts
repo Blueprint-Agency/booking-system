@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { packageAlerts, pastReason, workshopStates } from "./customer-profile";
+import { packageAlerts, packageKinds, pastReason, workshopKind, workshopStates } from "./customer-profile";
 
 test("CUS-49 a package whose payment the bank wants back says so on its row, beside a refund on its way", () => {
   assert.deepEqual(packageAlerts({ refund_progress: "none", payment_disputed: true }), ["disputed"]);
@@ -18,6 +18,16 @@ test("CUS-63 a past package says why it is past, and only one whose money went b
   assert.equal(pastReason({ ...past, standing: "ended" }), "ended");
   assert.equal(pastReason({ ...past, standing: "ended", voided: true }), "refunded");
   assert.equal(pastReason({ standing: "ended", voided: true, complimentary: true }), "ended", "a gift taken back");
+});
+
+test("CUS-66 a trial, a gift and an offline sale say so, so that what was paid is not read as a discount", () => {
+  const sold = { kind: "credit_bundle", complimentary: false, paid_online: true } as const;
+  assert.deepEqual(packageKinds(sold), []);
+  assert.deepEqual(packageKinds({ ...sold, complimentary: true, paid_online: false }), ["Gift"], "a gift is not offline");
+  assert.deepEqual(packageKinds({ ...sold, paid_online: false }), ["Offline"]);
+  assert.deepEqual(packageKinds({ ...sold, kind: "trial", complimentary: true }), ["Trial", "Gift"]);
+  assert.deepEqual(packageKinds({ ...sold, kind: "pt", is_trial: true }), ["Trial"]);
+  assert.deepEqual([workshopKind({}), workshopKind({ gift: true }), workshopKind({ paid_elsewhere: true })], [null, "Gift", "Offline"]);
 });
 
 test("CUS-63 a cancelled workshop's money is chased until its refund is on its way", () => {

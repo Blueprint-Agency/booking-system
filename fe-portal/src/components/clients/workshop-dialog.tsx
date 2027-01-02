@@ -4,7 +4,7 @@ import { DangerAction, DetailFooter } from "@/components/clients/detail-footer";
 import { StatusText } from "@/components/clients/status-text";
 import { soldByRow } from "@/components/sales/processed-by";
 import { Dialog, FactRows, Notice } from "@/components/ui";
-import { workshopStates, type ApiWorkshopPurchase } from "@/lib/customer-profile";
+import { workshopKind, workshopStates, type ApiWorkshopPurchase } from "@/lib/customer-profile";
 import { formatDate, formatSgd } from "@/lib/formatters";
 import { refundActionLabel } from "@/lib/refund-copy";
 
@@ -41,7 +41,7 @@ export function WorkshopDialog({
             ),
           },
           w.tier_name && { label: "Ticket", value: w.tier_name },
-          w.gift && { label: "Type", value: "Gift" },
+          workshopKind(w) && { label: "Type", value: workshopKind(w) },
           { label: "Bought", value: formatDate(timezone, w.purchased_at, "d MMM yyyy") },
           {
             label: "Paid",

@@ -16,12 +16,15 @@ const money = (sgd: string) => formatSgd(Number(sgd), { cents: true });
 export function CustomerNotices({
   profile,
   canEdit,
+  stale,
   reload,
   onOpen,
   wanted,
 }: {
   profile: ApiProfile;
   canEdit: boolean;
+  /** It may already have been decided: the page could not be read again since. */
+  stale: boolean;
   reload: () => Promise<void>;
   onOpen: (o: Opened) => void;
   /** The purchase a bell link named. */
@@ -88,6 +91,7 @@ export function CustomerNotices({
               size="sm"
               variant="secondary"
               className="min-w-20"
+              disabled={stale}
               aria-haspopup="dialog"
               aria-label={`Review the PayNow payment for ${p.item_name}`}
               onClick={() => onOpen({ kind: "paynow", id: p.id })}

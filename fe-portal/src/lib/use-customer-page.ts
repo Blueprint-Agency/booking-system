@@ -1,6 +1,7 @@
 "use client";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { CustomerAction } from "@/components/clients/customer-action-dialogs";
 import { ApiError } from "./api";
 import { purchaseParam } from "./attention";
 import { asksForCreditHistory, customerSearch, findPurchase, parseCustomerView, type CustomerView, type Opened } from "./customer-page";
@@ -8,6 +9,9 @@ import type { ApiProfile } from "./customer-profile";
 import { answeredElsewhere } from "./failed-read";
 import { useWorkspace } from "./workspace-context";
 import { bookingParam } from "./workshop-places";
+
+/** The `id` of the warning that the page could not be read again. */
+export const STALE_WARNING = "customer-stale";
 
 /** What a link asked for: a purchase by its id, or a package's credit history. */
 type Link = { purchase: string } | "credit_history";
@@ -29,6 +33,7 @@ export function useCustomerPage(id: string) {
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<CustomerView>(() => parseCustomerView(""));
   const [opened, setOpened] = useState<Opened | null>(null);
+  const [action, setAction] = useState<CustomerAction | null>(null);
 
   // Only the newest read may land: one from before a save must not undo it.
   const latest = useRef(0);
@@ -37,15 +42,20 @@ export function useCustomerPage(id: string) {
   const load = useCallback(async () => {
     if (!api) return;
     const seq = ++latest.current;
-    setError(null);
     try {
       const res = await api.get<ApiProfile>(`/portal/admin/clients/${id}`);
       if (seq !== latest.current) return;
       setProfile(res);
+      // Only now: until a read answers, what is on screen may be from before a save.
+      setError(null);
       setAnswered(seq);
     } catch (err) {
       if (seq !== latest.current || answeredElsewhere(err)) return;
       setAnswered(seq);
+      // The warning is on the page, and a dialog over it would go on showing the old figures.
+      setOpened(null);
+      setAction(null);
+      requestAnimationFrame(() => document.getElementById(STALE_WARNING)?.scrollIntoView({ block: "center" }));
       setError(
         err instanceof ApiError && err.status === 404
           ? "Customer not found."
@@ -81,6 +91,7 @@ export function useCustomerPage(id: string) {
     setLink(purchase ? { purchase } : asksForCreditHistory(search) ? "credit_history" : null);
     setView(parseCustomerView(search));
     setOpened(null);
+    setAction(null);
     // It may have been bought since this page was read.
     if (!first && purchase) {
       void load();
@@ -120,5 +131,11 @@ export function useCustomerPage(id: string) {
     window.history.replaceState(null, "", address.current || window.location.pathname);
   }
 
-  return { profile, error, load, view, show, opened, setOpened, wanted };
+  function closeOpened() {
+    setOpened(null);
+    // Out of the address too, so the same link followed again opens it again.
+    if (link) show({});
+  }
+
+  return { profile, error, load, view, show, opened, open: setOpened, closeOpened, action, setAction, wanted };
 }

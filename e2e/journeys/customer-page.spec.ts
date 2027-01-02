@@ -113,6 +113,50 @@ test('CUS-62 a package opens on its figures and its history, each change comes b
   })
 })
 
+test('CUS-65 when the page cannot be read again after a save, the package closes to the warning, and nothing can be changed twice until it is read', async ({
+  page,
+}) => {
+  const { catalogue } = studio()
+  const pack = page.getByRole('dialog', { name: catalogue.packageName })
+  const change = pack.getByRole('button', { name: /^(Change|Add|Refund)/ })
+  const warning = page.getByText(/^Couldn't refresh this page/)
+  const addSale = page.getByRole('button', { name: 'Add sale', exact: true })
+  await holdAdminSession(page, admin)
+  await page.goto(address())
+  await row(page).click()
+  const before = Number.parseInt(await fact(page, pack, 'Left').innerText(), 10)
+
+  let down = true
+  await page.route(new RegExp(`/portal/admin/clients/${customer.id}$`), route =>
+    down && route.request().method() === 'GET' ? route.fulfill({ status: 503, json: {} }) : route.fallback(),
+  )
+  await pack.getByRole('button', { name: 'Change credits' }).click()
+  const form = page.getByRole('dialog', { name: 'Change credits' })
+  await form.getByLabel('How many credits').fill('1')
+  await form.getByLabel('Reason (required)').fill('Saved once')
+  await form.getByRole('button', { name: 'Save' }).click()
+
+  await expect(warning).toBeInViewport()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(addSale).toBeDisabled()
+  await row(page).click()
+  await expect(fact(page, pack, 'Left')).toContainText(String(before))
+  await expect(change).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('button', { name: 'Try the customer again' }).click()
+  await expect(warning).toBeVisible()
+  await expect(addSale).toBeDisabled()
+  down = false
+  await page.getByRole('button', { name: 'Try the customer again' }).click()
+  await expect(warning).toHaveCount(0)
+  await expect(addSale).toBeEnabled()
+  await row(page).click()
+  await expect(fact(page, pack, 'Left')).toContainText(String(before + 1))
+  await expect(change.first()).toBeVisible()
+  await expect(history(pack).filter({ hasText: 'Saved once' })).toHaveCount(1)
+})
+
 test('CUS-60, CUS-59 a link to a purchase or to credit history opens its package, and the tab picked is kept in the address', async ({ page }) => {
   const { catalogue } = studio()
   const pack = page.getByRole('dialog', { name: catalogue.packageName })
@@ -127,6 +171,30 @@ test('CUS-60, CUS-59 a link to a purchase or to credit history opens its package
       await expect(pack).toHaveCount(0)
     })
   }
+
+  // As the bell's link does, from the page it is for.
+  const follow = (query: string) =>
+    page.evaluate(
+      to => (window as unknown as { next: { router: { push: (to: string) => void } } }).next.router.push(to),
+      `/admin/customers/${customer.id}${query}`,
+    )
+  await test.step('a link closed and followed again opens it again', async () => {
+    for (let n = 0; n < 2; n++) {
+      await follow(`?purchase=${customer.purchase}`)
+      await expect(pack).toBeVisible()
+      await pack.getByRole('button', { name: 'Close' }).first().click()
+      await expect(pack).toHaveCount(0)
+      await expect(page).toHaveURL(address())
+    }
+  })
+  await test.step('and a form left open does not stay over what the next link opens', async () => {
+    await row(page).click()
+    await pack.getByRole('button', { name: 'Change credits' }).click()
+    await expect(page.getByRole('dialog', { name: 'Change credits' })).toBeVisible()
+    await follow('?tab=payments')
+    await expect(page.getByRole('tab', { name: 'Payments' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
 
   await page.getByRole('tab', { name: 'Bookings' }).click()
   await page.getByRole('button', { name: /^Cancelled/ }).click()

@@ -2,8 +2,16 @@
 import { useState } from "react";
 import { Button, Dialog, DialogFooter, Input, Label, RadioGroup, Textarea } from "@/components/ui";
 import type { ApiPackage } from "@/lib/customer-profile";
-import { balanceChange, balanceModes, MAX_PACKAGE_BALANCE, type BalanceChange, type BalanceMode } from "@/lib/package-balance";
+import {
+  balanceChange,
+  balanceModes,
+  balanceProblem,
+  MAX_PACKAGE_BALANCE,
+  type BalanceChange,
+  type BalanceMode,
+} from "@/lib/package-balance";
 import { useBusy } from "@/lib/use-busy";
+import { cn } from "@/lib/utils";
 
 const MODE_LABEL: Record<BalanceMode, string> = { add: "Add or take away", set: "Set the number left" };
 
@@ -25,6 +33,7 @@ export function PackageCreditsDialog({
   const [reason, setReason] = useState("");
   const [busy, run] = useBusy();
   const change = balanceChange(mode, typed, current);
+  const problem = balanceProblem(mode, typed, current, noun);
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={`Change ${noun}`} description={pkg.package_name} busy={busy}>
       <form
@@ -59,8 +68,8 @@ export function PackageCreditsDialog({
             placeholder={mode === "add" ? "1, or -1 to take one away" : undefined}
             aria-describedby="credits-after"
           />
-          <p id="credits-after" role="status" className="text-xs text-muted">
-            {current} left now{change && `, ${change.after} after`}.
+          <p id="credits-after" role="status" className={cn("text-xs", problem ? "text-error" : "text-muted")}>
+            {problem ?? `${current} left now${change ? `, ${change.after} after` : ""}.`}
           </p>
         </div>
         <div className="space-y-1.5">

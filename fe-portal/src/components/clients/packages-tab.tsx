@@ -23,7 +23,9 @@ import { isWantedPurchase, withWantedFirst } from "@/lib/attention";
 import type { Opened, PackagesShown } from "@/lib/customer-page";
 import {
   packageAlerts,
+  packageKinds,
   pastReason,
+  workshopKind,
   workshopStates,
   type ApiPackage,
   type ApiProfile,
@@ -127,6 +129,7 @@ function PackageRows({
           const f = packageFields(p, timezone);
           const reason = pastReason(p);
           const word = reason && STATUS[reason].label;
+          const kinds = packageKinds(p);
           return (
             <TableRow
               key={p.id}
@@ -141,7 +144,10 @@ function PackageRows({
                     <StatusText key={s} status={s} />
                   ))}
                 </span>
-                <p className={cn(NARROW, "text-xs text-muted")}>{reason === "expired" ? `${word} ${f.validUntil}` : (word ?? f.until)}</p>
+                <p className={cn(NARROW, "text-xs text-muted")}>
+                  {[reason === "expired" ? `${word} ${f.validUntil}` : (word ?? f.until), ...kinds].join(", ")}
+                </p>
+                {kinds.length > 0 && <p className={cn(WIDE, "text-xs text-muted")}>{kinds.join(", ")}</p>}
               </Cell>
               <Cell
                 className={cn(
@@ -204,7 +210,8 @@ function WorkshopRows({
                   <StatusText key={s} status={s} className="text-xs text-muted" />
                 ))}
               </span>
-              {w.tier_name && <p className={cn(NARROW, "text-xs text-muted")}>{w.tier_name}</p>}
+              <p className={cn(NARROW, "text-xs text-muted")}>{[w.tier_name, workshopKind(w)].filter(Boolean).join(", ")}</p>
+              {workshopKind(w) && <p className={cn(WIDE, "text-xs text-muted")}>{workshopKind(w)}</p>}
             </Cell>
             <Cell className={WIDE}>{w.tier_name ?? "–"}</Cell>
             <Cell className={WIDE}>{formatDate(timezone, w.purchased_at, "d MMM yyyy")}</Cell>

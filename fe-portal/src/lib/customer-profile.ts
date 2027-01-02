@@ -103,6 +103,23 @@ export function pastReason(p: Pick<ApiPackage, "standing" | "voided" | "complime
   return STANDING_STATUS[p.standing] ?? null;
 }
 
+/**
+ * What kind of sale it was, where its price alone would mislead: S$0.00 on a
+ * gift is not a discount, and an offline one is what the old system recorded.
+ */
+export function packageKinds(
+  p: Pick<ApiPackage, "kind" | "is_trial" | "complimentary" | "paid_online">,
+): ("Trial" | "Gift" | "Offline")[] {
+  return [
+    ...(p.is_trial || p.kind === "trial" ? (["Trial"] as const) : []),
+    ...(p.complimentary ? (["Gift"] as const) : p.paid_online ? [] : (["Offline"] as const)),
+  ];
+}
+
+/** The same for a workshop place. */
+export const workshopKind = (w: Pick<ApiWorkshopPurchase, "gift" | "paid_elsewhere">): "Gift" | "Offline" | null =>
+  w.gift ? "Gift" : w.paid_elsewhere ? "Offline" : null;
+
 /** What somebody has to do something about: the bank wants the money back, or a Refund is not finished. */
 export function packageAlerts(p: Pick<ApiPackage, "refund_progress" | "payment_disputed">): StatusKey[] {
   const refund = refundProgressStatus(p.refund_progress);
