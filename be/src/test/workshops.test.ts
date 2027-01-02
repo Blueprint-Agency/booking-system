@@ -2610,7 +2610,7 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal((await bookingsOf(ana, w)).length, 1)
   })
 
-  test('WSP-52 an admin, and an instructor who teaches it, see who is coming to a workshop: name, ticket and whether it is paid; nobody else does, and no amount is sent', async () => {
+  test('WSP-52 an admin, and an instructor who teaches it, see who is coming to a workshop: name, ticket, when it was bought and whether it is paid; nobody else does, and no amount is sent', async () => {
     const w = await workshop(one, adminAtOne, teacherAtOne, {
       name: 'Who is coming',
       days: [{ capacity: 10 }],
@@ -2625,7 +2625,8 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
       .insert(schema.workshopInstructors)
       .values({ tenantId: one.id, workshopId: w.id, instructorId: helper.staffId, role: 'supporting' })
 
-    const sale = async (who: Member, status: 'open' | 'paid' | 'refunded', paid: string, tier = 0) => {
+    const may = (day: number) => new Date(Date.UTC(2026, 4, day, 2))
+    const sale = async (who: Member, status: 'open' | 'paid' | 'refunded', paid: string, tier = 0, createdAt = may(1)) => {
       const [p] = await harness.db
         .insert(schema.purchases)
         .values({
@@ -2635,6 +2636,7 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
           totalSgd: '120.00',
           amountPaidSgd: paid,
           status,
+          createdAt,
           metadata: { workshop_id: w.id, workshop_tier_id: w.tierIds[tier]! },
         })
         .returning({ id: schema.purchases.id })
@@ -2655,12 +2657,17 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
         ...over,
       })
     const [ana, ben, cat, dan, eve, fay] = await Promise.all(['Ana', 'Ben', 'Cat', 'Dan', 'Eve', 'Fay'].map(n => member(one, `${n} coming`)))
-    await place(ana!, await sale(ana!, 'paid', '120.00'))
-    await place(ben!, await sale(ben!, 'paid', '0.00', 1), { amountPaidSgd: '0.00', workshopTierId: w.tierIds[1]! })
-    await place(cat!, await sale(cat!, 'refunded', '120.00'), { state: 'cancelled', refundOutcome: 'stripe_refunded', cancelledAt: new Date() })
+    // Ana's sale was opened on 1 May and paid off on the 9th, when it booked her place.
+    await place(ana!, await sale(ana!, 'paid', '120.00'), { bookedAt: may(9) })
+    await place(ben!, await sale(ben!, 'paid', '0.00', 1), { amountPaidSgd: '0.00', workshopTierId: w.tierIds[1]!, bookedAt: may(10) })
+    // Cat bought and was refunded three times: she is listed once, by the latest.
+    for (const day of [11, 12, 3]) {
+      const gone = { state: 'cancelled', refundOutcome: 'stripe_refunded', cancelledAt: new Date(), bookedAt: may(day) } as const
+      await place(cat!, await sale(cat!, 'refunded', '120.00'), gone)
+    }
     // Dan has paid part. Eve says she has sent a PayNow, which nobody has confirmed. Fay opened a checkout and left.
-    await sale(dan!, 'open', '50.00', 1)
-    const waiting = await sale(eve!, 'open', '0.00')
+    await sale(dan!, 'open', '50.00', 1, may(13))
+    const waiting = await sale(eve!, 'open', '0.00', 0, may(14))
     await sale(fay!, 'open', '0.00')
     await harness.db
       .insert(schema.paynowPayments)
@@ -2669,13 +2676,13 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     try {
       const asAdmin = await call(`/api/v1/portal/admin/workshops/${w.id}/attendees`, adminAtOne.headers)
       assert.equal(asAdmin.status, 200, asAdmin.text)
-      const lines = (body: any) => body.attendees.map((a: any) => [a.client.name, a.ticket, a.payment, a.has_place])
+      const lines = (body: any) => body.attendees.map((a: any) => [a.client.name, a.ticket, a.payment, a.has_place, a.purchased_at])
       const expected = [
-        ['Ana coming', 'Full pass', 'paid', true],
-        ['Ben coming', 'Single', 'free', true],
-        ['Dan coming', 'Single', 'unpaid', false],
-        ['Eve coming', 'Full pass', 'unpaid', false],
-        ['Cat coming', 'Full pass', 'refunded', false],
+        ['Ana coming', 'Full pass', 'paid', true, may(9).toISOString()],
+        ['Ben coming', 'Single', 'free', true, may(10).toISOString()],
+        ['Dan coming', 'Single', 'unpaid', false, may(13).toISOString()],
+        ['Eve coming', 'Full pass', 'unpaid', false, may(14).toISOString()],
+        ['Cat coming', 'Full pass', 'refunded', false, may(12).toISOString()],
       ]
       assert.deepEqual(lines(asAdmin.body), expected)
       assert.equal(asAdmin.body.attending, 2)

@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { X } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -14,12 +15,14 @@ import {
   PageHeader,
   SelectMenu,
   StatusTag,
+  tabPanelProps,
   Textarea,
+  UnderlineTabs,
 } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
 import { WorkshopDaysEditor, newDay } from "./workshop-days-editor";
 import { WorkshopTiersEditor } from "./workshop-tiers-editor";
-import { AdminWorkshopAttendees } from "./workshop-attendee-list";
+import { AdminWorkshopAttendees, useWorkshopAttendees } from "./workshop-attendee-list";
 import { PromotionsEditor } from "@/components/packages/promotions-editor";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError, type Api } from "@/lib/api";
@@ -52,6 +55,7 @@ import {
 import type { Workshop, WorkshopDay, WorkshopTier, Promotion } from "@/types";
 
 type Mode = "range" | "individual";
+type EditorTab = "details" | "attendees";
 
 interface Catalog {
   locations: CatalogLocation[];
@@ -313,20 +317,23 @@ export function WorkshopEditor({
   const isEdit = !!initial;
 
   // Opened at its prices ("Edit prices"). The browser looked for the section
-  // before the workshop had loaded, so it is brought into view here, and again
-  // once the attendees above it have, unless the admin is already moving about.
+  // before the workshop had loaded, so it is brought into view here.
   const pricing = useRef<HTMLDivElement>(null);
-  const moving = useRef(false);
-  const showPricing = useCallback(() => {
-    if (!moving.current && window.location.hash === `#${PRICING_ANCHOR}`) pricing.current?.scrollIntoView();
-  }, []);
   useEffect(() => {
-    showPricing();
-    const moved = () => (moving.current = true);
-    const signs = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
-    signs.forEach((sign) => window.addEventListener(sign, moved, { passive: true }));
-    return () => signs.forEach((sign) => window.removeEventListener(sign, moved));
-  }, [showPricing]);
+    if (window.location.hash === `#${PRICING_ANCHOR}`) pricing.current?.scrollIntoView();
+  }, []);
+
+  const attendees = useWorkshopAttendees(initial?.id);
+  // Kept in the address, so a reload, or Back from a customer, opens the same tab.
+  const search = useSearchParams();
+  const tab: EditorTab = search.get("tab") === "attendees" ? "attendees" : "details";
+  function openTab(next: EditorTab) {
+    const url = new URL(window.location.href);
+    if (next === "details") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", next);
+    url.hash = "";
+    window.history.replaceState(null, "", url);
+  }
 
   // The locations, instructors or rooms could not be read: the form says so
   // instead of drawing empty selects, "Unknown" coaches and "No rooms".
@@ -495,6 +502,7 @@ export function WorkshopEditor({
     <PageHeader
       title={initial ? "Edit workshop" : "Add workshop"}
       back={back}
+      overTabs={isEdit}
       tag={initial?.lifecycle === "cancelled" && <StatusTag status="cancelled" />}
       actions={
         // One that has ended can't be cancelled, as an ended class can't.
@@ -521,8 +529,6 @@ export function WorkshopEditor({
 
   const form = (
     <div className="space-y-part md:space-y-6">
-      {initial && <AdminWorkshopAttendees workshopId={initial.id} onShown={showPricing} />}
-
       <FormSection title="Basics">
         {catalogFailed && (
           <LoadFailure what="the locations, instructors and rooms" variant="inline" onRetry={loadCatalog} />
@@ -688,7 +694,30 @@ export function WorkshopEditor({
   return (
     <div>
       {header}
-      {form}
+      {isEdit ? (
+        <>
+          <UnderlineTabs
+            id="workshop"
+            label="Workshop"
+            value={tab}
+            onChange={openTab}
+            onPage
+            tabs={[
+              { value: "details", label: "Details" },
+              { value: "attendees", label: "Attendees", count: attendees.data?.attending },
+            ]}
+          />
+          {/* Hidden and not unmounted: what was typed, and the list's page, are there on coming back. */}
+          <div {...tabPanelProps("workshop", "details")} hidden={tab !== "details"} className="pt-4 md:pt-5">
+            {form}
+          </div>
+          <div {...tabPanelProps("workshop", "attendees")} hidden={tab !== "attendees"} className="pt-4 md:pt-5">
+            <AdminWorkshopAttendees read={attendees} />
+          </div>
+        </>
+      ) : (
+        form
+      )}
       {unsaved.dialog}
     </div>
   );

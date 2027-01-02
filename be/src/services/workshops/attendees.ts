@@ -1,8 +1,8 @@
 /**
- * Who is coming to a workshop: each person's name, ticket and whether it is
- * paid, for the Admin's workshop page and the page of an Instructor who teaches
- * it. Workshops are not checked in, and no amount is read: the money is on
- * Finance and on the customer's own page.
+ * Who is coming to a workshop: each person's name, ticket, when they bought it
+ * and whether it is paid, for the Admin's workshop page and the page of an
+ * Instructor who teaches it. Workshops are not checked in, and no amount is
+ * read: the money is on Finance and on the customer's own page.
  */
 import { and, asc, eq, gt, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
@@ -25,6 +25,8 @@ export interface WorkshopAttendee {
   payment: AttendeePayment
   /** Holds a place now. An unpaid sale holds none until it is paid; a refunded or cancelled one no longer does. */
   hasPlace: boolean
+  /** When the place was booked; for an unpaid sale, when it was made. */
+  purchasedAt: Date
 }
 
 export interface WorkshopAttendees {
@@ -38,10 +40,15 @@ export interface WorkshopAttendees {
 
 const attendeeClient = { id: clients.id, name: clients.name, photoKey: clients.photoR2Key }
 
-/** Everyone with a place, then whoever has yet to pay, then the places given up, by name in each; a person once, by their best standing. */
+/** Everyone with a place, then whoever has yet to pay, then the places given up, by name in each; a person once, by their best standing and then their latest purchase. */
 function inOrder(rows: WorkshopAttendee[]): WorkshopAttendee[] {
   const rank = (a: WorkshopAttendee) => (a.hasPlace ? 0 : a.payment === 'unpaid' ? 1 : 2)
-  const sorted = [...rows].sort((a, b) => rank(a) - rank(b) || a.client.name.localeCompare(b.client.name))
+  const sorted = [...rows].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      a.client.name.localeCompare(b.client.name) ||
+      b.purchasedAt.getTime() - a.purchasedAt.getTime(),
+  )
   const seen = new Set<string>()
   return sorted.filter(a => !seen.has(a.client.id) && seen.add(a.client.id))
 }
@@ -70,6 +77,7 @@ export async function getWorkshopAttendees(tenantId: string, workshopId: string)
       refundOutcome: bookings.refundOutcome,
       paidSgd: bookings.amountPaidSgd,
       saleStatus: purchases.status,
+      purchasedAt: bookings.bookedAt,
     })
     .from(bookings)
     .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
@@ -81,7 +89,7 @@ export async function getWorkshopAttendees(tenantId: string, workshopId: string)
   // by a PayNow transfer staff have yet to confirm, is someone meaning to come;
   // a checkout merely opened is not.
   const unpaid = await db
-    .select({ client: attendeeClient, ticket: workshopTiers.name })
+    .select({ client: attendeeClient, ticket: workshopTiers.name, purchasedAt: purchases.createdAt })
     .from(purchases)
     .innerJoin(clients, and(eq(clients.tenantId, purchases.tenantId), eq(clients.id, purchases.clientId)))
     .leftJoin(paynowPayments, and(eq(paynowPayments.tenantId, purchases.tenantId), eq(paynowPayments.purchaseId, purchases.id)))
@@ -117,6 +125,7 @@ export async function getWorkshopAttendees(tenantId: string, workshopId: string)
               ? ('free' as const)
               : ('paid' as const),
         hasPlace: p.state !== 'cancelled',
+        purchasedAt: p.purchasedAt,
       })),
       ...unpaid.map(u => ({ ...u, payment: 'unpaid' as const, hasPlace: false })),
     ]),
@@ -150,5 +159,6 @@ export const workshopAttendeesJson = (w: WorkshopAttendees) => ({
     ticket: a.ticket,
     payment: a.payment,
     has_place: a.hasPlace,
+    purchased_at: a.purchasedAt.toISOString(),
   })),
 })
