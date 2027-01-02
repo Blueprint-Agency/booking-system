@@ -17,8 +17,8 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * The status, and under it only what it may be changed to now. The word is
- * coloured and has no icon. A booking with nothing to change it to, as on a
+ * The status, and under it the same one ticked among what it may be changed to
+ * now. The word is coloured and has no icon. A booking with nothing to change it to, as on a
  * cancelled class, is the word alone.
  */
 export function StatusMenu({
@@ -46,7 +46,7 @@ export function StatusMenu({
     <SelectMenu
       // What it says now comes first, so it can be asked for by the word on it.
       ariaLabel={`${label}, status for ${row.name}`}
-      value=""
+      value={row.status}
       options={options}
       disabled={locked}
       search={false}

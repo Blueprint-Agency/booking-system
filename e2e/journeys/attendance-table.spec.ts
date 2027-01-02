@@ -134,7 +134,8 @@ test('CXL-95 a late cancel stays where it is until the list is asked for again, 
   const bea = rowOf(page, 'Bea Lindqvist')
 
   await bea.getByRole('combobox').click()
-  await expect(page.getByRole('option')).toHaveText(['Attended', 'No-showCredit used', 'Late cancelCredit used', 'CancelledCredit returned'])
+  await expect(page.getByRole('option')).toHaveText(['Booked', 'Attended', 'No-showCredit used', 'Late cancelCredit used', 'CancelledCredit returned'])
+  await expect(page.getByRole('option', { selected: true })).toHaveText('Booked')
   await page.getByRole('option', { name: /^Late cancel/ }).click()
   await page.getByTestId('status-confirm').click()
   await expect(bea).toHaveAttribute('data-status', 'late_cancel')
@@ -265,11 +266,13 @@ test('CHK-94 a filter narrows the list to its status, and a row changed meanwhil
   const count = Number((await booked.innerText()).match(/\d+/)![0])
   const before = await names(page)
 
-  // By the keyboard alone: open the status, pick the first choice.
+  // By the keyboard alone: open the status, which starts on what it is now, and pick the next.
   const status = dev.getByRole('combobox')
   await status.focus()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('option').first()).toHaveText(/^Attended/)
+  await expect(page.getByRole('option').nth(0)).toHaveText('Booked')
+  await expect(page.getByRole('option').nth(1)).toHaveText(/^Attended/)
+  await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await expect(dev).toHaveAttribute('data-status', 'attended')
   await expect(status).toBeFocused()
@@ -392,6 +395,7 @@ test('CHK-101 every fact about a client is in their row on a desktop; narrower, 
   const status = gus.getByRole('combobox')
   await status.focus()
   await page.keyboard.press('Enter')
+  await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await expect(status).toHaveAccessibleName('Attended, status for Gus Oyelaran')
   await expect(status).toBeFocused()
@@ -487,6 +491,7 @@ test('CHK-107 a change that is refused says so under the client’s row, in view
     await status.scrollIntoViewIfNeeded()
     await status.focus()
     await page.keyboard.press('Enter')
+    await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     const error = page.getByTestId('attendance-error')
     await expect(error).toContainText('Someone else changed this.')

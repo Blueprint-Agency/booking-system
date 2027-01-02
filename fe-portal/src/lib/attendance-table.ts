@@ -126,14 +126,16 @@ export function choiceDetail(c: StatusChoice, unit: Unit): string | undefined {
 /** The order the menu lists them in, whatever is offered. */
 const STATUS_ORDER: readonly BookingStatus[] = ["booked", "attended", "no_show", "late_cancel", "cancelled"];
 
-/** The Status menu: what may be chosen now, and what may not yet with the reason. */
+/** The Status menu: what it is now, what may be chosen, and what may not yet with the reason. Empty when it can't be changed. */
 export function statusMenuOptions(
-  row: Pick<AttendanceRow, "choices" | "blocked">,
+  row: Pick<AttendanceRow, "status" | "choices" | "blocked">,
   unit: Unit,
   timezone: string,
   now?: Date,
 ): SelectMenuOption[] {
+  if (row.choices.length + row.blocked.length === 0) return [];
   return [
+    { value: row.status, label: STATUS_LABEL[row.status] },
     ...row.choices.map((c) => ({ value: c.to, label: STATUS_LABEL[c.to], detail: choiceDetail(c, unit) })),
     ...row.blocked.map((b) => ({ value: b.to, label: STATUS_LABEL[b.to], detail: blockedDetail(b, timezone, now), disabled: true })),
   ].sort((a, b) => STATUS_ORDER.indexOf(a.value) - STATUS_ORDER.indexOf(b.value));
