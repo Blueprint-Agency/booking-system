@@ -485,6 +485,8 @@ export function Report({
                   onPageChange={turnTo}
                   onPageSizeChange={(n) => {
                     wanted.current = null;
+                    // Its number is of pages of the size just left.
+                    setUnturned(null);
                     setPageSize(n);
                     setPaged({ asked, page: 1 });
                   }}

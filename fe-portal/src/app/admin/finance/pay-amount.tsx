@@ -26,6 +26,7 @@ import { formatDateTime } from "@/lib/formatters";
 import { useRead } from "@/lib/use-read";
 import { cn } from "@/lib/utils";
 import {
+  broughtBack,
   commit,
   conflicted,
   failed,
@@ -33,6 +34,7 @@ import {
   payPrefix,
   RESTING,
   saved,
+  seenBy,
   shownAmount,
   typeInto,
   undone,
@@ -78,14 +80,14 @@ export function PayAmount({
 }) {
   const { api } = useWorkspace();
   const key = rowKey(row);
-  const [box, setBox] = useState<PayBox>(() => drafts.get(key) ?? RESTING);
+  const manual = row.pay_kind === "manual";
+  const stored = row.pay_sgd;
+  const [box, setBox] = useState<PayBox>(() => broughtBack(drafts.get(key) ?? RESTING, stored, { manual }));
   // Read by the handlers in place of the state: Enter commits and then moves
   // focus, and the blur that follows must find the save already begun.
   const now = useRef(box);
   const input = useRef<HTMLInputElement>(null);
   const statusId = useId();
-  const manual = row.pay_kind === "manual";
-  const stored = row.pay_sgd;
 
   function put(next: PayBox) {
     now.current = next;
@@ -106,43 +108,45 @@ export function PayAmount({
   useEffect(() => {
     shownNow.current = { what, stored, manual };
   });
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Somebody else stored the very amount since: nothing is left to save.
+    if (!unsaved(now.current)) drafts.delete(key);
+    return () => {
       const { what, stored, manual } = shownNow.current;
       const left = leftTyping(now.current, stored, { manual });
       if (!left) return;
       drafts.set(key, left);
       toast.warning(`Pay for ${what} was not saved. You had typed ${left.text || "nothing"}.`, { duration: 12000 });
-    },
-    [drafts, key],
-  );
+    };
+  }, [drafts, key]);
 
-  async function store(amount: number | null, typed: string, isUndo = false) {
+  /** `seen` is the amount this one is put in place of: another stored by now is somebody else's, and is not written over. */
+  async function store(amount: number | null, seen: number | null, typed: string, isUndo = false) {
     if (!api) return;
     try {
-      await saveInstructorPay(api, row, amount, stored);
-      put(isUndo ? undone : saved(stored));
+      await saveInstructorPay(api, row, amount, seen);
+      put(isUndo ? undone : saved(seen));
       onStored(row, amount);
     } catch (err) {
       const theirs = payChangedTo(err);
       if (theirs !== undefined) {
-        put(conflicted(typed));
+        put(conflicted(typed, theirs));
         sayIfUnseen(`Someone else changed it to ${amountText(theirs)}.`);
         onStored(row, theirs);
         return;
       }
       const why = financeErrorMessage(err);
-      put(failed(typed, why));
+      put(failed(typed, why, seen));
       sayIfUnseen(why);
       if (financeNeedsReload(err)) onGone(why);
     }
   }
 
   /** Saves what is typed when it is an amount and a new one. False when it is no amount. */
-  function leave(again = false): boolean {
-    const next = commit(now.current, stored, { manual, again });
+  function leave(by: { again?: true; button?: true } = {}): boolean {
+    const next = commit(now.current, stored, { manual, ...by });
     put(next.box);
-    if (next.save) void store(next.save.amount, next.box.text ?? "");
+    if (next.save) void store(next.save.amount, seenBy(next.box, stored), next.box.text ?? "");
     return next.box.status !== "invalid";
   }
 
@@ -152,13 +156,13 @@ export function PayAmount({
     if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
     e.preventDefault();
     // Selected, as Tab would: the next digits typed are its amount, not added to it.
-    if (leave(true)) boxAfter(e.currentTarget, onlyUnset)?.select();
+    if (leave({ again: true })) boxAfter(e.currentTarget, onlyUnset)?.select();
   }
 
   const undo = () => {
     const before = box.before ?? null;
     put({ text: shownAmount(RESTING, before), status: "saving" });
-    void store(before, shownAmount(RESTING, before), true);
+    void store(before, stored, shownAmount(RESTING, before), true);
   };
 
   const status = (() => {
@@ -178,14 +182,14 @@ export function PayAmount({
       case "failed":
         return (
           <span className="text-error">
-            Not saved. {box.problem} <Act onClick={() => leave(true)}>Try again</Act>
+            Not saved. {box.problem} <Act onClick={() => leave({ button: true })}>Try again</Act>
           </span>
         );
       case "conflict":
         return (
           <span className="text-error">
             Not saved. Someone else changed this to {amountText(stored)}. <Act onClick={() => put(RESTING)}>Keep theirs</Act>{" "}
-            <Act onClick={() => leave(true)}>Save mine</Act>
+            <Act onClick={() => leave({ button: true })}>Save mine</Act>
           </span>
         );
       default:
@@ -217,7 +221,7 @@ export function PayAmount({
           // the box while its save is on the way.
           readOnly={box.status === "saving"}
           value={shown}
-          onChange={(e) => put(typeInto(e.target.value))}
+          onChange={(e) => put(typeInto(e.target.value, seenBy(now.current, stored)))}
           onBlur={() => leave()}
           onKeyDown={onKeyDown}
           className={cn(
