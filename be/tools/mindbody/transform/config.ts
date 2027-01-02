@@ -1,6 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { instructorPermissionEnum, offlinePaymentMethodEnum, type InstructorPermission } from '../../../src/db/enums'
+import {
+  DEFAULT_INSTRUCTOR_PERMISSIONS,
+  instructorPermissionEnum,
+  offlinePaymentMethodEnum,
+  type InstructorPermission,
+} from '../../../src/db/enums'
 import { DEFAULT_ENTITY_NAME, ENTITY_SLUG_MAX, slugForEntityName } from '../../../src/services/catalog/entity-rules'
 import { normaliseClassPassLocation } from '../../../src/services/classpass/location-name'
 import { cleanWhatsappNumber } from '../../../src/services/paynow/message'
@@ -452,12 +457,12 @@ const studioConfigSchema = z.object({
   staff: z.array(staffSchema),
   /**
    * The Instructor Permissions every instructor starts with, unless their staff
-   * entry names its own. Left out, all three, as an instructor made in the
-   * portal gets.
+   * entry names its own. Left out, what an instructor made in the portal gets:
+   * Schedule classes on, Manage PT sessions off.
    */
   instructorPermissions: z
     .array(z.enum(instructorPermissionEnum.enumValues))
-    .default([...instructorPermissionEnum.enumValues]),
+    .default([...DEFAULT_INSTRUCTOR_PERMISSIONS]),
   /**
    * How the staff coming across as active get in.
    *

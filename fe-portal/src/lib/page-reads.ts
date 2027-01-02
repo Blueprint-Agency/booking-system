@@ -43,7 +43,7 @@ const PAGES: [address: string, reads: string[]][] = [
   ["/admin/paynow", [`${ADMIN}/paynow/payments`]],
   ["/admin/purchases", [`${ADMIN}/purchases`]],
   ["/admin/classes", [`${ADMIN}/class-packages`, `${ADMIN}/entities`]],
-  ["/admin/private-sessions", [`${ADMIN}/pt-packages`, `${ADMIN}/policy`, `${ADMIN}/entities`]],
+  ["/admin/private-sessions", [`${ADMIN}/pt-packages`, `${ADMIN}/entities`]],
   ["/admin/packages/corporate", [`${ADMIN}/corporate-packages`, `${ADMIN}/entities`]],
   ["/admin/packages/corporate/new", [`${ADMIN}/entities`]],
   ["/admin/packages/promo-codes", [`${ADMIN}/promo-codes`]],

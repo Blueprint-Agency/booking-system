@@ -357,7 +357,9 @@ describe('profile pictures over HTTP', { skip: integrationTestsEnabled ? false :
   /** An instructor of studio one with a picture of their own, and the picture's URL. */
   const pictured = async (name: string) => {
     const who = await fixtures.staffAt(one, fixtures.at(name), 'instructor')
-    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: who.row.id })
+    await harness.db
+      .insert(schema.instructors)
+      .values({ tenantId: one.id, staffUserId: who.row.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
     const res = await upload(who.headers, '/portal/profile/photo', imageBytes(1000), 'image/jpeg')
     assert.equal(res.status, 200, res.text)
     return { id: who.row.id, photoUrl: res.body.photo_url as string }

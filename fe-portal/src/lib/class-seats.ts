@@ -81,17 +81,12 @@ export function sourceBadge(source: BookingSource): string | null {
 /* ------------------------------ Staff booking ------------------------------ */
 
 /**
- * Whether a roster offers Add member: on a class, for staff who may work its
- * roster (Manage rosters; an admin always may), at any time before, during or
+ * Whether a roster offers Add member: on a class, at any time before, during or
  * after it. Never on a cancelled class, nor on a private session, whose members
  * are managed on its own page.
  */
-export function offersAddMember(s: {
-  kind: "class" | "pt";
-  cancelled: boolean;
-  managesRosters: boolean;
-}): boolean {
-  return s.kind === "class" && !s.cancelled && s.managesRosters;
+export function offersAddMember(s: { kind: "class" | "pt"; cancelled: boolean }): boolean {
+  return s.kind === "class" && !s.cancelled;
 }
 
 /** Add member's confirmation, naming the seat the booking actually took. */

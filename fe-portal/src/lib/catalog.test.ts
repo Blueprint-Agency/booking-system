@@ -1,6 +1,6 @@
 import test, { beforeEach } from "node:test";
 import assert from "node:assert";
-import { clearCatalogCache, fetchActiveInstructors } from "./catalog";
+import { clearCatalogCache, fetchActiveInstructors, fetchPtInstructors } from "./catalog";
 import type { Api } from "./api";
 
 // The module caches responses per path; isolate each test from the last.
@@ -39,6 +39,27 @@ test("pending invitees are kept", async () => {
     stubApi([{ id: "p", name: "Pia", status: "pending", archived_at: null }]),
   );
   assert.strictEqual(rows.length, 1);
+});
+
+test("STF-68 PT lists only who the backend says may be given it, and classes still list everyone, from one read", async () => {
+  const api = stubApi([
+    { id: "on", name: "Asha", status: "active", archived_at: null, for_pt: true },
+    { id: "off", name: "Ben", status: "active", archived_at: null, for_pt: false },
+    { id: "soon", name: "Pia", status: "pending", archived_at: null, for_pt: false },
+  ]);
+  assert.deepStrictEqual((await fetchPtInstructors(api)).map((i) => i.id), ["on"]);
+  assert.deepStrictEqual((await fetchActiveInstructors(api)).map((i) => i.id), ["on", "off", "soon"]);
+});
+
+test("STF-68 a backend that does not say yet lists whoever has joined", async () => {
+  const rows = await fetchPtInstructors(
+    stubApi([
+      { id: "a", name: "Asha", status: "active", archived_at: null },
+      { id: "p", name: "Pia", status: "pending", archived_at: null },
+      { id: "b", name: "Ben", status: "archived", archived_at: "2026-01-02T03:04:05.000Z" },
+    ]),
+  );
+  assert.deepStrictEqual(rows.map((i) => i.id), ["a"]);
 });
 
 // Within the TTL, repeat reads reuse the first response instead of refetching.

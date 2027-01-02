@@ -18,7 +18,7 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { EARLIEST_DATE, LATEST_DATE,currentHourTime, todayIso } from "@/lib/formatters";
 import { ApiError } from "@/lib/api";
 import { PayInput } from "@/components/schedule/pay-input";
-import { fetchActiveInstructors, fetchActiveRooms, type CatalogInstructor, type CatalogRoom } from "@/lib/catalog";
+import { fetchActiveRooms, fetchPtInstructors, type CatalogInstructor, type CatalogRoom } from "@/lib/catalog";
 import type { MemberMatch, StaffRole } from "@/lib/class-seats";
 import type { Slot } from "@/lib/schedule";
 import {
@@ -34,6 +34,7 @@ import {
   type PtSessionType,
 } from "@/lib/pt-manual";
 import { confirmPast } from "@/lib/past-time";
+import { NO_PT_INSTRUCTORS } from "@/lib/pt-requests";
 
 export function ManualPtSessionDialog({
   role,
@@ -81,7 +82,7 @@ export function ManualPtSessionDialog({
     void (async () => {
       try {
         if (role === "admin") {
-          const [ins, rm] = await Promise.all([fetchActiveInstructors(api), fetchActiveRooms(api)]);
+          const [ins, rm] = await Promise.all([fetchPtInstructors(api), fetchActiveRooms(api)]);
           if (cancelled) return;
           setInstructors(ins);
           setRooms(rm);
@@ -302,6 +303,9 @@ export function ManualPtSessionDialog({
               >
                 {currentStaff?.name ?? "You"} (you)
               </div>
+            )}
+            {role === "admin" && !refLoading && !refError && instructors.length === 0 && (
+              <p className="text-xs text-warning-ink">{NO_PT_INSTRUCTORS}</p>
             )}
           </div>
           {role === "admin" && (

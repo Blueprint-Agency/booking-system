@@ -13,7 +13,7 @@ function useInstructorNav() {
   const pathname = usePathname() ?? "";
   const { may } = useWorkspace();
   // The attention provider's counts are this instructor's own, at every location:
-  // the backend leaves PT at 0 without Take PT bookings, so nothing is asked for here.
+  // the backend leaves PT at 0 without Manage PT sessions, so nothing is asked for here.
   const { byGroup } = useAttention();
   return instructorNavItems(may).map((item) => ({
     ...item,

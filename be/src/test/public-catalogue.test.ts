@@ -81,7 +81,7 @@ describe('public catalogue over HTTP', { skip: integrationTestsEnabled ? false :
       .insert(schema.staffUsers)
       .values({ tenantId: tenant.id, email, name: `${name} ${run}`, role: 'instructor', status: 'active', authUserId })
       .returning({ id: schema.staffUsers.id })
-    await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: row!.id })
+    await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: row!.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
     return row!.id
   }
 

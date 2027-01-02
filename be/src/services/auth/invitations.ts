@@ -48,7 +48,7 @@ import {
   renameStaffUser,
   setFirstStaffPassword,
 } from './auth-users'
-import { assertPermissionsTargetInstructor, withInstructorPermissions } from './instructor-permissions'
+import { assertPermissionsTargetInstructor, withInstructorPermissions, withRosters } from './instructor-permissions'
 import type { StaffProfileRow } from './staff-archive'
 
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -65,7 +65,7 @@ export interface InviteAdminInput {
   invitedByStaffId: string
   /**
    * An Instructor's permissions from their first sign-in (be/docs/adr/0012).
-   * Omitted: the column's default, all three. On an admin invitation it is
+   * Omitted: the column's default, Schedule classes alone. On an admin invitation it is
    * refused `permissions_require_instructor`, as a staff update is.
    */
   permissions?: InstructorPermission[]
@@ -154,12 +154,12 @@ export async function writePendingStaff(
   // Instructor role requires a profile row, which holds their Instructor
   // Permissions. The permissions the invitation
   // stated go on it now, so a teach-only instructor is teach-only from their
-  // first sign-in; unstated, the column's default gives all three.
+  // first sign-in; unstated, the column's default stands.
   if (input.role === 'instructor') {
     await tx.insert(instructors).values({
       tenantId: input.tenantId,
       staffUserId: staff.id,
-      ...(input.permissions !== undefined ? { permissions: input.permissions } : {}),
+      ...(input.permissions !== undefined ? { permissions: withRosters(input.permissions) } : {}),
     })
   }
 

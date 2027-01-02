@@ -95,7 +95,9 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
 
   const instructorAt = async (studio: Studio, admin: Staff, name: string): Promise<Staff> => {
     const email = `${name}@${studio.slug}.test`
-    await json(await send('/portal/admin/staff/invite', admin.headers, 'POST', { email, role: 'instructor' }), 201)
+    // The tests that have an instructor cancel their own session need these.
+    const permissions = ['schedule_classes', 'take_pt_bookings']
+    await json(await send('/portal/admin/staff/invite', admin.headers, 'POST', { email, role: 'instructor', permissions }), 201)
     const [invitation] = await harness.db
       .select({ token: schema.staffInvitations.token, staffUserId: schema.staffInvitations.staffUserId })
       .from(schema.staffInvitations)
@@ -108,13 +110,6 @@ describe('Staff attention: session Updates', { skip: integrationTestsEnabled ? f
       200,
     )
     const id = invitation!.staffUserId!
-    // The tests that have an instructor cancel their own session need these.
-    await json(
-      await send(`/portal/admin/staff/${id}`, admin.headers, 'PATCH', {
-        permissions: ['schedule_classes', 'take_pt_bookings'],
-      }),
-      200,
-    )
     return { headers: await harness.signInAs('staff', email, studio), id, name }
   }
 

@@ -91,7 +91,11 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
   /** Invite and accept, returning the one who joined. Optionally name them on accepting. */
   const join = async (studio: Studio, admin: Staff, name: string, role: 'admin' | 'instructor'): Promise<Staff> => {
     const email = `${name}@${studio.slug}.test`
-    await json(await send('/portal/admin/staff/invite', admin.headers, 'POST', { email, role }), 201)
+    const permissions = ['schedule_classes', 'take_pt_bookings', 'manage_rosters']
+    await json(
+      await send('/portal/admin/staff/invite', admin.headers, 'POST', { email, role, ...(role === 'instructor' ? { permissions } : {}) }),
+      201,
+    )
     const [invitation] = await harness.db
       .select({ token: schema.staffInvitations.token, staffUserId: schema.staffInvitations.staffUserId })
       .from(schema.staffInvitations)
@@ -381,14 +385,15 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
     const ada = await join(studio, admin, 'ada', 'instructor')
     const patch = (permissions: string[]) => send(`/portal/admin/staff/${ada.id}`, admin.headers, 'PATCH', { permissions })
 
+    // manage_rosters is no switch: sent or left out, nobody is told of it.
     await json(await patch(['schedule_classes', 'manage_rosters']), 200)
-    await json(await patch(['take_pt_bookings', 'schedule_classes']), 200)
+    await json(await patch(['take_pt_bookings']), 200)
 
     const told = await ofKind(ada, 'permissions_changed')
     assert.equal(told.length, 2)
     // Newest first.
-    assert.equal(told[0]!.detail, "Can now take PT bookings · can't manage rosters")
-    assert.equal(told[1]!.detail, "Can't take PT bookings")
+    assert.equal(told[0]!.detail, "Can now manage PT sessions · can't schedule classes")
+    assert.equal(told[1]!.detail, "Can't manage PT sessions")
     for (const u of told) {
       assert.equal(u.title, 'Your permissions changed')
       assert.equal(u.href, '/instructor/profile')

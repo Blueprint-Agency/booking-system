@@ -71,11 +71,10 @@ test("a full class tells an instructor there are no seats, with nothing to overr
   assert.deepStrictEqual(refusal, { kind: "full", message: "No seats left.", canOverbook: false });
 });
 
-test("BKG-61 Add member is offered on a class whether or not it has started, to staff who manage its roster, and never on a cancelled class or a private session", () => {
-  const open = { kind: "class", cancelled: false, managesRosters: true } as const;
+test("BKG-61 Add member is offered on a class whether or not it has started, and never on a cancelled class or a private session", () => {
+  const open = { kind: "class", cancelled: false } as const;
   assert.strictEqual(offersAddMember(open), true);
   assert.strictEqual(offersAddMember({ ...open, cancelled: true }), false);
-  assert.strictEqual(offersAddMember({ ...open, managesRosters: false }), false);
   assert.strictEqual(offersAddMember({ ...open, kind: "pt" }), false);
 });
 

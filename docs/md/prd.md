@@ -101,6 +101,8 @@ Anywhere the PRD specifies an "inbox" surface, this is the underlying pattern: a
 | Edit own profile (bio, photo) — a picture is only ever its owner's; an admin sets their own on My profile and nobody else's | n/a | ✓ | ✓ |
 | Edit own availability + working-hours blocks | n/a | ✓ (any instructor) | ✓ own only |
 | Manage instructor accounts (create / archive / set rate metadata) | ✗ | ✓ | ✗ |
+| Decide whether an instructor schedules classes, and whether they manage and are given PT sessions (`admin-restructure.md` §14a) | ✗ | ✓ | ✗ |
+| Add and remove members on a class | ✗ | ✓ any | ✓ classes they lead |
 | Manage studio admin accounts (peer-add) | ✓ | ✓ | ✗ |
 | View finance / attendance / membership reports | ✓ read-only | ✓ | ✗ |
 | View own teaching log | ✓ read-only | ✓ all instructors | ✓ own only |

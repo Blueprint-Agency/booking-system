@@ -10,6 +10,7 @@ import { classTypes, entities, instructors, locations, rooms } from '../../db/sc
 import { staffUsers } from '../../db/schema/identity'
 import { classDifficultyEnum } from '../../db/enums'
 import { NotFoundError } from '../../shared/errors'
+import { managesPt } from '../auth/instructor-permissions'
 import { liveEntityWithSlug, type EntityRef } from '../catalog/entities'
 import { ENTITY_SLUG_MAX } from '../catalog/entity-rules'
 import { supportingInstructorsByClass, type Tx } from './roster'
@@ -445,11 +446,16 @@ interface InstructorLite {
 }
 
 /**
+ * The Instructors an Instructor-Bound PT package may be sold with or bound to:
+ * the active ones who may Manage PT sessions (be/docs/adr/0019). An Admin who
+ * was once an Instructor keeps their profile row, but leads no session, so the
+ * role is asked for too.
+ *
  * `handle` lets a caller already inside a transaction read the roster on that
  * transaction's own connection. Tenant context is transaction-local — a read on
  * a different pooled connection is outside it, and RLS fails closed there.
  */
-export async function listActiveInstructors(
+export async function listPtInstructors(
   tenantId: string,
   handle: typeof db | Tx = db,
 ): Promise<InstructorLite[]> {
@@ -459,17 +465,17 @@ export async function listActiveInstructors(
       bio: staffUsers.bio,
       photoR2Key: staffUsers.photoR2Key,
       name: staffUsers.name,
-      status: staffUsers.status,
-      archivedAt: staffUsers.archivedAt,
     })
     .from(instructors)
     .innerJoin(staffUsers, eq(instructors.staffUserId, staffUsers.id))
     .where(
       and(
         eq(staffUsers.tenantId, tenantId),
+        eq(staffUsers.role, 'instructor'),
         isNull(staffUsers.archivedAt),
         isNull(staffUsers.deletedAt),
         eq(staffUsers.status, 'active'),
+        managesPt(),
       ),
     )
     .orderBy(staffUsers.name)
