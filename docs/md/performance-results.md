@@ -219,6 +219,8 @@ rounds for the pages, two for the taps):
   read of a first load only, notices a read that could be listed and is not. Nothing is kept: each answer
   is used once, by the page it was asked for, and a write, a sign-out or a change of location drops what
   is left. What a click asked for is used for two seconds at most; a page that took longer asks again.
+  What the document asked for is used for up to 15 seconds, so a change somebody else makes while a slow
+  first visit is still loading its scripts is missed until the page next reads. That is accepted.
 - The menu fetched each page's loading frame. React holds a frame it has shown for 300 ms, so the page
   waited however soon it was there. The menu now fetches whole pages, once the page in front is done.
 - The bell's counts, the slowest of the shell's reads, went out beside the page's own. They wait for it.

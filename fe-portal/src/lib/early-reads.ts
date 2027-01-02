@@ -38,7 +38,11 @@ export const SCHEDULE_SCOPE_KEY = "instructor-schedule-scope";
 
 /** How long an early read waits for the backend: as long as the page's own would (`DEFAULT_API_TIMEOUT_MS`, `api-request.ts`). */
 const DEADLINE_MS = 15_000;
-/** How long after the document sent a read the page may still use it: a slow phone's scripts take that long. */
+/**
+ * How long after the document sent a read the page may still use it: a slow
+ * phone's scripts take that long. A change somebody else makes meanwhile is
+ * missed until the page next reads; that is accepted.
+ */
 const OPENED_FOR_MS = 15_000;
 /**
  * The same for a read sent by a click. Short, because the page's code is most
@@ -156,8 +160,10 @@ export function dropEarlyReads(): void {
  *    session or the whole platform (`speaksForAll`). For any other refusal, and
  *    for a connection that dropped, the caller's own request is sent: what
  *    failed a moment ago must not be drawn over what works now.
- *  - An early read that ran into its deadline is the caller's own timeout. To
- *    ask again would keep staff waiting twice as long to be told.
+ *  - An early read that ran into its deadline is the caller's own timeout, where
+ *    it has one (`timeoutMs`): to ask again would keep staff waiting twice as long
+ *    to be told. The session's read has none, and a timeout there reads as signed
+ *    out, so it is sent again.
  *  - The caller's `signal` ends the wait, whichever of the two it is for.
  *  - A write drops the early answers left, as it is sent and as it answers:
  *    they are from before it.
@@ -189,7 +195,7 @@ export async function fetchFromApi(url: string, init: RequestInit = {}, timeoutM
       : early);
   } catch (err) {
     signal?.throwIfAborted();
-    if (err instanceof Error && err.name === "TimeoutError") throw err;
+    if (timeoutMs !== undefined && err instanceof Error && err.name === "TimeoutError") throw err;
     return send();
   }
   return answer.ok || (await speaksForAll(answer)) ? answer : send();

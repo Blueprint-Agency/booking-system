@@ -202,8 +202,13 @@ test("ADM-39 an early read the backend never answered is the page's own timeout:
     again += 1;
     return new Response();
   }) as typeof fetch;
-  await assert.rejects(ask("/x"), { name: "TimeoutError" });
+  await assert.rejects(fetchFromApi(`${API}/x`, auth, 15_000), { name: "TimeoutError" });
   assert.equal(again, 0);
+});
+
+test("ADM-39 a caller with no deadline of its own, as the session's, is never told of the early read's: it asks again", async () => {
+  held(Promise.reject(new DOMException("The operation timed out.", "TimeoutError")));
+  assert.equal(await ask("/x"), "page's own /x");
 });
 
 test("ADM-39 an early answer that failed is not the page's: it asks for itself", async () => {
