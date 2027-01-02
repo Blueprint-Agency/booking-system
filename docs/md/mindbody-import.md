@@ -1,13 +1,14 @@
 # Mindbody import runbook
 
-## 0. Snapshot first. Every time, including a dry run.
+## 0. Snapshot production first. Every time, including a dry run.
 
 ```bash
 ssh bp-bpvps2 'docker exec backup /app/bin/backup.sh booking-prod'       # exit 3 = green
 ssh bp-bpvps2 'docker exec backup restic snapshots --tag booking-prod --latest 1'   # write the id down
 ```
 
-Use `booking-staging` instead when importing into staging. **Exit 3 is success** (a one-target
+Staging is not backed up, so an import into staging skips this step and has no way back but to
+import again. **Exit 3 is success** (a one-target
 run); anything else — stop, and do not import. Write the snapshot id in the import's ticket
 before step 1.
 
