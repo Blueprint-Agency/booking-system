@@ -1,6 +1,8 @@
 import { exec, execSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import type { APIRequestContext, Page } from '@playwright/test'
+import { readdirSync } from 'node:fs'
+import path from 'node:path'
+import { test, type APIRequestContext, type Page } from '@playwright/test'
 
 /**
  * The studio a run happens in, made by the backend's `e2e:studio` command
@@ -24,7 +26,11 @@ export type Studio = {
   urls: { client: string; portal: string; api: string }
   staff: {
     password: string
+    /** This journey file's own admin: one of `admins` (see `studio`). */
     admin: { email: string; name: string; role: 'admin' }
+    admins: Array<{ email: string; name: string; role: 'admin' }>
+    /** An admin no journey acts as, for putting the shared studio back. */
+    spareAdmin: { email: string; name: string; role: 'admin' }
     instructor: { email: string; name: string; role: 'instructor' }
   }
   catalogue: {
@@ -129,11 +135,37 @@ export function removeStudio(slug: string): void {
   markedLine(studioCommand(`teardown ${slug}`), 'E2E_REMOVED')
 }
 
-/** The studio global setup made, handed to the journeys through the environment. */
+/**
+ * The studio global setup made, handed to the journeys through the environment.
+ *
+ * `staff.admin` is the calling journey file's own admin. The API allows one
+ * person 300 calls a minute (be/src/middleware/rate-limit.ts), which every
+ * journey signed in as one admin passed together; a refused call then failed
+ * whichever journey made it. Each file has an admin to itself, by its place
+ * among the files, so a new one needs listing nowhere, no two files share a
+ * minute's calls however fast the run, and everything within one file is done
+ * by one person.
+ */
 export function studio(): Studio {
   const raw = process.env.E2E_STUDIO
   if (!raw) throw new Error('no studio: global setup did not run')
-  return JSON.parse(raw) as Studio
+  const made = JSON.parse(raw) as Studio
+  const admin = made.staff.admins[journeyNumber()]
+  if (!admin) throw new Error('more journey files than admins: raise JOURNEY_ADMINS (be/src/e2e/studio.ts)')
+  made.staff.admin = admin
+  return made
+}
+
+/** Where the journey now running comes among the journey files; 0 outside a journey. */
+function journeyNumber(): number {
+  let file: string
+  try {
+    file = test.info().file
+  } catch {
+    return 0
+  }
+  const files = readdirSync(path.dirname(file)).filter(name => name.endsWith('.spec.ts')).sort()
+  return files.indexOf(path.basename(file))
 }
 
 /**
@@ -152,6 +184,12 @@ export async function studioTimezone(request: APIRequestContext): Promise<string
   return zone
 }
 
+/** An address from the benchmarking range. */
+function benchmarkAddress(): string {
+  const n = randomBytes(2)
+  return `198.18.${n[0]}.${n[1]}`
+}
+
 /**
  * Give this page's API calls an address of its own, as a member or staff
  * member on their own device has.
@@ -167,8 +205,7 @@ export async function studioTimezone(request: APIRequestContext): Promise<string
  * from (be/src/e2e/studio.ts).
  */
 async function ownAddress(page: Page): Promise<void> {
-  const n = randomBytes(2)
-  const address = `198.18.${n[0]}.${n[1]}`
+  const address = benchmarkAddress()
   await page.route(`${studio().urls.api}/**`, route =>
     route.fallback({ headers: { ...route.request().headers(), 'x-forwarded-for': address } }),
   )
@@ -217,15 +254,17 @@ export function adminHeaders(request: APIRequestContext): Promise<Record<string,
   return staffHeaders(request, 'admin')
 }
 
-/** The same for either of the studio's staff. */
+/** The same for either of the studio's staff, or for the spare admin no journey acts as. */
 export async function staffHeaders(
   request: APIRequestContext,
-  who: 'admin' | 'instructor',
+  who: 'admin' | 'instructor' | 'spareAdmin',
 ): Promise<Record<string, string>> {
   const { slug, urls, staff } = studio()
   const headers = { Origin: urls.portal, 'X-Tenant-Slug': slug }
+  // From an address of its own, as a browser has (`ownAddress`): sign-ins are
+  // limited per address, and these would otherwise all share one.
   const signedIn = await request.post(`${urls.api}/auth/staff/sign-in/email`, {
-    headers,
+    headers: { ...headers, 'x-forwarded-for': benchmarkAddress() },
     data: { email: staff[who].email, password: staff.password },
   })
   if (!signedIn.ok()) throw new Error(`${who} sign-in refused (${signedIn.status()}): ${await signedIn.text()}`)
