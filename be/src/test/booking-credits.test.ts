@@ -1051,6 +1051,33 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     assert.equal(await balanceOf(lapsed), 5)
   })
 
+  test('BKG-67 a Refund finishing on an expired package as staff add the member to a past class leaves it paying nothing', async () => {
+    const rex = await member(one, 'rex-refunded')
+    const lapsed = await giveExpired(rex, 'credit_bundle', DAY)
+    const [purchase] = await harness.db
+      .insert(schema.purchases)
+      .values({ tenantId: one.id, clientId: rex.clientId, kind: 'class_package', totalSgd: '100.00', amountPaidSgd: '100.00', status: 'paid' })
+      .returning({ id: schema.purchases.id })
+    await harness.db.update(schema.clientPackages).set({ purchaseId: purchase!.id }).where(eq(schema.clientPackages.id, lapsed))
+    const classId = await addClass(one, { startsIn: -3 * DAY })
+
+    const [res] = await inFlightTogether(
+      harness.db,
+      sql`SELECT id FROM client_packages WHERE id = ${lapsed}`,
+      [() => staffBook('admin', one.admin, classId, rex)],
+      {
+        // What a Void writes here: the package is switched off already, so only its Purchase changes.
+        beforeLettingGo: async tx => {
+          await tx.update(schema.purchases).set({ status: 'refunded' }).where(eq(schema.purchases.id, purchase!.id))
+        },
+      },
+    )
+    await expectStatus(res!, 409, 'insufficient_credits')
+    assert.equal(await balanceOf(lapsed), 5)
+    assert.equal((await bookingsOf(rex, classId)).length, 0)
+    assert.deepEqual(await historyOf(lapsed), [])
+  })
+
   test('CRD-05, CRD-10 a PT request debits the package with a ledger row; cancelling it returns the session and the package is usable again', async () => {
     const bea = await member(one, 'bea')
     const pack = await givePt(one, bea, '1on1', 1)
