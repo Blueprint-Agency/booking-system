@@ -80,8 +80,8 @@ const TYPE_LABEL: Record<string, string> = {
 const methods = Object.entries(METHOD_CATEGORY_LABEL) as [MethodCategory, string][];
 /** What a payment can be: where, a colon, and the method where one is asked for. */
 const PAID_LABEL: Record<string, string> = {
-  stripe: "Through Stripe",
-  not_stripe: "Not through Stripe",
+  stripe: "Stripe payment",
+  not_stripe: "Non-Stripe payment",
   not_recorded: "Not recorded",
   ...Object.fromEntries(methods.flatMap(([m, label]) => [[`not_stripe:${m}`, `${label}, not through Stripe`], [m, label]])),
 };

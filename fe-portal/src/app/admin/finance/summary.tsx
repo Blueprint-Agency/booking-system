@@ -125,9 +125,9 @@ function Revenue({ overview, onOpen }: { overview: FinanceOverview; onOpen: Open
       <Line label="Discounts" sgd={0 - totals.discounts_sgd} onOpen={() => onOpen({ show: "discounted" })} />
       <Line label="Refunds" sgd={0 - totals.refunds_sgd} onOpen={() => onOpen({ show: "refunds" })} />
       <Total label="Total" sgd={overview.revenue_sgd} />
-      <Group>By how it was paid</Group>
-      <Line label="Through Stripe" sgd={paid.stripe_sgd} onOpen={() => onOpen({ paid: "stripe" })} />
-      <Line label="Not through Stripe" sgd={paid.not_stripe_sgd} onOpen={() => onOpen({ paid: "not_stripe" })} />
+      <div className="mt-4" />
+      <Line label="Stripe payment" sgd={paid.stripe_sgd} onOpen={() => onOpen({ paid: "stripe" })} />
+      <Line label="Non-Stripe payment" sgd={paid.not_stripe_sgd} onOpen={() => onOpen({ paid: "not_stripe" })} />
       {paid.not_stripe.map((m) => (
         <Line
           key={m.method ?? "none"}

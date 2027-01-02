@@ -151,13 +151,13 @@ test("FIN-163 what narrows the list and is no choice is named, in words of its o
     assert.deepEqual(says(chosen), { what: null, paid: null }, chosen);
   }
   // A line of the summary each.
-  assert.equal(says("paid=stripe").paid, "Through Stripe");
-  assert.equal(says("paid=not_stripe").paid, "Not through Stripe");
+  assert.equal(says("paid=stripe").paid, "Stripe payment");
+  assert.equal(says("paid=not_stripe").paid, "Non-Stripe payment");
   assert.equal(says("paid=not_stripe:paynow").paid, "PayNow, not through Stripe");
   assert.equal(says("paid=not_recorded").paid, "Not recorded");
   // Addresses from when these were choices, and the summary's own of before.
   assert.equal(says("show=customers").what, "Sales and refunds");
-  assert.deepEqual(says("show=customers&paid=not_stripe"), { what: null, paid: "Not through Stripe" });
+  assert.deepEqual(says("show=customers&paid=not_stripe"), { what: null, paid: "Non-Stripe payment" });
   assert.equal(says("type=type:credit").what, "Credit");
   assert.equal(says("show=sales&type=type:credit").what, "Credit, Sales only");
   assert.equal(says("type=pay:workshop").what, "Workshop pay");
