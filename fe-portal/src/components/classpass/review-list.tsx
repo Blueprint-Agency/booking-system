@@ -33,20 +33,21 @@ import {
 import { ApiError, type Api } from "@/lib/api";
 import { withWantedFirst } from "@/lib/attention";
 import { ERROR_CODES } from "@/lib/error-codes";
-import { formatDateTime } from "@/lib/formatters";
+import { formatShortDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { mappableLocations } from "@/lib/classpass";
 import { displayName } from "@/lib/person-name";
 import {
   bookClassPassReviewItem,
-  canBook,
   createClassHref,
   dismissClassPassReviewItem,
   listClassesNear,
   mapClassPassReviewLocation,
   mappedSummary,
   restoreClassPassReviewItem,
+  pickClassPlace,
   restoredSummary,
+  reviewLocation,
   reviewNextStep,
   reviewReasonLabel,
   reviewWhatLine,
@@ -55,8 +56,9 @@ import {
 import { useRowBusy } from "@/lib/use-busy";
 import type { ApiScheduleEntry } from "@/lib/use-schedule";
 import { cn } from "@/lib/utils";
+import { CLASSPASS_COLUMNS, ClassCells, ClassHeads } from "./class-columns";
 import { DismissedReview } from "./dismissed-list";
-import { ReviewDetails, ReviewWhat } from "./review-details";
+import { ReviewDetails } from "./review-details";
 
 function refusal(err: unknown): string {
   const code = err instanceof ApiError ? (err.body as { error?: string } | null)?.error : undefined;
@@ -91,9 +93,6 @@ function refusal(err: unknown): string {
 }
 
 type Locations = { id: string; name: string; archivedAt: string | null }[];
-
-const COLUMNS =
-  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_7.5rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_18rem]";
 
 /**
  * ClassPass review: every ClassPass email the importer couldn't place (or kept
@@ -192,9 +191,9 @@ export function ClassPassReview({
         ) : (
           <TableCard>
             <DataTable label="Needs review">
-              <TableHead columns={COLUMNS}>
+              <TableHead columns={CLASSPASS_COLUMNS}>
                 <ColumnHead>Customer</ColumnHead>
-                <ColumnHead>Booking</ColumnHead>
+                <ClassHeads />
                 <ColumnHead>Why it’s here</ColumnHead>
                 <ActionsHead />
               </TableHead>
@@ -277,11 +276,13 @@ function ReviewRow({
   const locationName = (id: string | null) => locations.find((l) => l.id === id)?.name;
 
   const { hint, primary } = reviewNextStep(item);
-  const bookable = canBook(item);
+  const pickPlace = pickClassPlace(item);
+  // On the row and its details alike, so an opened one reads as one block.
+  const tint = focused ? "bg-accent/5 hover:bg-accent/5" : undefined;
   const createHref = primary === "create" ? createClassHref(item, timezone) : null;
   const memberName = item.member_name ? displayName(item.member_name) : null;
   const who = memberName ?? item.member_email ?? "Unknown member";
-  const what = reviewWhatLine(item, (iso) => formatDateTime(timezone, iso));
+  const what = reviewWhatLine(item, (iso) => formatShortDateTime(timezone, iso));
   const reason = item.kind === "cancellation" ? "Cancellation" : reviewReasonLabel(item.reason);
 
   async function pickClass() {
@@ -303,8 +304,8 @@ function ReviewRow({
     <Fragment>
       <TableRow
         id={rowId}
-        columns={COLUMNS}
-        className={cn(PRESSED, "scroll-mt-20", open && "bg-paper", focused && "bg-accent/5 hover:bg-accent/5")}
+        columns={CLASSPASS_COLUMNS}
+        className={cn(PRESSED, "scroll-mt-20", open && "bg-paper", tint)}
       >
         <Cell className="col-span-full @[640px]:col-span-1">
           <RowToggle open={open} onToggle={() => setOpened(!open)} controls={detailsId}>
@@ -316,9 +317,11 @@ function ReviewRow({
             <p>{hint}</p>
           </div>
         </Cell>
-        <Cell className={WIDE}>
-          <ReviewWhat item={item} />
-        </Cell>
+        <ClassCells
+          name={item.class_name}
+          when={item.starts_at && formatShortDateTime(timezone, item.starts_at)}
+          where={reviewLocation(item)}
+        />
         <Cell className={WIDE}>
           {reason}
           <p className="text-xs text-muted">{hint}</p>
@@ -334,7 +337,7 @@ function ReviewRow({
               Create class
             </Link>
           )}
-          {bookable && (
+          {pickPlace === "row" && (
             <RowAction disabled={busy} onClick={() => void pickClass()} aria-label={`Pick a class for ${who}`}>
               Pick class
             </RowAction>
@@ -346,7 +349,9 @@ function ReviewRow({
       </TableRow>
 
       {open && (
-        <RowDetails id={detailsId}>
+        <RowDetails id={detailsId} className={tint}>
+          {/* First where the advice is to dismiss: what the email said, then picking a class all the same. */}
+          {pickPlace === "details" && <ReviewDetails item={item} />}
           {primary === "map" && (
             <div className="flex flex-wrap items-center gap-2">
               <SelectMenu
@@ -377,7 +382,7 @@ function ReviewRow({
                   disabled={busy}
                   options={classes.map((c) => ({
                     value: c.id,
-                    label: [c.label, formatDateTime(timezone, c.starts_at), locationName(c.location_id)]
+                    label: [c.label, formatShortDateTime(timezone, c.starts_at), locationName(c.location_id)]
                       .filter(Boolean)
                       .join(", "),
                   }))}
@@ -395,7 +400,17 @@ function ReviewRow({
               </div>
             </div>
           )}
-          <ReviewDetails item={item} />
+          {pickPlace !== "details" && <ReviewDetails item={item} />}
+          {pickPlace === "details" && !picking && (
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void pickClass()}
+              aria-label={`Pick a class for ${who}`}
+            >
+              Pick class
+            </Button>
+          )}
         </RowDetails>
       )}
     </Fragment>

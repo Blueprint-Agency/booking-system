@@ -173,7 +173,9 @@ export function RowToggle({
       aria-expanded={open}
       aria-controls={open ? controls : undefined}
       onClick={onToggle}
-      className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+      // Focus is the app's own outline (`globals.css`), round the name and not the row: a
+      // browser draws it on any key after a press, and it would cut the row off from its details.
+      className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0"
     >
       <ChevronRight
         aria-hidden
@@ -185,10 +187,17 @@ export function RowToggle({
 }
 
 /** What an opened row holds: `Facts`, then what can be done. In line with the name over it. */
-export function RowDetails({ id, children }: { id: string; children: ReactNode }) {
+export function RowDetails({ id, children, className }: { id: string; children: ReactNode; className?: string }) {
   return (
     <div role="row" id={id}>
-      <div role="cell" className="space-y-4 bg-paper px-4 pb-4 pl-[38px] pt-1 @[640px]:px-6 @[640px]:pb-5 @[640px]:pl-[44px]">
+      <div
+        role="cell"
+        // At the left, the row's own padding, its arrow and the gap after it.
+        className={cn(
+          "space-y-4 bg-paper px-4 pb-4 pl-9.5 pt-1 @[640px]:px-6 @[640px]:pb-5 @[640px]:pl-11.5",
+          className,
+        )}
+      >
         {children}
       </div>
     </div>
@@ -196,16 +205,31 @@ export function RowDetails({ id, children }: { id: string; children: ReactNode }
 }
 
 /** Labels with their values, side by side as they fit. One with nothing to say is left out. */
-export function Facts({ items }: { items: readonly (readonly [label: string, value: ReactNode])[] }) {
+export function Facts({
+  items,
+  lines,
+}: {
+  items: readonly (readonly [label: string, value: ReactNode])[];
+  /** A line to each, for values too long to share one: an email, an ID. */
+  lines?: boolean;
+}) {
   return (
-    <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm min-[340px]:grid-cols-2 @[900px]:grid-cols-4">
+    <dl
+      className={cn(
+        "grid grid-cols-1 gap-x-6 text-sm",
+        lines ? "gap-y-2" : "gap-y-3 min-[340px]:grid-cols-2 @[900px]:grid-cols-4",
+      )}
+    >
       {items.map(
         ([label, value]) =>
           value !== null &&
           value !== undefined &&
           value !== false &&
           value !== "" && (
-            <div key={label} className="min-w-0">
+            <div
+              key={label}
+              className={cn("min-w-0", lines && "@[640px]:grid @[640px]:grid-cols-[9rem_minmax(0,1fr)] @[640px]:items-baseline")}
+            >
               <dt className="text-xs text-muted">{label}</dt>
               <dd className="whitespace-pre-line break-words font-medium text-ink">{value}</dd>
             </div>

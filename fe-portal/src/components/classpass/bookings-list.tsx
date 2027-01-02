@@ -29,14 +29,13 @@ import {
 } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { formatDate, formatTime } from "@/lib/formatters";
+import { formatShortDateTime } from "@/lib/formatters";
 import { displayName } from "@/lib/person-name";
 import { staffCancelRefusal } from "@/lib/staff-cancel";
 import {
   bookingStatus,
   canRemove,
   confirmClassPassBookings,
-  groupByDay,
   isNew,
   listClassPassBookings,
   newBookingIds,
@@ -47,17 +46,15 @@ import {
   type ClassPassBookingRange,
 } from "@/lib/classpass-bookings";
 import { useBusy, useRowBusy } from "@/lib/use-busy";
+import { CLASSPASS_COLUMNS, ClassCells, ClassHeads } from "./class-columns";
 
 const NO_ROWS: ClassPassBooking[] = [];
 /** What Confirm all is busy as, beside each booking's own id. */
 const ALL = "all";
 
-const COLUMNS =
-  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_8rem_10rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_12rem_10rem]";
-
 /**
- * The location's ClassPass bookings, by day: upcoming (soonest first) or the
- * last week's. The page gives it a `key` per location, so a switch starts
+ * The location's ClassPass bookings, each with its own full date: upcoming
+ * (soonest first) or the last week's. The page gives it a `key` per location, so a switch starts
  * afresh. The import puts each straight on its roster; until an Admin confirms
  * it a booking is New, with Confirm beside it and Confirm all above. A live
  * booking can be removed here (ClassPass still has to be told). A ClassPass
@@ -84,7 +81,6 @@ export function ClassPassBookings({
   /** A booking was removed: the page's status and the sidebar badge are stale. */
   onRemoved: () => void;
 }) {
-  const timezone = useStudioZone();
   const [range, setRange] = useState<ClassPassBookingRange>("upcoming");
   const [rows, setRows] = useState<ClassPassBooking[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -187,27 +183,20 @@ export function ClassPassBookings({
       ) : (
         <TableCard>
           <DataTable label="ClassPass bookings">
-            <TableHead columns={COLUMNS}>
+            <TableHead columns={CLASSPASS_COLUMNS}>
               <ColumnHead>Customer</ColumnHead>
-              <ColumnHead>Class</ColumnHead>
+              <ClassHeads />
               <ColumnHead>Status</ColumnHead>
               <ActionsHead />
             </TableHead>
-            {groupByDay(visible, timezone, (iso) => formatDate(timezone, iso, "EEE d MMM")).map((group) => (
-              <div key={group.day} role="rowgroup" aria-label={group.label}>
-                <div role="row" className="border-t border-border/70 bg-paper px-4 py-1.5 text-xs font-medium text-muted @[640px]:px-6">
-                  <span role="cell">{group.label}</span>
-                </div>
-                {group.rows.map((b) => (
-                  <BookingRow
-                    key={rowKey(b)}
-                    booking={b}
-                    busy={isBusy(ALL) || (b.booking_id !== null && isBusy(b.booking_id))}
-                    onConfirm={() => b.booking_id && confirm(b.booking_id, [b.booking_id])}
-                    onRemove={() => setRemoving(b)}
-                  />
-                ))}
-              </div>
+            {visible.map((b) => (
+              <BookingRow
+                key={rowKey(b)}
+                booking={b}
+                busy={isBusy(ALL) || (b.booking_id !== null && isBusy(b.booking_id))}
+                onConfirm={() => b.booking_id && confirm(b.booking_id, [b.booking_id])}
+                onRemove={() => setRemoving(b)}
+              />
             ))}
           </DataTable>
           <Pagination {...pagination} noun="bookings" />
@@ -299,7 +288,7 @@ function BookingRow({
   const fresh = isNew(b);
   const ended = b.state === "cancelled" || (b.kind === "waitlist" && b.waitlist !== null && b.waitlist.status !== "waiting");
   const name = displayName(b.client.name);
-  const whenAndWhere = [formatTime(timezone, b.class.starts_at), b.class.location_name].filter(Boolean).join(", ");
+  const when = formatShortDateTime(timezone, b.class.starts_at);
   const under = [b.seat === "overbook" && !ended && "Overbook seat", detail].filter(Boolean).join(", ");
   const removable = canRemove(b);
   // One over the other on a phone, so each is as tall as a thumb there, and neither takes the other's press.
@@ -314,7 +303,7 @@ function BookingRow({
     </Link>
   );
   return (
-    <TableRow columns={COLUMNS}>
+    <TableRow columns={CLASSPASS_COLUMNS}>
       <Cell>
         <Link
           href={`/admin/customers/${b.client.id}`}
@@ -324,14 +313,11 @@ function BookingRow({
         </Link>
         <div className={`${NARROW} text-xs text-muted`}>
           {classLink}
-          <p>{whenAndWhere}</p>
+          <p>{[when, b.class.location_name].filter(Boolean).join(", ")}</p>
           {under && <p>{under}</p>}
         </div>
       </Cell>
-      <Cell className={WIDE}>
-        {classLink}
-        <p className="text-xs text-muted">{whenAndWhere}</p>
-      </Cell>
+      <ClassCells name={classLink} when={when} where={b.class.location_name} />
       <Cell>
         <StatusTag status={status} />
         {under && <p className={`${WIDE} mt-0.5 text-xs text-muted`}>{under}</p>}
