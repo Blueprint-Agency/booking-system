@@ -18,7 +18,10 @@ import { gridDays, gridWindow } from "@/lib/schedule-grid";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { PtRequestPickerDialog } from "@/components/schedule/pt-request-picker-dialog";
 import {
+  GRID_BOX,
+  GRID_SCROLLS,
   Legend,
+  SCHEDULE_CARD,
   ScheduleCalendar,
   WeekStrip,
   type CalendarResolver,
@@ -26,11 +29,13 @@ import {
 import { ScheduleListView } from "@/components/schedule/schedule-list-view";
 import {
   AddKindButtons,
+  PICKING,
   PickSlotBanner,
   ScheduleFilters,
   ScheduleToolbar,
   TYPE_FILTER_OPTIONS,
   gridHeading,
+  shortGridHeading,
   stepCursor,
   type AddKind,
   type ScheduleFilter,
@@ -91,6 +96,7 @@ export default function InstructorSchedulePage() {
     useSchedulePosition("instructor-schedule-position");
   const openDay = useCallback((day: string) => open(day, "day"), [open]);
   const list = view === "list";
+  const scrolls = view === "day" || view === "week";
   // My schedule or the Full studio schedule, kept for the tab like the position.
   // The stored choice is only known in the browser: null while the server draws
   // the page and through hydration, then what the tab kept ("" for nothing).
@@ -251,17 +257,18 @@ export default function InstructorSchedulePage() {
   };
 
   return (
-    <div>
+    <div data-fills-screen={scrolls || undefined} className={!scrolls && addMode ? PICKING : undefined}>
       <PageHeader
         title={studio ? "Studio schedule" : "My schedule"}
         actions={addKinds.length > 0 && <AddKindButtons kinds={addKinds} armed={addMode} onArm={arm} />}
       />
       <ScheduleFilters filters={filters} active={activeFilters} onClear={clearFilters} />
 
-      <div className="rounded-xl border border-border bg-card">
+      <div className={SCHEDULE_CARD}>
         <ScheduleToolbar
           view={view}
           heading={gridHeading(view, cursor, range.first, range.last)}
+          shortHeading={shortGridHeading(view, cursor, range.first, range.last, today)}
           onStep={(dir) => setDate(stepCursor(view, cursor, today, dir))}
           onView={(v) => {
             setView(v);
@@ -280,24 +287,11 @@ export default function InstructorSchedulePage() {
           />
         )}
 
-        {addMode && (
-          <PickSlotBanner
-            what={ADD_KINDS.find((k) => k.kind === addMode)?.noun ?? ""}
-            onCancel={() => setAddMode(null)}
-          />
-        )}
+        <PickSlotBanner what={ADD_KINDS.find((k) => k.kind === addMode)?.noun} onCancel={() => setAddMode(null)} />
 
         {view === "day" && <WeekStrip day={cursor} onPick={setDate} />}
-        {/* Day and week scroll inside the card so the toolbar and day headers
-            stay put across the 6am–12am range; month and the List grow with
-            the page. `isolate` keeps the grid's own layers under the tab bar. */}
-        <div
-          ref={scrollBox}
-          className={cn(
-            "relative isolate overflow-auto",
-            (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px] md:max-h-[calc(100dvh-18.5rem)]",
-          )}
-        >
+        {/* `isolate` keeps the grid's own layers under the tab bar. */}
+        <div ref={scrollBox} className={cn(GRID_BOX, scrolls && GRID_SCROLLS, scrolls && addMode && PICKING)}>
           {/* A schedule that failed to load is never drawn as an empty week. */}
           {error ? (
             <LoadFailure what={studio ? "the studio schedule" : "your schedule"} onRetry={reload} className="py-16" />
@@ -342,10 +336,11 @@ export default function InstructorSchedulePage() {
               onOpenDay={openDay}
             />
           )}
+          {scrolls && <Legend className="mt-0 p-gutter md:hidden" />}
         </div>
       </div>
 
-      <Legend />
+      <Legend className={scrolls ? "max-md:hidden" : undefined} />
 
       {addMode === "pt" && pickedSlot && (
         <PtRequestPickerDialog

@@ -108,7 +108,7 @@ export default function PaynowSettingsPage() {
       {unsaved.dialog}
       <PageHeader title="PayNow settings" />
 
-      <div className="space-y-6">
+      <div className="space-y-part md:space-y-6">
         <FormSection title="PayNow at checkout">
           <div className="space-y-1.5">
             <label className="flex w-fit cursor-pointer items-center gap-3">

@@ -56,7 +56,8 @@ export function RadioGroup<V extends string>({
               onChange={() => onValueChange(o.value)}
               className="h-4 w-4 shrink-0 accent-[var(--color-accent)]"
             />
-            <span className="min-w-0">{o.label}</span>
+            {/* With its text enlarged a long word breaks rather than widen the page. */}
+            <span className="min-w-0 wrap-anywhere">{o.label}</span>
           </label>
         );
       })}

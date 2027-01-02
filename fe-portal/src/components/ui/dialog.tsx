@@ -115,7 +115,7 @@ function OpenDialog({
                 {description && <p id={descriptionId} className="mt-1 break-words text-sm text-muted">{description}</p>}
               </div>
             )}
-            <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-4 md:px-6 md:pb-6">
+            <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3 md:px-6 md:pb-6 md:pt-4">
               <div ref={content}>{children}</div>
             </div>
           </div>
@@ -176,7 +176,7 @@ export function DialogFooter({ children, className }: { children: React.ReactNod
       ref={footer}
       data-pinned-footer
       className={cn(
-        "mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end [&>*]:w-full sm:[&>*]:w-auto",
+        "mt-4 flex flex-col-reverse gap-3 sm:flex-row sm:gap-2 md:mt-6 sm:justify-end [&>*]:w-full sm:[&>*]:w-auto",
         className
       )}
     >

@@ -36,14 +36,14 @@ export function DetailSection({
   children: React.ReactNode;
 }) {
   return (
-    <section className="mb-6 rounded-xl border border-border bg-card p-4 sm:p-5">
+    <section className="mb-part rounded-xl border border-border bg-card p-4 sm:p-5 md:mb-6">
       {(title || action) && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-3 flex md:mb-4 flex-wrap items-center justify-between gap-2">
           {title && <h2 className="text-base font-semibold text-ink">{title}</h2>}
           {action && <div className="-mr-3 ml-auto">{action}</div>}
         </div>
       )}
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-3 2xl:grid-cols-4">{children}</dl>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 md:gap-x-6 md:gap-y-4 lg:grid-cols-3 2xl:grid-cols-4">{children}</dl>
     </section>
   );
 }
@@ -74,7 +74,7 @@ export function ErrorDetail({ back, title, message }: { back: DetailBack; title:
     <div>
       <PageHeader back={back} title={title} />
       <TableCard>
-        <p role="alert" className="px-6 py-10 text-center text-sm text-ink">
+        <p role="alert" className="px-6 py-6 text-center md:py-10 text-sm text-ink">
           {message}
         </p>
       </TableCard>

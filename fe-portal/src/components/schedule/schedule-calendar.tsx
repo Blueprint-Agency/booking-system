@@ -288,7 +288,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
     <div
       role="group"
       aria-label="Days this week"
-      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-1 max-[259px]:grid-cols-3 sm:px-3"
+      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-0.5 max-[259px]:grid-cols-3 max-md:bg-card sm:px-3"
     >
       {days.map((d) => {
         const selected = d === day;
@@ -301,7 +301,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
             aria-pressed={selected}
             aria-label={formatPlainDay(d, "EEEE d MMMM")}
             className={cn(
-              "flex min-h-11 flex-col items-center justify-center rounded-lg text-label transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+              "press-area flex min-h-tool flex-col items-center justify-center rounded-lg text-label md:min-h-11 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
               selected
                 ? "bg-accent text-white shadow-soft"
                 : today
@@ -318,7 +318,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
               {formatPlainDay(d, "EEEEE")}
               <span className="hidden sm:inline">{formatPlainDay(d, "EEE").slice(1)}</span>
             </span>
-            <span className="font-semibold tabular-nums">{formatPlainDay(d, "d")}</span>
+            <span className="font-semibold tabular-nums max-md:text-sm">{formatPlainDay(d, "d")}</span>
           </button>
         );
       })}
@@ -1055,11 +1055,26 @@ function formatHour(h: number): string {
   return `${h - 12}pm`;
 }
 
+/**
+ * The box the calendar is in. The day and the week scroll inside it, so that the
+ * toolbar and the days' names stay put across 6am to 12am; the month and the List
+ * grow with the page. On a phone it takes the height the bars leave
+ * (`data-fills-screen`, `globals.css`). On any screen too short to hold the bars
+ * and a grid, it is as tall as its hours and the page scrolls instead.
+ */
+export const GRID_BOX = "relative isolate overflow-auto";
+export const GRID_SCROLLS =
+  "max-md:min-h-[13rem] max-md:flex-1 md:max-h-[calc(100dvh-18.5rem)] md:min-h-[420px] [@media(max-height:31.2em)_and_(pointer:coarse)]:max-h-none!";
+
+/** The card round the toolbar and the grid: edge to edge on a phone, as a list is. */
+export const SCHEDULE_CARD =
+  "border-border bg-card max-md:-mx-gutter max-md:flex max-md:min-h-0 max-md:flex-1 max-md:flex-col max-md:border-y md:rounded-xl md:border";
+
 /* ---------- Legend ---------- */
 
-export function Legend() {
+export function Legend({ className }: { className?: string }) {
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-muted">
+    <div className={cn("mt-4 flex flex-wrap items-center gap-4 text-xs text-muted", className)}>
       {(Object.keys(KIND) as Entry["kind"][]).map((k) => (
         <div key={k} className="flex items-center gap-1.5">
           <span

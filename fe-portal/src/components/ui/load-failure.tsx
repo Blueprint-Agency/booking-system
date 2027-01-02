@@ -52,7 +52,7 @@ export function LoadFailure({
       className={cn(
         inline
           ? "flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-ink"
-          : "flex flex-wrap items-center justify-center gap-x-3 gap-y-2 px-4 py-8 text-sm text-ink",
+          : "flex flex-wrap items-center justify-center gap-x-3 gap-y-2 px-4 py-6 text-sm md:py-8 text-ink",
         className,
       )}
     >

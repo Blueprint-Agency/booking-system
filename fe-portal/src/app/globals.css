@@ -83,17 +83,42 @@
 }
 
 /* ── A phone's scale ────────────────────────────────────────────────────────
-   Four sizes, each a step up from a desktop's: 22/28, 16/24, 14/20 and 12/16.
-   The spacing step is 4px rather than the root's 3.6, so `p-4` is the 16px edge
-   of every page and `h-11` a 44px control. Out of the layers, to outrank
-   `@theme`. */
+   Text is the four sizes above, as on a desktop: a phone that set its own a step
+   larger filled its screen with them. Two things differ: a field being typed in
+   is 16px, for iOS (further down), and what is pressed, or says something went
+   wrong, is never under 14px, even where a desktop has it at 12.
+
+   Space steps by 4px rather than the root's 3.6, so `h-11` is a 44px field. The
+   measures every page shares, each set here and nowhere else:
+
+     gutter  the edge of a page, and of a row that runs edge to edge
+     part    between one part of a page and the next
+     tool    how tall a button is drawn; it is pressed at 44px (`press-area`)
+
+   A name here is a width as well (`inline-part`), so never `block`, which would
+   give every `inline-block` one.
+
+   Out of the layers, to outrank `@theme`. */
+@theme {
+  --spacing-gutter: calc(var(--spacing) * 4);
+  --spacing-part: calc(var(--spacing) * 4);
+  --spacing-tool: calc(var(--spacing) * 10);
+}
+
 @media (max-width: 767px) {
   :root {
     --spacing: calc(4rem / 14.4);
-    --text-sm: calc(16rem / 14.4);
-    --text-sm--line-height: calc(24 / 16);
-    --text-xs: calc(14rem / 14.4);
-    --text-xs--line-height: calc(20 / 14);
+  }
+
+  /* A date or time field has a least width of its own: enlarged, it must not make
+     its column, and the page, wider than the screen. */
+  .grid > :has(> input) {
+    min-width: 0;
+  }
+
+  :is(button, a, label, [role="alert"], .text-error, .text-warning-ink).text-xs {
+    --text-xs: var(--text-sm);
+    --text-xs--line-height: var(--text-sm--line-height);
   }
 }
 
@@ -195,9 +220,9 @@
   }
 }
 
-/* A pill drawn shorter than a thumb needs: its press is 44px however tall it is
-   drawn. What it stands in leaves it the room (`CHIP_ROW`). A mouse presses what
-   it sees. */
+/* A pill or a button drawn shorter than a thumb needs: its press is 44px however
+   tall it is drawn. What it stands in leaves it the room, so that two never
+   overlap. A mouse presses what it sees. */
 @utility press-area {
   position: relative;
   @media (max-width: 767px), (pointer: coarse) {
@@ -221,6 +246,13 @@
   /* An icon, or a word as short as "All". */
   button:not([role="switch"], [data-compact]) {
     min-width: var(--spacing-tap);
+  }
+
+  /* Drawn `tool` high on a phone, and pressed at 44px all the same. */
+  @media (max-width: 767px) {
+    :is(button, a).press-area:not([data-compact]) {
+      min-height: var(--spacing-tool);
+    }
   }
 
   /* The `before:` box every switch widens its hit area with, as far as 44px. */
@@ -304,9 +336,9 @@
     position: sticky;
     bottom: var(--tab-bar-height);
     z-index: 20;
-    margin-inline: calc(var(--spacing) * -4);
-    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
-    padding-bottom: calc(var(--spacing) * 3 + max(0px, env(safe-area-inset-bottom) - var(--tab-bar-height)));
+    margin-inline: calc(var(--spacing-gutter) * -1);
+    padding: calc(var(--spacing) * 2) var(--spacing-gutter);
+    padding-bottom: calc(var(--spacing) * 2 + max(0px, env(safe-area-inset-bottom) - var(--tab-bar-height)));
     background: var(--color-card);
     border-top: 1px solid var(--color-border);
   }
@@ -341,10 +373,44 @@
     bottom: calc(var(--spacing) * -4);
     z-index: 10;
     margin: calc(var(--spacing) * 3) calc(var(--spacing) * -4) calc(var(--spacing) * -4);
-    padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4) calc(var(--spacing) * 4);
+    padding: calc(var(--spacing) * 2) calc(var(--spacing) * 4) calc(var(--spacing) * 3);
     background: var(--color-card);
     border-top: 1px solid var(--color-border);
     border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  }
+}
+
+/* ── A page that is one phone screen ─────────────────────────────────────────
+   The Schedule's day and week (`data-fills-screen`): the grid takes whatever the
+   bars leave and is the only thing that scrolls. On a screen too short for both,
+   as a phone held sideways, it is as tall as its hours and the page scrolls. Where
+   larger text leaves the grid less than its least height, `main` scrolls to it.
+   500px, in the reader's own text size. */
+@media (max-width: 767px) and (min-height: 31.25em) {
+  html:has([data-fills-screen]) {
+    /* The shell, its row and its column, by where `main` stands in them. */
+    :has(> * > * > main) {
+      height: 100dvh;
+      min-height: 0;
+    }
+
+    :has(> * > main),
+    :has(> main) {
+      min-height: 0;
+    }
+
+    main {
+      display: flex;
+      flex-direction: column;
+      padding-bottom: 0;
+    }
+  }
+
+  [data-fills-screen] {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
   }
 }
 

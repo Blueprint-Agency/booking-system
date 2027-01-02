@@ -82,17 +82,28 @@ Every staff page looks and measures the same, from a phone to a wide monitor:
 - **Kept as they are:** the attendance table with its filter pills and its status words, the class buttons over it, and the calendar's layout and colours.
 - **One type scale** (the studio owner's design, January 2027), set in `globals.css` and named for what the text does. No other size can be written (`type-scale.test.ts`).
 
-  | Class | For | Phone (under 768px) | Wider |
-  |---|---|---|---|
-  | `text-title` | The page's name, one a page; the figure a card is there for | 22/28 | 22/28 |
-  | `text-base` | What leads: a section's or a dialog's heading | 16/24 | 16/24 |
-  | `text-sm` | The body: names, table cells, fields, buttons, tabs, values | 16/24 | 14/20 |
-  | `text-xs` | What supports it: second lines, field labels, pills, heads of columns | 14/20 | 12/16 |
-  | `text-label` | Tags, counts, initials, the calendar's grid, the tab bar | 12/16 | 12/16 |
+  | Class | For | Size and line |
+  |---|---|---|
+  | `text-title` | The page's name, one a page; the figure a card is there for | 22/28 |
+  | `text-base` | What leads: a section's or a dialog's heading | 16/24 |
+  | `text-sm` | The body: names, times, amounts, table cells, field labels, buttons, tabs, values | 14/20 |
+  | `text-xs` | What supports it: second lines, hints, heads of columns | 12/16 |
+  | `text-label` | Tags, counts, initials, the calendar's grid, the tab bar | 12/16 |
+
+  It is the same on a phone as on a desktop: a phone that set its own a step larger filled its screen with them ([why](./research-staff-phone-layout.md)). Two things differ on a phone: what is typed in a field is 16px, so that an iPhone does not zoom into it, and nothing pressed, and nothing that says what went wrong, is under 14px, even where a desktop has it at 12.
+- **One set of phone measures**, named in `globals.css` and set nowhere else: change one there and every page follows.
+
+  | Name | For | Size |
+  |---|---|---|
+  | `gutter` | The edge of a page, and of a row that runs edge to edge | 16px |
+  | `part` | Between one part of a page and the next | 16px |
+  | `tool` | How tall a button is drawn; it is pressed at 44px (`press-area`) | 40px |
+
+  A field, and a button standing in a row of fields (Filters beside a search), is 44px. Controls in a row stand 8px apart, and 4px where they belong together. A row of a list is as tall as its words with 12px above and below, never a height of its own. The top bar is 56px and the tab bar 64px.
 
 - **Three weights.** Semibold for what leads (titles, a row's name and its amount, the chosen tab), medium for labels, buttons and headings of columns, regular for the rest. No bold, no capitals, no wide spacing. Facts side by side are joined by commas, and a missing value is "–".
 - **One spacing step and one radius a role.** Spacing steps by 4px on a phone, where a page's edge is 16px, and by 3.6px wider. A control is 12px round, a card, a dialog or a sheet 16px, a pill fully round. A card has a border and no shadow; only what floats (a menu, a dialog) has one.
-- **A thumb can hit it.** On a touch screen, whatever its width, every button and typed field is at least 44px and every typed field is set at 16px or more, so focusing one never zooms an iPhone. `globals.css` floors them in one place (the 90% root makes `h-10` 36px); a mouse keeps the compact sizes. An attendance filter pill is drawn 36px and pressed at 44. A link drawn as a button takes `pointer-coarse:min-h-tap`, a name in a line of text `tap-area`.
+- **A thumb can hit it.** On a touch screen, whatever its width, every button and typed field answers at least 44px and every typed field is set at 16px or more, so focusing one never zooms an iPhone. `globals.css` floors them in one place (the 90% root makes `h-10` 36px); a mouse keeps the compact sizes. On a phone a button is drawn 40px and an attendance filter pill 36px, both pressed at 44, and no two presses overlap. A link drawn as a button takes `pointer-coarse:min-h-tap`, a name in a line of text `tap-area`.
 - **Nothing is missing on a phone.** A list that drops its columns says what they said on the row itself: a transaction its type and how it was paid, a receipt its kind and the member's email, a customer when they joined. Names, titles and emails wrap rather than being cut, since a phone has no hover to read the rest with.
 - **The main action stays on screen on a phone.** Below `md`, a long form's Save or Create, with its Cancel or Reset, is pinned to the foot of the screen while the form is scrolled (`FormActions`): new class (Repeat weekly too), the class, private session and corporate session editors, the workshop editor, corporate package, promo code, Global Policy, Business details and an Instructor's profile. One bar a page, on screen only with its own form or card, above the Instructor's tab bar and the home bar. It goes back to the end of the form while a text field is typed in, and an error shows just above it. A dialog long enough to scroll keeps its footer in view the same way. Not pinned: a short form that is one section of a page (PayNow's WhatsApp message, the Private Sessions booking window, Request leave), a destructive action (Cancel class), and anything from `md` up.
 
@@ -410,7 +421,8 @@ Studio goods surfaced in the member app at `/merch`. **Admins** manage them — 
 - Google Calendar-style unified view of all classes, workshops, and private sessions **scoped to the active workspace** (`rt.activeLocationId`). Switching location re-renders the calendar.
 - Admin navigates by day / week / month, or switches to **List**.
 - From `md` up **Add class, Add workshop, Add corporate session** and **Add PT session** are beside the title, and the filters are a row of their own under it, always in view.
-- **On a phone** (below `md`; an Instructor's schedule too) two rows of controls sit over the grid: the arrows, Today and the date, then the views and **Filters**. Filters says how many are on and opens them in a dialog with **Clear**. **+ Class** and **+ PT Session** are beside the title, **+ Workshop** and **+ Corporate** under the ⋮ beside them. In day view the strip of days is the grid's own header.
+- **On a phone** (below `md`; an Instructor's schedule too) one row of controls sits over the grid: the arrows, the date in short ("Sat, 2 Jan", with the year only when it is another), **Today**, the view as a menu that says the one in use, and **Filters**, an icon with how many are on, which opens them in a dialog with **Clear**. Under 375px the date leaves out the weekday, which the strip of days shows; where the row still doesn't fit, as at 320px, Today, the view and Filters take a second. **+ Class** and **+ PT Session** are beside the title, **+ Workshop** and **+ Corporate** under the ⋮ beside them. In day view the strip of days is the grid's own header, and its hours start in the top third of the screen.
+- **On a phone only the grid scrolls** in the day and week: the page is one screen (`data-fills-screen`), and the grid takes the height the bars leave, with the legend after its last hour. On a screen under 500px tall, as a phone held sideways, the page scrolls instead and the grid is as tall as its hours. **Pick a slot… Cancel** stands over the grid's foot, just above the tab bar: nothing moves as it comes and goes, the last hours scroll clear of it, and it stays until a slot is picked or Cancel.
 - **Where the day and week grids open** (`lib/schedule-opening.ts`; an Instructor's schedule too): showing today, about an hour before now on the studio's clock, or earlier to take in the start of a session still running, with now kept on screen; any other range, just before its earliest session. Once per range shown, and never after staff have scrolled. While sessions today are below the fold, an "N later today" button scrolls to them.
 - **List view** (`components/schedule/schedule-list-view.tsx`, `lib/schedule-list.ts`): one month at a time (the arrows step a month, the heading names it), laid out in its weeks, Monday to Sunday and cut to the month at either end. Each week is a section that opens and closes, headed by its dates and how many sessions it holds; inside, the days that have something on, each row with the time, name, instructors, location, booked/capacity, waitlist and a Cancelled badge, its kind told by its colour (the grid's tint and left stripe, explained by the legend). A click anywhere on the row opens the same page as the grid's block (a row's own action, such as an Instructor's Cancel, keeps its click). In the month holding today the weeks already over start closed; any other month opens whole. The Type and Instructor filters narrow it like the grids. The view rides in the address (`?view=list`) like the others, and arming a "+" from it opens the week grid to pick the slot. An Instructor's My schedule has the same List, with Cancel on a class they lead.
 

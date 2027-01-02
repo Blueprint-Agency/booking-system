@@ -18,7 +18,7 @@ export function FormSection({ title, aside, children, className }: FormSectionPr
   const fields = children != null;
   return (
     <section className={cn("@container rounded-xl border border-border bg-card p-4 sm:p-5", className)}>
-      <div className={cn("grid gap-x-10 gap-y-4", fields && "@[760px]:grid-cols-[14rem_minmax(0,1fr)]")}>
+      <div className={cn("grid gap-x-10 gap-y-3 md:gap-y-4", fields && "@[760px]:grid-cols-[14rem_minmax(0,1fr)]")}>
         <header
           className={cn(
             "flex min-w-0 items-center justify-between gap-4",

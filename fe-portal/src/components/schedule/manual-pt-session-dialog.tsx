@@ -298,7 +298,7 @@ export function ManualPtSessionDialog({
             ) : (
               <div
                 id="manual-pt-instructor"
-                className="rounded-md border border-border bg-paper px-3 py-2 text-sm text-muted"
+                className="rounded-md border border-border bg-paper px-3 py-2 text-sm text-muted max-md:flex max-md:min-h-11 max-md:items-center"
               >
                 {currentStaff?.name ?? "You"} (you)
               </div>

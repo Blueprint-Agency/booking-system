@@ -345,7 +345,7 @@ export default function PolicyPage() {
           e.preventDefault();
           void run(save);
         }}
-        className="space-y-6"
+        className="space-y-part md:space-y-6"
       >
         <FormSection title="Cancellation cap">
           <PolicySwitch

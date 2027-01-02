@@ -103,7 +103,7 @@ function WeekSection({
             className={cn("h-4 w-4 shrink-0 text-muted transition-transform", !open && "-rotate-90")}
             aria-hidden
           />
-          <span className="text-xs font-semibold text-ink md:text-sm">{range}</span>
+          <span className="text-sm font-semibold text-ink">{range}</span>
           {thisWeek && <span className="shrink-0 whitespace-nowrap text-xs font-medium text-accent">This week</span>}
           <span className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-muted">
             {week.count === 0 ? "Nothing on" : week.count === 1 ? "1 session" : `${week.count} sessions`}
@@ -117,8 +117,8 @@ function WeekSection({
           ) : (
             week.days.map((d) => (
               <div key={d.day} className="border-t border-border">
-                <div className="flex items-center gap-2 px-4 pb-1 pt-3">
-                  <h3 className="text-xs font-semibold text-muted">
+                <div className="flex items-center gap-2 px-4 pb-1 pt-3 max-md:pt-2">
+                  <h3 className="text-xs font-semibold text-muted max-md:text-sm">
                     {formatPlainDay(d.day, "EEEE d MMM")}
                   </h3>
                   {d.day === today && <span className="text-xs font-medium text-accent">Today</span>}
@@ -214,7 +214,8 @@ function ListRow({
             </span>
           )}
         </div>
-        <div className="break-words text-xs tabular-nums text-ink/70">{details}</div>
+        {/* When it is and who takes it: on a phone as large as its name, not a footnote to it. */}
+        <div className="break-words text-xs tabular-nums text-ink/70 max-md:text-sm">{details}</div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {cancelled && <StatusTag status="cancelled" />}

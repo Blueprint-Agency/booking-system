@@ -25,7 +25,7 @@ export function Notice({
     <div
       role={tone === "red" ? "alert" : undefined}
       className={cn(
-        "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg px-4 py-3 text-sm",
+        "flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg px-3 py-2 text-sm md:px-4 md:py-3",
         tone === "red" ? "bg-error/10 text-error" : "bg-warning/15 text-warning-ink",
         className,
       )}

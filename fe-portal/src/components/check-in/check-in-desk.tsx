@@ -51,7 +51,7 @@ function AttendancePage({ audience }: { audience: CheckInAudience }) {
   const scan = useScanPanel();
   return (
     <div>
-      <header className="flex items-center justify-between gap-4">
+      <header className="flex min-h-11 items-center justify-between gap-4 md:min-h-0">
         <PageTitle>Attendance</PageTitle>
         <ScanButton onClick={scan.openScan} />
       </header>
@@ -178,13 +178,13 @@ function Day({
         </p>
       )}
       {!selected || !selectedKey ? (
-        <p className="mt-3 rounded-xl border border-border bg-card px-4 py-12 text-center text-sm text-muted">
+        <p className="mt-3 rounded-xl border border-border bg-card px-4 py-6 text-center text-sm text-muted md:py-12">
           {otherDay ? "No classes that day" : audience === "admin" ? "No classes today" : "You aren’t teaching today"}
         </p>
       ) : (
         <>
           <SessionStrip sessions={sessions} selectedKey={selectedKey} onPick={setPickedKey} label={otherDay ? "That day’s classes" : "Today’s classes"} />
-          <div className="mb-4 mt-3">
+          <div className="my-2 md:mb-4 md:mt-3">
             <Link
               href={`/${audience}/schedule/${selected.kind}/${selected.id}`}
               aria-label={`${detailsLabel} of ${selected.name}`}

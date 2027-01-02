@@ -18,7 +18,8 @@ export function Segments<T extends string>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex items-center rounded-md border border-border bg-paper p-0.5 max-[259px]:flex-wrap"
+      // On a phone as tall as the small buttons beside it, its line drawn inside that height.
+      className="inline-flex items-center rounded-md border border-border bg-paper max-md:border-0 max-md:ring-1 max-md:ring-inset max-md:ring-border max-[259px]:flex-wrap md:p-0.5"
     >
       {options.map((o) => (
         <button
@@ -27,8 +28,8 @@ export function Segments<T extends string>({
           aria-pressed={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            "h-8 rounded-sm px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent max-md:px-2 md:h-7",
-            value === o.value ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
+            "press-area h-tool rounded-md px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-7 md:rounded-sm md:px-3",
+            value === o.value ? "bg-card text-ink max-md:border max-md:border-border md:shadow-soft" : "text-muted hover:text-ink",
           )}
         >
           {o.label}

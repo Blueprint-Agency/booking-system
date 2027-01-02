@@ -347,7 +347,7 @@ function RoomDialog({
       <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
           <Label>Location</Label>
-          <div className="rounded-md border border-border bg-paper px-3 py-2 text-sm text-muted">
+          <div className="rounded-md border border-border bg-paper px-3 py-2 text-sm text-muted max-md:flex max-md:min-h-11 max-md:items-center">
             {locationName || "–"}
           </div>
         </div>
