@@ -370,6 +370,7 @@ export async function confirmPaynowPayment(tenantId: string, id: string, staffId
             promoCodeId,
             clientId: purchase.clientId,
             productName: (purchase.metadata as Record<string, string>).item_name ?? '',
+            discountSgd: (purchase.metadata as Record<string, string>).promo_discount_sgd ?? '0.00',
           })
         }
       }

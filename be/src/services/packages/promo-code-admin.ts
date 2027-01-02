@@ -77,7 +77,11 @@ async function assertProductsExist(tenantId: string, products: ProductRef[]): Pr
       .where(and(eq(table.tenantId, tenantId), inArray(table.id, [...ids])))
     if (found.length !== ids.size) {
       const missing = [...ids].filter(id => !found.some(f => f.id === id))
-      throw new BadRequestError('promo_code_product_not_found', { productType: type, missing })
+      throw new BadRequestError('promo_code_product_not_found', {
+        message: 'One of the products picked no longer exists. Reload the page and pick again.',
+        productType: type,
+        missing,
+      })
     }
   }
 }
@@ -85,12 +89,24 @@ async function assertProductsExist(tenantId: string, products: ProductRef[]): Pr
 /** `applies_to_all = true` means no rows; anything else must name at least one product. */
 function assertScopeShape(appliesToAll: boolean, products: ProductRef[]): void {
   if (appliesToAll && products.length > 0) {
-    throw new BadRequestError('promo_code_scope_conflict')
+    throw new BadRequestError('promo_code_scope_conflict', {
+      message: 'A code applies to everything or to the products picked, not both.',
+    })
   }
   if (!appliesToAll && products.length === 0) {
-    throw new BadRequestError('promo_code_scope_empty')
+    throw new BadRequestError('promo_code_scope_empty', { message: 'Pick at least one product for the code.' })
   }
 }
+
+const textInvalid = () =>
+  new BadRequestError('promo_code_text_invalid', {
+    message: 'A code is 3 to 24 letters, numbers or hyphens, with no spaces.',
+  })
+
+const textTaken = () =>
+  new ConflictError('promo_code_text_taken', {
+    message: 'You already have a promo code with this text, perhaps an archived one. Choose another.',
+  })
 
 /** Did this write lose the race for the code's one unique index? */
 const isCodeCollision = (err: unknown): boolean =>
@@ -213,7 +229,11 @@ function moneyFields(input: {
   amountOffSgd?: string | null
 }) {
   const missing = missingMoneyField(input)
-  if (missing) throw new BadRequestError(missing)
+  if (missing) {
+    throw new BadRequestError(missing, {
+      message: input.kind === 'percent' ? 'Enter the percentage to take off.' : 'Enter the amount to take off.',
+    })
+  }
   return {
     kind: input.kind,
     percentOff: input.kind === 'percent' ? input.percentOff ?? null : null,
@@ -254,9 +274,7 @@ export async function createPromoCode(
   await assertProductsExist(tenantId, input.products)
 
   const custom = input.code == null ? null : normaliseCode(input.code)
-  if (custom !== null && !isValidCode(custom)) {
-    throw new BadRequestError('promo_code_text_invalid')
-  }
+  if (custom !== null && !isValidCode(custom)) throw textInvalid()
 
   // Generated and custom text share one namespace behind one unique index, so
   // a collision cannot be checked away — it is retried away.
@@ -284,10 +302,12 @@ export async function createPromoCode(
       })
     } catch (err: unknown) {
       if (!isCodeCollision(err)) throw err
-      if (custom !== null) throw new ConflictError('promo_code_text_taken')
+      if (custom !== null) throw textTaken()
     }
   }
-  throw new ConflictError('promo_code_generation_exhausted')
+  throw new ConflictError('promo_code_generation_exhausted', {
+    message: 'We could not make a new code. Try again, or type one yourself.',
+  })
 }
 
 export interface UpdatePromoCodeInput {
@@ -324,13 +344,15 @@ export async function updatePromoCode(
     patch.percentOff !== undefined ||
     patch.amountOffSgd !== undefined
   if (rewritesTerms && existing.consumedCount > 0) {
-    throw new ConflictError('promo_code_terms_frozen')
+    throw new ConflictError('promo_code_terms_frozen', {
+      message: 'A member has used this code, so its text and money off can no longer change. Reload the page to edit the rest.',
+    })
   }
 
   let code: string | undefined
   if (patch.code !== undefined) {
     code = normaliseCode(patch.code)
-    if (!isValidCode(code)) throw new BadRequestError('promo_code_text_invalid')
+    if (!isValidCode(code)) throw textInvalid()
   }
 
   const appliesToAll = patch.appliesToAll ?? existing.code.appliesToAll
@@ -348,9 +370,9 @@ export async function updatePromoCode(
         .update(promoCodes)
         .set({
           ...(code !== undefined ? { code } : {}),
-          ...(patch.kind !== undefined
+          ...(patch.kind !== undefined || patch.percentOff !== undefined || patch.amountOffSgd !== undefined
             ? moneyFields({
-                kind: patch.kind,
+                kind: patch.kind ?? existing.code.kind,
                 percentOff: patch.percentOff,
                 amountOffSgd: patch.amountOffSgd,
               })
@@ -372,7 +394,7 @@ export async function updatePromoCode(
       await insertScope(tx, tenantId, id, products)
     })
   } catch (err: unknown) {
-    if (isCodeCollision(err)) throw new ConflictError('promo_code_text_taken')
+    if (isCodeCollision(err)) throw textTaken()
     throw err
   }
 
@@ -393,7 +415,7 @@ export async function archivePromoCode(
 ): Promise<PromoCodeDetail> {
   const existing = await getPromoCode(tenantId, id)
   if (existing.code.status === 'archived') {
-    throw new BadRequestError('promo_code_already_archived')
+    throw new BadRequestError('promo_code_already_archived', { message: 'This code is already archived.' })
   }
   await db
     .update(promoCodes)

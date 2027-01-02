@@ -15,7 +15,9 @@ const amountField = z.union([z.string(), z.number()]).transform(v => {
   const n = typeof v === 'string' ? Number(v) : v
   const amount = Number.isFinite(n) ? n.toFixed(2) : null
   if (amount === null || Number(amount) <= 0 || Number(amount) > svc.MAX_AMOUNT_OFF_SGD) {
-    throw new BadRequestError('invalid_promo_amount')
+    throw new BadRequestError('invalid_promo_amount', {
+      message: 'The amount off must be from S$0.01 to S$99,999.99.',
+    })
   }
   return amount
 })
@@ -136,13 +138,9 @@ const app = new Hono()
     const body = c.req.valid('json')
     const detail = await svc.updatePromoCode(tenantId(c), id, {
       ...(body.code !== undefined ? { code: body.code } : {}),
-      ...(body.kind !== undefined
-        ? {
-            kind: body.kind,
-            percentOff: body.percent_off ?? null,
-            amountOffSgd: body.amount_off_sgd ?? null,
-          }
-        : {}),
+      ...(body.kind !== undefined ? { kind: body.kind } : {}),
+      ...(body.percent_off != null ? { percentOff: body.percent_off } : {}),
+      ...(body.amount_off_sgd != null ? { amountOffSgd: body.amount_off_sgd } : {}),
       ...(body.label !== undefined ? { label: body.label } : {}),
       ...(body.max_redemptions !== undefined
         ? { maxRedemptions: body.max_redemptions ?? null }

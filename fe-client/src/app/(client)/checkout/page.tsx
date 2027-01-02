@@ -13,7 +13,7 @@ import { BTN_PRIMARY } from "@/components/ui/styles";
 import { getMemberToken, useMemberSession } from "@/lib/member-auth";
 import { fetchApi } from "@/lib/api-url";
 import { ERROR_CODES } from "@/lib/error-codes";
-import { checkoutErrorMessage, NO_INSTRUCTOR_OFFERED, promoCodeNotNeeded } from "@/lib/checkout-messages";
+import { checkoutErrorMessage, NO_INSTRUCTOR_OFFERED, promoCodeError, promoCodeNotNeeded } from "@/lib/checkout-messages";
 import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
 import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
 import { PaymentWayPicker } from "@/components/checkout/payment-way-picker";
@@ -263,7 +263,7 @@ function CheckoutContent() {
       if (!res.ok || !data.valid) {
         // Five of the six reasons are specific; the server writes the sentence
         // and this never derives one. Unknown and archived share theirs.
-        setPromoError(data.message ?? "Could not validate code. Try again.");
+        setPromoError(promoCodeError(data, tz));
         setPromoApplied(null);
       } else {
         setPromoApplied({

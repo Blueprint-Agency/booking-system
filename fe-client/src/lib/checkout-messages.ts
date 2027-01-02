@@ -108,3 +108,8 @@ export function checkoutErrorMessage(body: CheckoutErrorBody, fallback: string, 
   if (code === ERROR_CODES.booking_banned) return bookingBanRefusal(body, timezone);
   return (code && MESSAGES[code as ErrorCode]) || fallback;
 }
+
+/** Why the Promo Code box did not take a code: a refusal of the code, or of the check itself. */
+export function promoCodeError(body: CheckoutErrorBody, timezone: string): string {
+  return checkoutErrorMessage(body, "Could not validate code. Try again.", timezone);
+}
