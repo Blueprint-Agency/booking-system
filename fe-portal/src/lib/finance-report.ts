@@ -154,15 +154,16 @@ export interface Showing {
 }
 
 /**
- * Whether the period's figures are read for what is shown now, so that they are
- * never older than the list under them: once for each time Report reads its list
- * for another filter, an entry added or a return to it, behind those on screen.
- * An order and a page are of the same rows, and are not asked about here.
+ * Whether the period's figures are read for what is shown now: anew for another
+ * period, and behind those on screen once for an entry added, whichever tab is
+ * shown by then, and for each time Report reads its list for another filter or a
+ * return to it. A sort or a page turn does not read them again.
  */
 export function figuresRead(was: Showing | null, now: Showing): "anew" | "behind" | null {
   if (!was || was.of !== now.of) return "anew";
+  if (was.added !== now.added) return "behind";
   if (now.tab !== "report") return null;
-  return was.tab !== "report" || was.filter !== now.filter || was.added !== now.added ? "behind" : null;
+  return was.tab !== "report" || was.filter !== now.filter ? "behind" : null;
 }
 
 const THROUGH: readonly PaidThrough[] = ["in_app", "outside", "stripe", "not_stripe", "not_recorded"];

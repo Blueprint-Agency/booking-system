@@ -4,7 +4,7 @@ import { adminHeaders, holdAdminSession, studio } from '../src/studio'
 /**
  * Journey: an Admin reads the period's figures over Finance's Report while the
  * list under them is narrowed, paid and cleared. The card is always the whole
- * period's and never older than the list, and the line over the table is the
+ * period's, read again when a filter changes, and the line over the table is the
  * listed rows'.
  *
  * The rows and the figures are this file's own answers in place of the

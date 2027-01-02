@@ -121,6 +121,7 @@ function FinanceScreen() {
       if (!behind) {
         shown.current = null;
         moved.current = false;
+        setSaid("");
       }
       setRead((was) => (behind && was?.figures ? was : null));
       try {
@@ -135,6 +136,7 @@ function FinanceScreen() {
         // Figures from before a change just made are not left standing as if after it.
         shown.current = null;
         moved.current = false;
+        setSaid("");
         setRead({ period, figures: null });
       }
     },

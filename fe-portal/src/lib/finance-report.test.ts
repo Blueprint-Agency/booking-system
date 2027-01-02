@@ -17,7 +17,9 @@ test("FIN-169 the period's figures are read once for each time the report's list
   assert.equal(figuresRead({ ...on, filter: paid }, on), "behind", "cleared");
   assert.equal(figuresRead(on, { ...on, added: 1 }), "behind");
   assert.equal(figuresRead(on, { ...on, filter: paid, added: 1 }), "behind", "an entry added, and its instructor's pay shown");
-  assert.equal(figuresRead({ ...on, tab: "summary" }, on), "behind", "back on the report");
+  const summary: Showing = { ...on, tab: "summary" };
+  assert.equal(figuresRead(summary, { ...summary, filter: paid, added: 1 }), "behind", "an entry saved after Back to the summary");
+  assert.equal(figuresRead(summary, on), "behind", "back on the report");
   assert.equal(figuresRead(on, { ...on, tab: "summary", filter: paid }), null, "no list is read on the summary");
 });
 
