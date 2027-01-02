@@ -9,9 +9,11 @@ import {
   ContentLoading,
   DataTable,
   EmptyState,
+  LIST_TOP,
   LoadFailure,
   NARROW,
   PRESSED,
+  Pagination,
   RowLink,
   Section,
   StatusTag,
@@ -19,6 +21,7 @@ import {
   TableHead,
   TableRow,
   WIDE,
+  useSectionPaged,
 } from "@/components/ui";
 import { Avatar } from "@/components/ui/avatar";
 import { useList } from "@/lib/use-list";
@@ -35,9 +38,11 @@ export function WorkshopAttendeeList({
   attending: number;
   attendees: WorkshopAttendee[];
 }) {
+  const { visible, top, pagination } = useSectionPaged(attendees);
   return (
     // Those listed without a place are not attending, so the figure is said and not left to be counted.
     <Section title="Attendees" aside={<span className="text-sm text-muted">{attending} attending</span>}>
+      <div ref={top} className={LIST_TOP} />
       {attendees.length === 0 ? (
         <EmptyState title="No bookings yet." />
       ) : (
@@ -48,7 +53,7 @@ export function WorkshopAttendeeList({
               <ColumnHead>Ticket</ColumnHead>
               <ColumnHead>Payment</ColumnHead>
             </TableHead>
-            {attendees.map((a) => (
+            {visible.map((a) => (
               <TableRow
                 key={a.client.id}
                 columns={COLUMNS}
@@ -72,6 +77,7 @@ export function WorkshopAttendeeList({
               </TableRow>
             ))}
           </DataTable>
+          <Pagination {...pagination} noun="attendees" />
         </TableCard>
       )}
     </Section>
