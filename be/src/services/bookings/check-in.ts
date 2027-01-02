@@ -661,9 +661,9 @@ export async function listCheckInDay(
   )
   const classIds = classRows.map(r => r.id)
 
-  // A line on a class that has started is expired (spec-waitlist.md §6), so a
-  // class already under way shows none.
-  const lines = await listForClasses(tenantId, classIds, now)
+  // A class already under way still shows who was waiting, to be added by hand
+  // (spec-waitlist.md §7).
+  const lines = await listForClasses(tenantId, classIds, now, { pastStart: true })
   const waitlistOf = (classId: string): CheckInWaitingEntry[] =>
     (lines.get(classId) ?? []).map(e => ({
       entryId: e.id,

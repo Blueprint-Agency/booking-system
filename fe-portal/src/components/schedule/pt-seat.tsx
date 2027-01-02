@@ -360,7 +360,8 @@ export function AddSeatForm<T>({
     setSaving(true);
     setErr(null);
     try {
-      await send(body);
+      // `false`: staff declined a confirm, so nothing was sent.
+      if ((await send(body)) === false) return;
       setRow(null);
       await onDone();
     } catch (e) {

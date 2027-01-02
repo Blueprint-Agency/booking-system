@@ -48,22 +48,30 @@ export interface WorkshopPrices {
   page_size: number;
 }
 
-/** Every upcoming workshop, for selling one to this customer: the list's pages, joined. */
+/**
+ * Every workshop staff can sell this customer a place on: the upcoming ones,
+ * then the ended ones, to record who came. Each list's pages are joined.
+ */
 export async function fetchWorkshopsToSell(
   api: { get: <T>(path: string, query?: Record<string, string | number>) => Promise<T> },
   clientId: string,
 ): Promise<PricedWorkshop[]> {
   const all: PricedWorkshop[] = [];
-  for (let page = 1; ; page++) {
-    const { workshops, total } = await api.get<WorkshopPrices>("/portal/admin/workshops/price-list", {
-      view: "upcoming",
-      client_id: clientId,
-      page,
-      page_size: 100,
-    });
-    all.push(...workshops);
-    if (workshops.length === 0 || all.length >= total) return all;
+  for (const view of ["upcoming", "past"] as const) {
+    let read = 0;
+    for (let page = 1; ; page++) {
+      const { workshops, total } = await api.get<WorkshopPrices>("/portal/admin/workshops/price-list", {
+        view,
+        client_id: clientId,
+        page,
+        page_size: 100,
+      });
+      all.push(...workshops);
+      read += workshops.length;
+      if (workshops.length === 0 || read >= total) break;
+    }
   }
+  return all;
 }
 
 export interface WorkshopListState {

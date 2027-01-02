@@ -11,7 +11,7 @@ import { reverseActivationOnCancel } from '../packages/activation'
 import { byCancelSource, recordStatusChange } from '../bookings/status-history'
 import { ptSessionCost } from './cost'
 import { cancelManualSessionInTx } from './manual'
-import { refuseOnceStarted } from './started'
+import { mayBeCancelledAfterStart, refuseOnceStarted } from './started'
 import { AppError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { logger } from '../../shared/logger'
 import { now as clockNow } from '../../lib/clock'
@@ -41,7 +41,8 @@ import { sendsScheduledMail } from '../notifications/scheduled-mail'
  *               request's does, nothing else is settled. For anyone else it
  *               stays `pt_session_not_found`.
  *               Staff cancel only before the session starts
- *               (`session_already_started` after), and nothing
+ *               (`session_already_started` after), except an Admin taking
+ *               back one staff put on (`allowStarted`), and nothing
  *               returns to a Voided package.
  *               If this session Activated the package and the cancel is not
  *               late, the package returns to Dormant (be/docs/adr/0011).
@@ -102,6 +103,12 @@ export interface CancelPtRequestInput {
    * goes with them: everyone else on the session is mailed, and they are not.
    */
   leavingClientId?: string
+  /**
+   * An Admin taking back a private session that has started, recorded by
+   * mistake: one staff put on (./started.ts). Each session returns, once, and
+   * no member is emailed. Ignored for anyone else.
+   */
+  allowStarted?: boolean
 }
 
 export interface CancelPtRequestResult {
@@ -211,6 +218,9 @@ async function cancelPtRequestInTx(
   // session forward before that put its request back (./schedule.ts). It is
   // cancelled as the scheduled one it is.
   if (req.status === 'attended' && (await sessionStillToCome(tx, tenantId, req))) req.status = 'scheduled'
+  // Its own guards come below, once the session is read.
+  const undoAsked = source === 'admin' && input.allowStarted === true
+  if (undoAsked && req.status === 'attended') req.status = 'scheduled'
   if (byPerson && req.status === 'attended') throw new AppError(422, 'session_already_started')
   const terminal =
     req.status === 'cancelled_before_scheduled' ||
@@ -299,6 +309,7 @@ async function cancelPtRequestInTx(
     startsAt: ptSessions.startsAt,
     lifecycle: ptSessions.lifecycle,
     instructorId: ptSessions.instructorId,
+    scheduledAt: ptSessions.scheduledAt,
   }
   let [session] = req.scheduledPtSessionId
     ? await tx
@@ -356,7 +367,10 @@ async function cancelPtRequestInTx(
 
   const now = clockNow()
 
-  if (byPerson) refuseOnceStarted(session.startsAt, now)
+  const undo =
+    undoAsked && session.startsAt <= now && mayBeCancelledAfterStart(session.scheduledAt, session.startsAt)
+  if (byPerson && !undo) refuseOnceStarted(session.startsAt, now)
+  if (undo) await assertNoSeatMarked(tx, tenantId, session.id)
 
   // A manual session has no debit on its request: each seat was paid on its
   // own booking, so each is settled on its own package (./manual.ts).
@@ -368,18 +382,22 @@ async function cancelPtRequestInTx(
       ...(clientId ? { clientId } : {}),
       actorStaffId: resolvedByStaffId,
       now,
-      mail,
+      // Nobody is told of a session that has already started.
+      mail: undo ? emptyPtCancelMail() : mail,
+      ...(undo ? { undo: true } : {}),
       ...(input.leavingClientId ? { leavingClientId: input.leavingClientId } : {}),
     })
     if (source === 'instructor' && settled.status === 'cancelled_after_scheduled') {
       await tellAdminsOfInstructorCancel(tenantId, req.clientId, session, resolvedByStaffId)
     }
-    await recordPtSessionCancelled(tenantId, {
-      ptSessionId: session.id,
-      source,
-      actorStaffId: resolvedByStaffId,
-      memberClientId: clientId ?? req.clientId,
-    })
+    if (!undo) {
+      await recordPtSessionCancelled(tenantId, {
+        ptSessionId: session.id,
+        source,
+        actorStaffId: resolvedByStaffId,
+        memberClientId: clientId ?? req.clientId,
+      })
+    }
     return settled
   }
 
@@ -470,6 +488,7 @@ async function cancelPtRequestInTx(
       clientPackageId: req.debitedClientPackageId,
       ptSessionId: session.id,
       late: !wasWithinWindow,
+      takingBack: undo,
       actedByStaffId: resolvedByStaffId,
     })
   }
@@ -522,13 +541,16 @@ async function cancelPtRequestInTx(
     .set({ status: 'cancelled_after_scheduled', resolvedAt: now, resolvedByStaffId, cancelSource: source })
     .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, ptRequestId)))
 
-  // The session's instructors: told when a member left or an admin cancelled.
-  await recordPtSessionCancelled(tenantId, {
-    ptSessionId: session.id,
-    source,
-    actorStaffId: resolvedByStaffId,
-    memberClientId: clientId ?? req.clientId,
-  })
+  // The session's instructors: told when a member left or an admin cancelled,
+  // not when a session recorded late is taken back.
+  if (!undo) {
+    await recordPtSessionCancelled(tenantId, {
+      ptSessionId: session.id,
+      source,
+      actorStaffId: resolvedByStaffId,
+      memberClientId: clientId ?? req.clientId,
+    })
+  }
 
   // NTF-11: every member the session booked is told — the requester with the
   // sessions returned to them, a 2-on-1 partner, who paid nothing, without.
@@ -538,7 +560,7 @@ async function cancelPtRequestInTx(
   // A member whose own cancel kept the session is told why instead
   // (`pt_cancelled_forfeited`), and not also that it was cancelled: one email.
   // The partner, who kept nothing, is still told of the cancel.
-  if (source !== 'system') {
+  if (source !== 'system' && !undo) {
     const returned = req.debitedClientPackageId ? refundSessions : 0
     const forfeitedTo = source === 'client' && refundOutcome === 'forfeited' && judged ? requesterBookingId : null
     if (forfeitedTo && judged) {
@@ -557,6 +579,19 @@ async function cancelPtRequestInTx(
   if (source === 'instructor') await tellAdminsOfInstructorCancel(tenantId, req.clientId, session, resolvedByStaffId)
 
   return { status: 'cancelled_after_scheduled', refundedSessions: refundSessions, refundOutcome }
+}
+
+/** A mark is attendance: staff set the booking back to Booked before taking the session back. */
+async function assertNoSeatMarked(tx: Tx, tenantId: string, ptSessionId: string): Promise<void> {
+  const seats = await tx
+    .select({ state: bookings.state, checkInState: bookings.checkInState })
+    .from(bookings)
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.ptSessionId, ptSessionId), inArray(bookings.state, ['confirmed', 'no_show'])))
+    .for('update')
+  if (!seats.some(s => s.state === 'no_show' || s.checkInState === 'attended' || s.checkInState === 'no_show')) return
+  throw new ConflictError('session_already_marked', {
+    message: 'A member on this session is marked attended or no-show. Set them back to Booked, then cancel the session.',
+  })
 }
 
 /**

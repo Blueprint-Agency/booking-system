@@ -86,6 +86,8 @@ export interface SchedulePtRequestInput {
    * overlapping time (`time_clash`) and scheduled it anyway.
    */
   allowClash?: boolean
+  /** Staff confirmed the start is in the past (./started.ts). */
+  allowPast?: boolean
 }
 
 export type SchedulePtRequestError =
@@ -150,7 +152,9 @@ export async function schedulePtRequest(
     actorIsAdmin: input.actorIsAdmin,
   })
   if (!allowed.ok) return { ok: false, error: allowed.error }
-  if (input.startsAt <= clockNow()) throw startAlreadyPast()
+  const at = clockNow()
+  const started = input.startsAt <= at
+  if (started && !input.allowPast) throw startAlreadyPast()
 
   // Room must belong to the location (throws AppError on mismatch — surfaces 4xx).
   await assertRoomInLocation(tenantId, input.roomId, input.locationId)
@@ -208,8 +212,10 @@ export async function schedulePtRequest(
           input.instructorPaySgd == null ? null : input.instructorPaySgd.toFixed(2),
         capacityOnline,
         lifecycle: 'active',
-        scheduledAt: new Date(),
+        scheduledAt: at,
         scheduledByStaffId: input.actorStaffId,
+        // Recorded after the fact: no check-in nag (bookings/check-in-nag.ts).
+        ...(input.endsAt <= at ? { checkinNagSentAt: at } : {}),
       })
       .returning({ id: ptSessions.id })
     const sessionId = session!.id
@@ -269,30 +275,35 @@ export async function schedulePtRequest(
     await tx
       .update(ptRequests)
       .set({
-        status: 'scheduled',
+        // Already over, it is what the completion job would make it.
+        status: input.endsAt <= at ? 'attended' : 'scheduled',
         scheduledPtSessionId: sessionId,
-        // The member's request is approved: their app celebrates it once.
-        approvalUnseen: true,
+        // The member's request is approved: their app celebrates it once,
+        // unless the session has already started.
+        approvalUnseen: !started,
         scheduleNote: input.note?.trim() || null,
         resolvedAt: new Date(),
         resolvedByStaffId: input.actorStaffId,
       })
       .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, req.id)))
 
-    await recordSessionAssigned(
-      tenantId,
-      input.actorStaffId,
-      { kind: 'pt_session', id: sessionId },
-      { main: [input.instructorId] },
-      { tx },
-    )
+    // Nothing to tell them of one already over.
+    if (input.endsAt > at) {
+      await recordSessionAssigned(
+        tenantId,
+        input.actorStaffId,
+        { kind: 'pt_session', id: sessionId },
+        { main: [input.instructorId] },
+        { tx },
+      )
+    }
     return sessionId
   })
   if (!ptSessionId) return { ok: false, error: 'not_pending' }
 
   // Scheduling is the request's approval: once it has committed, every member
-  // the session booked is told it is confirmed.
-  afterCommit(() => sendPtSessionApprovedEmail(tenantId, ptSessionId))
+  // the session booked is told it is confirmed, unless it has already started.
+  if (!started) afterCommit(() => sendPtSessionApprovedEmail(tenantId, ptSessionId))
 
   return { ok: true, ptSessionId }
 }

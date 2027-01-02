@@ -31,7 +31,7 @@ import {
   removeMemberParam,
   seatCandidatesJson,
 } from './pt-manual'
-import { ptCancelNote } from './pt-cancel-note'
+import { ptCancelBody } from './pt-cancel-note'
 import { statusForScheduleError } from './pt-schedule-status'
 import { type BodyOf, endsAfterStart, endsAfterStartIssue, idParam, paySgdSchema } from './parse'
 import type { Surface } from './surface'
@@ -91,6 +91,15 @@ const forTheMember = {
   note: z.string().max(500).nullable().optional(),
   // "Schedule anyway" after `time_clash`: a member holds a booking then.
   allow_clash: z.boolean().optional(),
+  // "Add it anyway?" to a session in the past.
+  allow_past: z.boolean().optional(),
+}
+
+/** What the audit log keeps of the confirmations a save was made with. */
+function confirmed(body: { allow_clash?: boolean | undefined; allow_past?: boolean | undefined }) {
+  return body.allow_clash || body.allow_past
+    ? { ...(body.allow_clash ? { allow_clash: true } : {}), ...(body.allow_past ? { allow_past: true } : {}) }
+    : undefined
 }
 
 type ScheduleBody = z.infer<z.ZodObject<typeof placeAndTime & typeof forTheMember>>
@@ -178,7 +187,8 @@ function ptRequestsFor<
       })
       c.set('auditTarget', { table: 'pt_requests', id: ptRequestId })
       c.set('auditAlso', await firstPay(tenantId(c), 'pt', [ptSessionId]))
-      if (body.allow_clash) c.set('auditDetail', { allow_clash: true })
+      const detail = confirmed(body)
+      if (detail) c.set('auditDetail', detail)
       const row = await getPtRequestForAdmin(tenantId(c), ptRequestId)
       return c.json({ pt_request: row ? ptRequestJson(row) : null }, 201)
     })
@@ -197,11 +207,13 @@ function ptRequestsFor<
         actorStaffId: self,
         actorIsAdmin: spec.actor.actorIsAdmin,
         allowClash: body.allow_clash === true,
+        allowPast: body.allow_past === true,
       })
       if (!result.ok) return c.json({ error: result.error }, statusForScheduleError(result.error))
       c.set('auditTarget', { table: 'pt_requests', id })
       c.set('auditAlso', await firstPay(tenantId(c), 'pt', [result.ptSessionId]))
-      if (body.allow_clash) c.set('auditDetail', { allow_clash: true })
+      const detail = confirmed(body)
+      if (detail) c.set('auditDetail', detail)
       const row = await getPtRequestForAdmin(tenantId(c), id)
       return c.json({ pt_request: row ? ptRequestJson(row) : null }, 201)
     })
@@ -217,7 +229,8 @@ function ptRequestsFor<
         ...spec.actor.ownSessionsOnly(self),
       })
       c.set('auditTarget', { table: 'bookings', id: seat.bookingId })
-      if (body.allow_clash) c.set('auditDetail', { allow_clash: true })
+      const detail = confirmed(body)
+      if (detail) c.set('auditDetail', detail)
       return c.json(addedMemberJson(body.client_id, seat), 201)
     })
     .delete('/sessions/:id/members/:clientId', zValidator('param', removeMemberParam), async c => {
@@ -235,7 +248,7 @@ function ptRequestsFor<
     })
     .post('/:id/cancel', zValidator('param', idParam), async c => {
       const { id } = c.req.valid('param')
-      const note = await ptCancelNote(c)
+      const { note, allowStarted } = await ptCancelBody(c)
       const self = c.get('staffUserId')
       const result = await cancelPtRequest(tenantId(c), {
         ptRequestId: id,
@@ -243,8 +256,10 @@ function ptRequestsFor<
         actorStaffId: self,
         ...spec.actor.ownSessionsOnly(self),
         note,
+        allowStarted,
       })
       c.set('auditTarget', { table: 'pt_requests', id })
+      if (allowStarted && spec.actor.source === 'admin') c.set('auditDetail', { allow_started: true })
       const row = await getPtRequestForAdmin(tenantId(c), id)
       return c.json({ pt_request: row ? ptRequestJson(row) : null, result })
     })

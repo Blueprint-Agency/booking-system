@@ -26,7 +26,8 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { useWaitlistsOn } from "@/lib/use-waitlists-on";
 import { sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
-import { LATEST_DATE, todayIso, currentHourTime } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE, todayIso, currentHourTime } from "@/lib/formatters";
+import { confirmPast } from "@/lib/past-time";
 import { END_BEFORE_START, seriesTimesProblem, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { PERMISSION_REFUSED, permissionRefusal } from "@/lib/access-refusal";
@@ -184,7 +185,7 @@ function InstructorNewClassForm() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!api) return;
+    if (!api || submitting) return;
     if (repeat) {
       if (await series.create()) {
         unsaved.saved();
@@ -207,10 +208,17 @@ function InstructorNewClassForm() {
       return;
     }
 
+    // Busy while the question is up, so a second press sends nothing.
     setSubmitting(true);
+    const past = await confirmPast("class", timezone, times);
+    if (!past) {
+      setSubmitting(false);
+      return;
+    }
     setSubmitError(null);
     try {
       await api.post("/portal/instructor/schedule/classes", {
+        ...past,
         class_type_id: classTypeId,
         location_id: locationId,
         room_id: roomId,
@@ -273,7 +281,8 @@ function InstructorNewClassForm() {
                 id="d"
                 required
                 type="date"
-                min={todayIso(timezone)}
+                // One class may be recorded after the fact; a series starts today or later.
+                min={repeat ? todayIso(timezone) : EARLIEST_DATE}
                 max={LATEST_DATE}
                 value={date}
                 onChange={(e) => setDate(e.target.value)}

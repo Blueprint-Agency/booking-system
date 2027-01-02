@@ -15,7 +15,7 @@ import { instructorOption, useInstructorsOnLeave } from "@/components/schedule/i
 import { MemberSearch, SeatRowView, toSeat, type SeatRow } from "@/components/schedule/pt-seat";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
-import { LATEST_DATE, currentHourTime, todayIso } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE,currentHourTime, todayIso } from "@/lib/formatters";
 import { ApiError } from "@/lib/api";
 import { PayInput } from "@/components/schedule/pay-input";
 import { fetchActiveInstructors, fetchActiveRooms, type CatalogInstructor, type CatalogRoom } from "@/lib/catalog";
@@ -33,6 +33,7 @@ import {
   sessionTypeLabel,
   type PtSessionType,
 } from "@/lib/pt-manual";
+import { confirmPast } from "@/lib/past-time";
 
 export function ManualPtSessionDialog({
   role,
@@ -196,10 +197,16 @@ export function ManualPtSessionDialog({
       setErr(body);
       return;
     }
+    // Busy while the question is up, so a second press sends nothing.
     setSaving(true);
+    const past = await confirmPast("session", timezone, { startsAt: new Date(body.starts_at) });
+    if (!past) {
+      setSaving(false);
+      return;
+    }
     setErr(null);
     try {
-      await createManualSession(api, timezone, role, body);
+      await createManualSession(api, timezone, role, { ...body, ...past });
       onCreated();
     } catch (e) {
       setErr(manualSessionErrorMessage(e, timezone));
@@ -248,7 +255,7 @@ export function ManualPtSessionDialog({
               id="manual-pt-date"
               type="date"
               required
-              min={todayIso(timezone)}
+              min={EARLIEST_DATE}
               max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}

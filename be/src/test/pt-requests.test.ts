@@ -256,7 +256,7 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
   const far = () => new Date(Date.now() + 3 * DAY + farSlots++ * 2 * HOUR)
   const near = () => new Date(Date.now() + 2 * HOUR + nearSlots++ * 75 * MINUTE)
 
-  type ScheduleOpts = { startsAt?: Date; place?: Place; instructor?: Staff }
+  type ScheduleOpts = { startsAt?: Date; place?: Place; instructor?: Staff; allowPast?: boolean }
 
   function scheduleBody(at: Studio, opts: ScheduleOpts) {
     const startsAt = opts.startsAt ?? far()
@@ -266,6 +266,7 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
       room_id: place.roomId,
       starts_at: startsAt.toISOString(),
       ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+      ...(opts.allowPast ? { allow_past: true } : {}),
     }
   }
 
@@ -2653,7 +2654,7 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
 
   // ── Adding a member to a manual session ───────────────────────────
 
-  type AddBody = { client_id: string; client_package_id?: string; override?: boolean }
+  type AddBody = { client_id: string; client_package_id?: string; override?: boolean; allow_past?: boolean }
 
   const adminAddMember = (by: Staff, sessionId: string, body: AddBody) =>
     harness.app.request(`/api/v1/portal/admin/pt-sessions/sessions/${sessionId}/members`, {
@@ -5775,6 +5776,345 @@ describe('PT requests over HTTP', { skip: integrationTestsEnabled ? false : SKIP
     assert.equal((await sessionRow(sessionId)).lifecycle, 'cancelled')
     assert.equal((await requestRow(requestId)).status, 'cancelled_after_scheduled')
     assert.equal(await sessionsLeft(packageId), 10)
+  })
+
+  // ── Recording a session whose time has passed ────────────────────────────
+
+  let pastSlots = 0
+  /** Days back, each a day of its own, clear of the other tests' past sessions. */
+  const past = () => new Date(Date.now() - (600 + pastSlots++) * DAY)
+
+  const approvalsTo = (who: Member) => mailsTo(who, 'pt_session_approved').then(rows => rows.length)
+
+  const staffCancel = (surface: 'admin' | 'instructor', by: Staff, requestId: string) =>
+    harness.app.request(
+      surface === 'admin'
+        ? `/api/v1/portal/admin/pt-sessions/${requestId}/cancel`
+        : `/api/v1/portal/instructor/pt-requests/${requestId}/cancel`,
+      {
+        method: 'POST',
+        headers: { ...by.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allow_started: true }),
+      },
+    )
+
+  const setStatus = (bookingId: string, from: string, to: string) =>
+    harness.app.request(`/api/v1/portal/admin/bookings/${bookingId}/status`, {
+      method: 'POST',
+      headers: { ...adminAtOne.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to }),
+    })
+
+  const detailOf = async (sessionId: string) =>
+    expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/schedule/pt/${sessionId}`, { headers: adminAtOne.headers }),
+      200,
+    )
+
+  /** A running package's end, set as the sweep would leave one already ended. */
+  const endPackage = (clientPackageId: string, expiresAt: Date) =>
+    harness.db
+      .update(schema.clientPackages)
+      .set({ expiresAt, active: false })
+      .where(eq(schema.clientPackages.id, clientPackageId))
+
+  test('PT-224 an Admin or an Instructor adds a manual session in the past only with allow_past: held at once, one session paid, nothing emailed, and the completion job leaves it alone', async () => {
+    const coach = await staff(one, 'coach-records', 'instructor')
+    for (const surface of ['admin', 'instructor'] as const) {
+      const who = await member(one, `Pia Past ${surface}`)
+      const packageId = await givePt(one, who, '1on1')
+      const startsAt = past()
+      const add = (allowPast: boolean) => {
+        const opts = { startsAt, instructor: coach, allowPast }
+        return surface === 'admin'
+          ? adminManual(adminAtOne, [{ client_id: who.clientId }], opts)
+          : instructorManual(coach, [{ client_id: who.clientId }], opts)
+      }
+
+      const refused = await expectStatus(await add(false), 400)
+      assert.equal(refused.error, 'starts_at_in_past', surface)
+      assert.equal(await sessionsLeft(packageId), 10, surface)
+
+      const { requestId, sessionId } = await manualSession(await add(true))
+
+      assert.equal((await requestRow(requestId)).status, 'attended', surface)
+      const [booking, ...more] = await bookingsOn(sessionId)
+      assert.equal(more.length, 0, surface)
+      assert.deepEqual([booking!.state, booking!.checkInState], ['confirmed', 'pending'], surface)
+      assert.equal(await sessionsLeft(packageId), 9, surface)
+      assert.ok((await pkg(packageId)).expiresAt! > new Date(), 'a Dormant package starts its clock today')
+      assert.equal(await approvalsTo(who), 0, surface)
+      // An Instructor names no pay: it waits for an Admin, as any of theirs does.
+      assert.equal((await sessionRow(sessionId)).instructorPaySgd, surface === 'admin' ? '60.00' : null)
+      const audit = await harness.db
+        .select({ payload: schema.auditLog.payload })
+        .from(schema.auditLog)
+        .where(and(eq(schema.auditLog.targetTable, 'pt_requests'), eq(schema.auditLog.targetId, requestId)))
+      assert.match(JSON.stringify(audit), /allow_past/, surface)
+
+      await jobs.scheduledJobs.completeEndedPtSessions()
+      await jobs.scheduledJobs.completeEndedPtSessions()
+      assert.equal((await requestRow(requestId)).status, 'attended', surface)
+      assert.equal(await sessionsLeft(packageId), 9, surface)
+
+      await expectStatus(await setStatus(booking!.id, 'booked', 'attended'), 200)
+      await expectStatus(await setStatus(booking!.id, 'attended', 'no_show'), 200)
+    }
+  })
+
+  test("PT-225 a member's request is scheduled at a past time only with allow_past: by an Admin or the Instructor, held at once, no session debited again and no email", async () => {
+    const coach = await staff(one, 'coach-late-entry', 'instructor')
+    for (const surface of ['admin', 'instructor'] as const) {
+      const who = await member(one, `Rae Record ${surface}`)
+      const packageId = await givePt(one, who, '1on1')
+      const requestId = await requestOk(one, who, { sessionType: '1on1', clientPackageId: packageId })
+      const startsAt = past()
+      const schedule = (allowPast: boolean) => {
+        const opts = { startsAt, instructor: coach, allowPast }
+        return surface === 'admin'
+          ? adminSchedule(one, adminAtOne, requestId, opts)
+          : instructorSchedule(one, coach, requestId, opts)
+      }
+
+      assert.equal((await expectStatus(await schedule(false), 400)).error, 'starts_at_in_past', surface)
+      assert.equal((await requestRow(requestId)).status, 'pending', surface)
+
+      const res = await expectStatus(await schedule(true), 201)
+
+      assert.equal(res.pt_request.status, 'attended', surface)
+      assert.equal((await requestRow(requestId)).approvalUnseen, false, surface)
+      assert.equal(await sessionsLeft(packageId), 9, surface)
+      assert.equal(await approvalsTo(who), 0, surface)
+      await jobs.scheduledJobs.completeEndedPtSessions()
+      assert.equal((await requestRow(requestId)).status, 'attended', surface)
+    }
+  })
+
+  test("PT-226 a past session is paid by a package that was running on its day, though it has ended since; one that ended before it is refused, and a refusal debits nothing", async () => {
+    const who = await member(one, 'Lee Lapsed')
+    const packageId = await givePt(one, who, '1on1')
+    const startsAt = past()
+    await endPackage(packageId, new Date(startsAt.getTime() - DAY))
+
+    const refused = await expectStatus(
+      await adminManual(adminAtOne, [{ client_id: who.clientId }], { startsAt, allowPast: true }),
+      409,
+    )
+    assert.equal(refused.error, 'package_expired')
+    assert.equal(await sessionsLeft(packageId), 10)
+
+    await endPackage(packageId, new Date(startsAt.getTime() + DAY))
+    const read = await expectStatus(
+      await harness.app.request(
+        `/api/v1/portal/admin/pt-sessions/seat-candidates?client_id=${who.clientId}&session_type=1on1&instructor_id=${coachA.staffId}&starts_at=${startsAt.toISOString()}`,
+        { headers: adminAtOne.headers },
+      ),
+      200,
+    )
+    assert.equal(read.default_client_package_id, packageId)
+
+    await manualSession(await adminManual(adminAtOne, [{ client_id: who.clientId }], { startsAt, allowPast: true }))
+    assert.equal(await sessionsLeft(packageId), 9)
+    assert.equal((await pkg(packageId)).active, false, 'spending from it does not bring an ended package back')
+
+    // Never below zero.
+    await harness.db
+      .update(schema.clientPackages)
+      .set({ creditsOrSessionsRemaining: 0 })
+      .where(eq(schema.clientPackages.id, packageId))
+    const spent = await expectStatus(
+      await adminManual(adminAtOne, [{ client_id: who.clientId }], { startsAt: past(), allowPast: true }),
+      409,
+    )
+    assert.equal(spent.error, 'insufficient_pt_credit')
+    assert.equal(await sessionsLeft(packageId), 0)
+  })
+
+  test('PT-227 a second member is added to a held 2on1 only with allow_past: one session paid, no email, and one marked a no-show is not charged twice', async () => {
+    const first = await member(one, 'Kit First')
+    const second = await member(one, 'Kit Second')
+    await givePt(one, first, '2on1')
+    const secondPackage = await givePt(one, second, '2on1')
+    const { requestId, sessionId } = await manualSession(
+      await adminManual(adminAtOne, [{ client_id: first.clientId }], {
+        sessionType: '2on1',
+        startsAt: past(),
+        allowPast: true,
+      }),
+    )
+
+    const refused = await expectStatus(await adminAddMember(adminAtOne, sessionId, { client_id: second.clientId }), 409)
+    assert.equal(refused.error, 'session_ended')
+
+    await expectStatus(
+      await adminAddMember(adminAtOne, sessionId, { client_id: second.clientId, allow_past: true }),
+      201,
+    )
+    assert.equal(await sessionsLeft(secondPackage), 9)
+    assert.equal(await approvalsTo(second), 0)
+    assert.equal((await requestRow(requestId)).status, 'attended')
+    assert.equal((await requestRow(requestId)).coClientId, second.clientId)
+
+    const seat = (await bookingOf(sessionId, second))!
+    await expectStatus(await setStatus(seat.id, 'booked', 'no_show'), 200)
+    const again = await expectStatus(
+      await adminAddMember(adminAtOne, sessionId, { client_id: second.clientId, allow_past: true }),
+      409,
+    )
+    assert.equal(again.error, 'already_no_show')
+    assert.equal(await sessionsLeft(secondPackage), 9)
+  })
+
+  test('PT-228 an Admin takes back a manual session recorded by mistake, with allow_started: each session returns once, a package it started goes back to Dormant, and nobody is emailed', async () => {
+    const who = await member(one, 'Uma Undo')
+    const packageId = await givePt(one, who, '1on1')
+    const { requestId, sessionId } = await manualSession(
+      await adminManual(adminAtOne, [{ client_id: who.clientId }], { startsAt: past(), allowPast: true }),
+    )
+    assert.equal((await detailOf(sessionId)).cancellable_after_start, true)
+
+    // Without saying so, and from an Instructor either way, it is refused as before.
+    assert.equal((await expectStatus(await adminCancel(adminAtOne, requestId), 422)).error, 'session_already_started')
+    assert.equal(
+      (await expectStatus(await staffCancel('instructor', coachA, requestId), 422)).error,
+      'session_already_started',
+    )
+
+    // A mark is attendance: it is taken back first.
+    const booking = (await bookingsOn(sessionId))[0]!
+    await expectStatus(await setStatus(booking.id, 'booked', 'attended'), 200)
+    assert.equal((await expectStatus(await staffCancel('admin', adminAtOne, requestId), 409)).error, 'session_already_marked')
+    assert.equal(await sessionsLeft(packageId), 9)
+    await expectStatus(await setStatus(booking.id, 'attended', 'booked'), 200)
+
+    await expectStatus(await staffCancel('admin', adminAtOne, requestId), 200)
+
+    assert.equal((await requestRow(requestId)).status, 'cancelled_after_scheduled')
+    assert.equal((await sessionRow(sessionId)).lifecycle, 'cancelled')
+    assert.equal(await sessionsLeft(packageId), 10)
+    assert.equal((await pkg(packageId)).expiresAt, null, 'Dormant again')
+    assert.equal((await mailTo(who)).length, 0)
+
+    await expectStatus(await staffCancel('admin', adminAtOne, requestId), 200)
+    assert.equal(await sessionsLeft(packageId), 10, 'once')
+  })
+
+  test('PT-229 allow_started takes back a request scheduled after its time, but not one scheduled ahead that has since started', async () => {
+    const who = await member(one, 'Vic Versus')
+    const packageId = await givePt(one, who, '1on1')
+    const recorded = await requestOk(one, who, { sessionType: '1on1', clientPackageId: packageId })
+    await expectStatus(await adminSchedule(one, adminAtOne, recorded, { startsAt: past(), allowPast: true }), 201)
+    const ahead = await requestOk(one, who, { sessionType: '1on1', clientPackageId: packageId })
+    const aheadSession = await scheduled(ahead)
+    await startedAgo(aheadSession, 10)
+    // Booked the day before its start, as a session scheduled ahead is.
+    await harness.db
+      .update(schema.ptSessions)
+      .set({ scheduledAt: new Date(Date.now() - DAY) })
+      .where(eq(schema.ptSessions.id, aheadSession))
+    assert.equal((await detailOf(aheadSession)).cancellable_after_start, false)
+
+    assert.equal((await expectStatus(await staffCancel('admin', adminAtOne, ahead), 422)).error, 'session_already_started')
+    await expectStatus(await staffCancel('admin', adminAtOne, recorded), 200)
+
+    assert.equal(await sessionsLeft(packageId), 9, 'only the recorded one comes back')
+    assert.ok(!(await mailTo(who)).includes('pt_request_cancelled'))
+  })
+
+  test('PT-232 taking back the session that started a package, after the package has ended, returns it Dormant and usable', async () => {
+    const who = await member(one, 'Wes Ended')
+    const packageId = await givePt(one, who, '1on1')
+    const { requestId } = await manualSession(
+      await adminManual(adminAtOne, [{ client_id: who.clientId }], { startsAt: past(), allowPast: true }),
+    )
+    await endPackage(packageId, new Date(Date.now() - MINUTE))
+
+    await expectStatus(await staffCancel('admin', adminAtOne, requestId), 200)
+
+    const after = await pkg(packageId)
+    assert.deepEqual([after.creditsOrSessionsRemaining, after.expiresAt, after.active], [10, null, true])
+    await manualSession(await adminManual(adminAtOne, [{ client_id: who.clientId }]))
+    assert.equal(await sessionsLeft(packageId), 9)
+  })
+
+  test('PT-233 taking back the session that started a package leaves its clock running while another booking still sits on it', async () => {
+    const who = await member(one, 'Xia Two')
+    const packageId = await givePt(one, who, '1on1')
+    const first = await manualSession(
+      await adminManual(adminAtOne, [{ client_id: who.clientId }], { startsAt: past(), allowPast: true }),
+    )
+    await manualSession(await adminManual(adminAtOne, [{ client_id: who.clientId }]))
+    const ends = (await pkg(packageId)).expiresAt
+
+    await expectStatus(await staffCancel('admin', adminAtOne, first.requestId), 200)
+
+    assert.equal(await sessionsLeft(packageId), 9)
+    assert.deepEqual((await pkg(packageId)).expiresAt, ends)
+  })
+
+  /** An hour that ended a day and more ago: what the check-in nag looks back over. */
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * HOUR)
+
+  test('PT-234 a private session recorded a day or more late sends its Instructor no check-in nag', async () => {
+    const coach = await staff(one, 'coach-nag', 'instructor')
+    const who = await member(one, 'Yan Late')
+    const packageId = await givePt(one, who, '1on1')
+    await manualSession(
+      await adminManual(adminAtOne, [{ client_id: who.clientId }], { startsAt: hoursAgo(30), instructor: coach, allowPast: true }),
+    )
+    const requestId = await requestOk(one, who, { sessionType: '1on1', clientPackageId: packageId })
+    await expectStatus(
+      await adminSchedule(one, adminAtOne, requestId, { startsAt: hoursAgo(40), instructor: coach, allowPast: true }),
+      201,
+    )
+
+    await jobs.scheduledJobs.sendCheckInNags()
+
+    const nags = await harness.db
+      .select()
+      .from(schema.emailLog)
+      .where(and(eq(schema.emailLog.recipientEmail, emailFor(`coach-nag-${one.slug}`)), eq(schema.emailLog.templateSlug, 'checkin_nag')))
+    assert.equal(nags.length, 0)
+  })
+
+  test('PT-235 the Instructor gets no bell Update for a session recorded after it ended, nor when it is taken back', async () => {
+    const coach = await staff(one, 'coach-quiet', 'instructor')
+    const who = await member(one, 'Zed Quiet')
+    const packageId = await givePt(one, who, '1on1')
+    const updates = () =>
+      harness.db.select().from(schema.staffUpdates).where(eq(schema.staffUpdates.recipientStaffId, coach.staffId))
+
+    const manual = await manualSession(
+      await adminManual(adminAtOne, [{ client_id: who.clientId }], { startsAt: past(), instructor: coach, allowPast: true }),
+    )
+    assert.equal((await updates()).length, 0, 'manual add')
+    const requestId = await requestOk(one, who, { sessionType: '1on1', clientPackageId: packageId })
+    await expectStatus(
+      await adminSchedule(one, adminAtOne, requestId, { startsAt: past(), instructor: coach, allowPast: true }),
+      201,
+    )
+    assert.equal((await updates()).length, 0, 'request')
+
+    for (const taken of [manual.requestId, requestId]) {
+      await expectStatus(await staffCancel('admin', adminAtOne, taken), 200)
+    }
+    assert.equal((await updates()).length, 0, 'taken back')
+  })
+
+  test('PT-236 allow_started does not take back a manual session that was booked ahead and then held', async () => {
+    const who = await member(one, 'Abi Ahead')
+    const packageId = await givePt(one, who, '1on1')
+    const { requestId, sessionId } = await manualSession(await adminManual(adminAtOne, [{ client_id: who.clientId }]))
+    await startedAgo(sessionId, 120)
+    // Booked the day before its start, as a session scheduled ahead is.
+    await harness.db
+      .update(schema.ptSessions)
+      .set({ scheduledAt: new Date(Date.now() - DAY) })
+      .where(eq(schema.ptSessions.id, sessionId))
+
+    assert.equal((await detailOf(sessionId)).cancellable_after_start, false)
+    assert.equal((await expectStatus(await staffCancel('admin', adminAtOne, requestId), 422)).error, 'session_already_started')
+    assert.equal(await sessionsLeft(packageId), 9)
   })
 
   // ── A member permanently deleted ─────────────────────────────────────────

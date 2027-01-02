@@ -222,7 +222,7 @@ pre-empted rather than hit.
 
 ### 3.6 A session's time against the clock
 
-A started session can't be cancelled, so nothing may put a session in the past by mistake.
+Staff may record a session whose time has passed, but nothing may put one in the past by mistake, so each such call says so with `allow_past: true` (the portal sends it once staff confirm). Without it every rule below is as it reads. With it: a schedule or a manual create at a past start goes through, and a member can be added to an ended manual session (PT-224, PT-225, PT-227). A package that was running at the start pays, even if it has ended since; a Voided one never does (PT-226). An ended session's request is `attended` at once, as the completion job would leave it, no member is emailed, and its instructor gets no bell Update and no check-in nag (PT-234, PT-235). An Admin takes a mistake back with `allow_started: true` on the request's cancel, for a session recorded at or after its own start (`scheduled_at >= starts_at`), manual or a member's request; one booked ahead and then held stays uncancellable (PT-228, PT-229, PT-236). Each session returns once, nobody is emailed or told, and a marked seat is refused `409 session_already_marked`. A package the session Activated goes back to Dormant, live if it has a session left even when it had ended since (PT-232), unless another booking that wasn't given back still sits on it (PT-233). Moving an upcoming session into the past is refused, flag or not.
 
 | Act | Rule |
 |---|---|

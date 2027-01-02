@@ -28,9 +28,12 @@ import { fetchClassDetail, fetchInstructorClass } from "@/lib/schedule";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
+const hasStarted = (startsAt: string) => Date.now() >= new Date(startsAt).getTime();
+
 export function WaitlistRows({
   role,
   classId,
+  startsAt,
   read,
   waiting,
   canAct,
@@ -39,17 +42,20 @@ export function WaitlistRows({
 }: {
   role: StaffRole;
   classId: string;
+  /** The class's start: once it has passed the list says so, with its date. */
+  startsAt: string;
   /** The line, where the page has it. The Attendance page reads only who waits, so there it is read here. */
   read?: ClassWaitlist;
   /** Who waits, as the page last read it: read again when that changes. */
   waiting: string;
-  /** Rows can be worked only while the class has not started, by staff who manage rosters. */
+  /** Rows are worked by staff who manage rosters, before or after the start. */
   canAct: boolean;
   query: string;
   /** The line or the list changed: read the class again. */
   onChanged: () => void;
 }) {
   const { api } = useWorkspace();
+  const timezone = useStudioZone();
   const [own, setOwn] = useState<ClassWaitlist | null>(null);
   const [failed, setFailed] = useState(false);
   const [page, setPage] = useState(0);
@@ -89,10 +95,17 @@ export function WaitlistRows({
   }
   const found = line.waitlist.filter((w) => w.client.name.toLowerCase().includes(query.toLowerCase()));
   const shown = pageOf(found, page);
+  const started = hasStarted(startsAt);
   return (
     <div ref={list} role="region" aria-label="Waitlist" className="scroll-mt-16">
       {!line.waitlist_enabled && found.length > 0 && (
         <p className="border-b border-border px-4 py-2.5 text-xs text-muted md:px-6">Waitlists are off, so no one new can join.</p>
+      )}
+      {started && canAct && found.length > 0 && (
+        <p className="border-b border-border px-4 py-2.5 text-xs text-warning-ink md:px-6">
+          This class started on {formatDateTime(timezone, startsAt)}. Add to class records that they came; they are not
+          emailed.
+        </p>
       )}
       {found.length === 0 ? (
         <p className="px-4 py-9 text-center text-sm text-muted">{query ? `No one matches “${query}”.` : "No one is waiting"}</p>
@@ -105,6 +118,7 @@ export function WaitlistRows({
               classId={classId}
               row={w}
               canAct={canAct}
+              started={started}
               onChanged={() => {
                 if (!given) void load();
                 onChanged();
@@ -123,12 +137,14 @@ function WaitlistEntry({
   classId,
   row,
   canAct,
+  started,
   onChanged,
 }: {
   role: StaffRole;
   classId: string;
   row: WaitlistRow;
   canAct: boolean;
+  started: boolean;
   onChanged: () => void;
 }) {
   const { api } = useWorkspace();
@@ -148,7 +164,7 @@ function WaitlistEntry({
       await call();
       onChanged();
     } catch (e) {
-      const said = addToClassRefusal(e, role, timezone);
+      const said = addToClassRefusal(e, role, timezone, { started });
       // Only the wording is shared with Add to class; a failed Remove never asks to overbook.
       setRefusal(what === "add" ? said : { kind: "error", message: said.message });
       setConfirmRemove(false);

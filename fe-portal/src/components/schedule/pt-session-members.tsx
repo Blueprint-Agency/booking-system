@@ -21,6 +21,7 @@ import {
   addMemberBody,
   addSessionMember,
   canAddMember,
+  canAddPastMember,
   canCancelSession,
   downgradeConfirm,
   isManual,
@@ -30,6 +31,7 @@ import {
   seatLimit,
   sessionActionErrorMessage,
 } from "@/lib/pt-manual";
+import { confirmPast } from "@/lib/past-time";
 
 export function PtSessionMembers({
   role,
@@ -51,7 +53,8 @@ export function PtSessionMembers({
   // Once it has ended its seats were used; the backend refuses `session_ended`.
   // Changing who is on a private session is Take PT bookings' (an Admin always
   // may); without it the list still reads, and the actions are gone.
-  const editable = isManual(data) && may("take_pt_bookings") && (state === "scheduled" || state === "ongoing");
+  const pastSeat = canAddPastMember(data);
+  const editable = isManual(data) && may("take_pt_bookings") && (state === "scheduled" || state === "ongoing" || pastSeat);
   const limit = seatLimit(data.session_type);
   const onIt = data.clients.map((c) => c.id);
 
@@ -92,7 +95,8 @@ export function PtSessionMembers({
   }
 
   const retypeControl =
-    role === "admin" && !upgrading ? (
+    // A session that has ended keeps its type.
+    role === "admin" && !upgrading && state !== "completed" ? (
       data.session_type === "2on1" ? (
         // Giving a session back by changing its type is refused from the start,
         // as a cancel is: offered only while Cancel session is.
@@ -182,7 +186,7 @@ export function PtSessionMembers({
         </div>
       )}
 
-      {!upgrading && canAddMember(data) && api && (
+      {!upgrading && (canAddMember(data) || pastSeat) && api && (
         <div className="mt-4">
           {adding ? (
             <AddSeatForm
@@ -193,7 +197,11 @@ export function PtSessionMembers({
               exclude={onIt}
               submitLabel="Add member"
               build={addMemberBody}
-              send={(body) => addSessionMember(api, timezone, role, data.id, body)}
+              send={async (body) => {
+                const past = await confirmPast("session", timezone, { startsAt: new Date(data.starts_at) });
+                if (!past) return false;
+                return addSessionMember(api, timezone, role, data.id, { ...body, ...past });
+              }}
               onDone={async () => {
                 setAdding(false);
                 await onChanged();
