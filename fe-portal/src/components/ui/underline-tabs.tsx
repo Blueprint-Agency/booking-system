@@ -1,5 +1,5 @@
 "use client";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 
 export interface UnderlineTabsProps<T extends string> {
@@ -10,9 +10,8 @@ export interface UnderlineTabsProps<T extends string> {
   tabs: {
     value: T;
     label: string;
+    /** How many it holds. Left out while that is not known, and when it could not be read: never 0 for either. */
     count?: number;
-    /** In place of a count, where the number is something to act on. */
-    badge?: ReactNode;
   }[];
   value: T;
   onChange: (value: T) => void;
@@ -26,8 +25,10 @@ export function tabPanelProps(id: string, value: string) {
 }
 
 /**
- * Tabs along the top of a card, each with a panel beneath (`tabPanelProps`).
- * `Tabs` is the pill switch that stands on its own. One Tab stop: the arrow keys, Home and End move
+ * The parts of a page, or the stages of its list (Pending, Scheduled; Active,
+ * Archived), where what can be done to a row changes with the stage. One row a
+ * page, each tab with a panel beneath (`tabPanelProps`); what only narrows one
+ * list is a `FilterSelect`. One Tab stop: the arrow keys, Home and End move
  * between them, as a screen reader user expects of a tab list.
  */
 export function UnderlineTabs<T extends string>({ label, id, tabs, value, onChange, onPage }: UnderlineTabsProps<T>) {
@@ -76,10 +77,7 @@ export function UnderlineTabs<T extends string>({ label, id, tabs, value, onChan
             )}
           >
             {t.label}
-            {t.badge}
-            {!!t.count && (
-              <span className="rounded-full bg-warm px-1.5 py-0.5 text-label font-medium tabular-nums text-muted">{t.count}</span>
-            )}
+            {t.count !== undefined && <span className="font-medium tabular-nums text-muted">{t.count}</span>}
           </button>
         );
       })}

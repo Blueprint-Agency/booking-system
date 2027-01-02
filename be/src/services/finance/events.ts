@@ -11,6 +11,7 @@
  */
 import type { ProcessedByView } from '../billing/sale-processor'
 import type { PaymentMethod } from './methods'
+import type { Share, StripeFee } from './paid-through'
 
 /**
  * Money in. Every one of these carries a List Price and an amount paid.
@@ -32,6 +33,11 @@ export type MoneyEventKind =
   | (typeof MONEY_IN_KINDS)[number]
   /** A Refund: the whole purchase back, carried as a negative `paidSgd`. */
   | 'refund'
+  /**
+   * What Stripe kept of a payment that went back before it bought anything. It
+   * has no sale to sit on, and was paid all the same.
+   */
+  | 'fee'
   /** Instructor Pay for one session — class, PT or workshop. */
   | 'instructor_pay'
   /** A Manual Entry: money owed an instructor that no session accounts for. */
@@ -58,12 +64,13 @@ export const MONEY_EVENT_TYPES = [
   'corporate',
   'merch',
   'refund',
+  'stripe_fee',
   'class',
   'pt_session',
   'manual',
 ] as const
 
-/** A list rather than a union so the route's filter enum is the same twelve. */
+/** A list rather than a union so the route's filter enum is the same. */
 export type MoneyEventType = (typeof MONEY_EVENT_TYPES)[number]
 
 const MONEY_IN: ReadonlySet<string> = new Set(MONEY_IN_KINDS)
@@ -136,6 +143,16 @@ export interface MoneyEvent {
    * out and on a Complimentary Package, which nobody paid.
    */
   methods?: readonly PaymentMethod[]
+
+  /**
+   * The same, by amount: how much of `paidSgd` each payment was, and whether it
+   * went through Stripe. Absent where no payment was found, which reads as not
+   * through Stripe and not recorded.
+   */
+  paidThrough?: readonly Share[]
+
+  /** What Stripe kept of it. Absent where nothing went through Stripe. */
+  stripeFee?: StripeFee
 
   /**
    * Who **Processed** the sale. A Refund's is the sale's it returned, so the

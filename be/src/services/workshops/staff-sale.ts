@@ -7,14 +7,14 @@
  * place a member may hold are `book.ts`'s, as a member's own purchase has them;
  * a paid one is delivered as a payment the studio took itself, and a gift is
  * booked as a free place is. What staff may do that a member may not: type a
- * price, book over a time clash once warned, and sell to a member under a
- * Booking ban.
+ * price, book over a time clash once warned, sell to a member under a Booking
+ * ban, and add a place on a workshop that has already ended, to record who came.
  */
 import { and, eq } from 'drizzle-orm'
 import { db } from '../../db'
 import { auditLog } from '../../db/schema/ledger'
 import { workshopTiers } from '../../db/schema/schedule'
-import { NotFoundError } from '../../shared/errors'
+import { BadRequestError, NotFoundError } from '../../shared/errors'
 import { toCents, toSgd } from '../../shared/money'
 import { linesTotalCents, saleLine } from '../billing/purchase-lines'
 import { openPurchase, purchaseById } from '../billing/purchases'
@@ -36,7 +36,6 @@ import { listActivePromotionsFor } from '../packages/promotions'
 import { receiptItem } from '../receipts/snapshot'
 import {
   assertWorkshopBookable,
-  assertWorkshopOnSale,
   bookingForPurchase,
   bookSettledPlace,
   holdPlace,
@@ -106,7 +105,8 @@ export function sellWorkshopPlaceByStaff(
       )
       .limit(1)
     if (!tier) throw new NotFoundError('workshop_tier_not_found')
-    await assertWorkshopOnSale(tenantId, workshop)
+    // Not `assertWorkshopOnSale`: an ended workshop is closed to members only.
+    if (workshop.lifecycle !== 'active') throw new BadRequestError('workshop_not_active')
     await assertWorkshopBookable(tenantId, input)
 
     const promos = (await listActivePromotionsFor(tenantId, 'workshop', [workshopId]))[workshopId] ?? []

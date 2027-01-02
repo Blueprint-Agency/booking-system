@@ -1,16 +1,16 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, Notice, RowAction, Segments, SelectMenu } from "@/components/ui";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import {
   instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
-import { todayIso, currentHourTime } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE, currentHourTime } from "@/lib/formatters";
+import { confirmPast } from "@/lib/past-time";
 import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { scheduleErrorMessage, type Slot } from "@/lib/schedule";
 import {
@@ -81,7 +81,7 @@ export function ScheduleFromCorporateRequestDialog({
         setRooms(rm);
       } catch {
         if (cancelled) return;
-        setCatalogError("Failed to load instructors / rooms.");
+        setCatalogError("Couldn’t load the instructors and rooms.");
       }
     })();
     return () => {
@@ -119,7 +119,7 @@ export function ScheduleFromCorporateRequestDialog({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!api) return;
+    if (!api || submitting) return;
     if (!mainInstructorId || !locationReady) return;
     if (!date || !startTime || !endTime) return;
 
@@ -130,7 +130,14 @@ export function ScheduleFromCorporateRequestDialog({
       return;
     }
 
+    // The backend takes a past corporate session as it stands, so the yes only
+    // sends it.
+    // Busy while the question is up, so a second press sends nothing.
     setSubmitting(true);
+    if (!(await confirmPast("session", timezone, times))) {
+      setSubmitting(false);
+      return;
+    }
     setSubmitError(null);
     try {
       await api.post(
@@ -166,16 +173,11 @@ export function ScheduleFromCorporateRequestDialog({
       busy={submitting}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
-        <div className="break-words rounded-md bg-paper p-3 text-xs text-muted">
-          <span className="font-medium text-ink">{request.client.name}</span>{" "}
-          · {request.package.name}
-        </div>
+        <p className="break-words text-sm text-muted">
+          <span className="font-medium text-ink">{request.client.name}</span>, {request.package.name}
+        </p>
 
-        {catalogError && (
-          <div className="rounded-md border border-error/30 bg-error/5 p-3 text-xs text-error">
-            {catalogError}
-          </div>
-        )}
+        {catalogError && <Notice tone="red">{catalogError}</Notice>}
 
         {/* One column on a phone: two leave the instructor select too narrow
             to read a name. */}
@@ -184,7 +186,8 @@ export function ScheduleFromCorporateRequestDialog({
             <Label>Date</Label>
             <Input
               type="date"
-              min={todayIso(timezone)}
+              min={EARLIEST_DATE}
+              max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />
@@ -222,28 +225,15 @@ export function ScheduleFromCorporateRequestDialog({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Label>Location</Label>
-            <div className="inline-flex rounded-md border border-border bg-paper p-0.5 text-xs font-medium">
-              <button
-                type="button"
-                onClick={() => setLocationMode("studio")}
-                className={cn(
-                  "h-8 rounded-sm px-3 transition-colors md:h-7",
-                  !isCustomLocation ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
-                )}
-              >
-                Studio
-              </button>
-              <button
-                type="button"
-                onClick={() => setLocationMode("custom")}
-                className={cn(
-                  "h-8 rounded-sm px-3 transition-colors md:h-7",
-                  isCustomLocation ? "bg-card text-ink shadow-soft" : "text-muted hover:text-ink",
-                )}
-              >
-                Custom venue
-              </button>
-            </div>
+            <Segments
+              label="Location"
+              value={locationMode}
+              onChange={setLocationMode}
+              options={[
+                { value: "studio", label: "Studio" },
+                { value: "custom", label: "Custom venue" },
+              ]}
+            />
           </div>
 
           {isCustomLocation ? (
@@ -278,43 +268,33 @@ export function ScheduleFromCorporateRequestDialog({
 
         <div className="space-y-1.5">
           <Label>Supporting instructors</Label>
-          {/* Far enough apart on a touch screen that one × never answers for the next. */}
-          <div className="flex flex-wrap items-center gap-2 pointer-coarse:gap-4">
-            {supportingInstructorIds.map((sid) => {
-              const name =
-                instructors.find((i) => i.id === sid)?.name ?? "Unknown";
-              return (
-                <span
-                  key={sid}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-ink"
-                >
-                  {name}
-                  <button
-                    type="button"
-                    data-compact
-                    onClick={() =>
-                      setSupportingInstructorIds((prev) =>
-                        prev.filter((x) => x !== sid),
-                      )
-                    }
-                    className="tap-area -my-1 -mr-1.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-muted hover:text-ink"
-                    aria-label={`Remove ${name}`}
-                  >
-                    ×
-                  </button>
-                </span>
-              );
-            })}
+          {supportingInstructorIds.length > 0 && (
+            <ul className="divide-y divide-border rounded-md border border-border text-sm">
+              {supportingInstructorIds.map((sid) => {
+                const name = instructors.find((i) => i.id === sid)?.name ?? "Unknown";
+                return (
+                  <li key={sid} className="flex items-center justify-between gap-3 py-0.5 pl-3">
+                    <span className="min-w-0 break-words text-ink">{name}</span>
+                    <RowAction
+                      danger
+                      onClick={() => setSupportingInstructorIds((prev) => prev.filter((x) => x !== sid))}
+                      aria-label={`Remove ${name}`}
+                    >
+                      Remove
+                    </RowAction>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
             {availableForSupporting.length > 0 && (
               <SelectMenu
                 ariaLabel="Add supporting instructor"
                 value=""
                 onChange={(v) => setSupportingInstructorIds((prev) => [...prev, v])}
                 className="w-auto"
-                size="sm"
-                placeholder={
-                  supportingInstructorIds.length === 0 ? "+ Add supporting instructor" : "+ Add another"
-                }
+                placeholder="Add supporting instructor"
                 options={availableForSupporting.map((i) => instructorOption(i, onLeave, startTime))}
               />
             )}
@@ -327,11 +307,7 @@ export function ScheduleFromCorporateRequestDialog({
           </div>
         </div>
 
-        {submitError && (
-          <div className="rounded-md border border-error/30 bg-error/5 p-3 text-xs text-error">
-            {submitError}
-          </div>
-        )}
+        {submitError && <Notice tone="red">{submitError}</Notice>}
 
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={submitting}>

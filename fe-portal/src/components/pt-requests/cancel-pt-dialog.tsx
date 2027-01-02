@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Label, Textarea } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Label, Notice, Textarea } from "@/components/ui";
 import { ptNoteOrNull } from "@/lib/pt-requests";
 
 /**
@@ -44,6 +44,7 @@ export function CancelPtDialog({
 
   async function handleConfirm(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -77,9 +78,9 @@ export function CancelPtDialog({
         />
         <p className="text-xs text-muted">The member sees this on their booking.</p>
         {error && (
-          <p role="alert" className="pt-2 text-sm text-error">
+          <Notice tone="red" className="mt-3">
             {error}
-          </p>
+          </Notice>
         )}
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>

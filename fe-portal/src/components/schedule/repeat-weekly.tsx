@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
-import { CalendarSearch, Loader2 } from "lucide-react";
-import { Button, Input, Label } from "@/components/ui";
+import { Loader2 } from "lucide-react";
+import { Button, Input, Label, Switch } from "@/components/ui";
 import { SeriesPreviewList, blockingDates } from "@/components/schedule/series-preview";
 import { ApiError, type Api } from "@/lib/api";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
@@ -32,22 +32,7 @@ export function RepeatWeeklySwitch({
 }) {
   return (
     <label className="inline-flex min-h-9 cursor-pointer items-center gap-2.5 text-sm font-medium text-ink">
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        onClick={() => onChange(!checked)}
-        // The before: box widens the hit area to thumb size without growing the switch.
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors before:absolute before:-inset-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-          checked ? "bg-accent" : "bg-border"
-        }`}
-      >
-        <span
-          className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-            checked ? "translate-x-5" : "translate-x-0.5"
-          }`}
-        />
-      </button>
+      <Switch checked={checked} onChange={onChange} />
       Repeat weekly
     </label>
   );
@@ -189,18 +174,14 @@ export function useSeriesDates(
 export function SeriesDatesSection({ dates }: { dates: SeriesDates }) {
   const { current, stale, skipped, toggle, blocking, busy, runPreview } = dates;
   return (
-    <section className="rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
+    <section className="rounded-xl border border-border bg-card p-4 sm:p-5">
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-ink">Dates</h2>
           <p className="text-xs text-muted">Untick a date to skip it.</p>
         </div>
         <Button type="button" variant="secondary" onClick={() => void runPreview()} disabled={busy !== null}>
-          {busy === "preview" ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <CalendarSearch className="h-4 w-4" />
-          )}
+          {busy === "preview" && <Loader2 className="h-4 w-4 animate-spin" />}
           {current ? "Preview again" : "Preview dates"}
         </Button>
       </div>

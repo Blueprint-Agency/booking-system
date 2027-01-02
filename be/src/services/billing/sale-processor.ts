@@ -1,6 +1,6 @@
 /**
- * Who **Processed** a sale (be/CONTEXT.md § Money): the customer it was sold to,
- * or a staff member. Finance shows, filters and exports it, the customer's page
+ * Who **Sold** a sale (be/CONTEXT.md § Money), `processed_by` in code and
+ * columns: the customer it was sold to, or a staff member. Finance shows, filters and exports it, the customer's page
  * shows it, and both change it through `setSaleProcessor`.
  *
  * What staff chose is stored, and always wins. Where nobody chose, a sale the
@@ -9,9 +9,9 @@
  * imported) as Not set.
  *
  * It is not who typed the sale in: that is the staff sale's own audit entry,
- * which `saleDetails` reads as "Added by".
+ * which the export has under Recorded by.
  */
-import { and, asc, eq, getTableName, inArray, isNull, ne, sql, type AnyColumn, type SQL } from 'drizzle-orm'
+import { and, asc, eq, getTableName, inArray, isNull, like, ne, sql, type AnyColumn, type SQL } from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 import { db } from '../../db'
 import { anyOf } from '../../db/any-of'
@@ -19,10 +19,11 @@ import type { TableName } from '../../db/table-names'
 import { bookings } from '../../db/schema/bookings'
 import { merchOrders } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
-import { auditLog, purchases, stripePayments } from '../../db/schema/ledger'
+import { auditLog, manualAdjustments, purchases, stripePayments } from '../../db/schema/ledger'
 import { clientPackages } from '../../db/schema/packages'
 import { paynowPayments } from '../../db/schema/paynow'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
+import { ADD_ON_ATTACHED_REASON } from '../packages/add-on-sale'
 
 /** The customer, where a staff member's id would say anyone else. */
 export const CUSTOMER = 'customer'
@@ -157,7 +158,7 @@ export async function chosenProcessor(
 ): Promise<ProcessorColumns> {
   if (!chosen) {
     throw new BadRequestError('processed_by_required', {
-      message: 'Choose who processed this sale. If the form does not ask, reload the page and try again.',
+      message: 'Choose who sold this. If the form does not ask, reload the page and try again.',
     })
   }
   if (chosen === CUSTOMER) return { processedBy: 'customer', processedByStaffId: null }
@@ -175,7 +176,7 @@ export async function chosenProcessor(
     .limit(1)
   if (!staff) {
     throw new BadRequestError('processed_by_invalid', {
-      message: 'A sale is processed by its customer or by someone on your staff. Reload the page and choose again.',
+      message: 'Sold by must be the customer or someone on your staff. Reload the page and choose again.',
     })
   }
   return { processedBy: 'staff', processedByStaffId: staff.id }
@@ -269,12 +270,15 @@ export const orderStaffSale = and(eq(purchases.tenantId, merchOrders.tenantId), 
 export const orderPurchaseId = sql<string | null>`coalesce(${purchases.id}, ${stripePayments.purchaseId})`
 
 /** The audit entries a Staff Sale leaves, each naming its Purchase. */
-const STAFF_SALE_ACTIONS = ['package_added', 'workshop_place_added', 'merch_sold', 'add_on_sold']
+export const STAFF_SALE_ACTIONS = ['package_added', 'workshop_place_added', 'merch_sold', 'add_on_sold']
 
 export interface SaleDetails {
   /** Who typed a Staff Sale in. Null for any other sale, and for one from before that was recorded. */
   addedBy: string | null
-  /** Who confirmed the money of a sale paid by PayNow in the app. */
+  /**
+   * Who confirmed the money of a sale paid by PayNow to the studio: whoever confirmed it, paid in the
+   * app, and whoever recorded the sale, paid at the desk. Null where nobody is known, and on any other sale.
+   */
   paynowConfirmedBy: string | null
 }
 
@@ -306,7 +310,69 @@ export async function saleDetails(tenantId: string, asked: SaleRef): Promise<Sal
       ),
     )
     .limit(1)
-  return { addedBy: added?.name ?? null, paynowConfirmedBy: confirmed?.name ?? null }
+  const confirmer = confirmed?.name ?? (await confirmerOnRecord(tenantId, sale.id))
+  const recorder = (await paidByPaynowAtTheDesk(tenantId, sale.id)) ? (added?.name ?? (await addOnRecorders(tenantId, [sale.id])).get(sale.id)) : null
+  const names = new Set([confirmer, recorder].filter(name => name != null))
+  return { addedBy: added?.name ?? null, paynowConfirmedBy: [...names].join(', ') || null }
+}
+
+/** Who confirmed a sale whose confirmation was undone since: that moved its PayNow Payment to another Purchase, and the audit log still names them. */
+async function confirmerOnRecord(tenantId: string, purchaseId: string): Promise<string | undefined> {
+  const [entry] = await db
+    .select({ name: staffUsers.name })
+    .from(auditLog)
+    .innerJoin(staffUsers, and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, auditLog.actorStaffId)))
+    .where(
+      and(
+        eq(auditLog.tenantId, tenantId),
+        eq(auditLog.action, 'paynow_payment_confirmed'),
+        sql`${auditLog.payload}->>'purchaseId' = ${purchaseId}`,
+      ),
+    )
+    .limit(1)
+  return entry?.name
+}
+
+/** Whether staff recorded any of a sale's payments as PayNow they had taken. Given back since, it was taken first. */
+async function paidByPaynowAtTheDesk(tenantId: string, purchaseId: string): Promise<boolean> {
+  const [payment] = await db
+    .select({ id: stripePayments.id })
+    .from(stripePayments)
+    .where(
+      and(
+        eq(stripePayments.tenantId, tenantId),
+        eq(stripePayments.purchaseId, purchaseId),
+        eq(stripePayments.provider, 'manual'),
+        eq(stripePayments.method, 'paynow'),
+        inArray(stripePayments.status, ['succeeded', 'refunded']),
+      ),
+    )
+    .limit(1)
+  return payment !== undefined
+}
+
+/**
+ * Who recorded each Add-On staff sold before that left an audit entry of its own,
+ * by Purchase, read for all of them at once: the plan's history names them, written in the sale's own transaction and so at
+ * the same instant.
+ */
+export async function addOnRecorders(tenantId: string, purchaseIds: readonly string[]): Promise<Map<string, string>> {
+  if (purchaseIds.length === 0) return new Map()
+  const rows = await db
+    .select({ id: purchases.id, name: staffUsers.name })
+    .from(purchases)
+    .innerJoin(
+      manualAdjustments,
+      and(
+        eq(manualAdjustments.tenantId, tenantId),
+        sql`${manualAdjustments.clientPackageId}::text = ${purchases.metadata}->>'client_package_id'`,
+        eq(manualAdjustments.createdAt, purchases.createdAt),
+        like(manualAdjustments.reason, `${ADD_ON_ATTACHED_REASON}%`),
+      ),
+    )
+    .innerJoin(staffUsers, and(eq(staffUsers.tenantId, tenantId), eq(staffUsers.id, manualAdjustments.actedByStaffId)))
+    .where(and(eq(purchases.tenantId, tenantId), anyOf(purchases.id, purchaseIds), eq(purchases.kind, 'cross_location_add_on')))
+  return new Map(rows.map(r => [r.id, r.name]))
 }
 
 export interface ProcessorChoice {

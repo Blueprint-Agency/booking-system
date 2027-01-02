@@ -1,374 +1,252 @@
 "use client";
 
 /**
- * Finance's first tab: what the period earned, as a statement each line of which
- * opens on the rows behind it; what is waiting on an admin; and what sold.
+ * Finance's first tab: the period as a statement, Revenue less Expenses, each
+ * line of which opens the rows behind it, and the money that is not in it yet.
  *
  * It reads the period and the Entity and nothing else, and adds nothing up:
  * every figure arrives computed from one backend read
- * (be/src/services/finance/overview.ts), over the same rows the other tabs list.
+ * (be/src/services/finance/overview.ts), over the same rows Report lists.
  */
 import { useId, useState } from "react";
-import Link from "next/link";
-import { ArrowDownRight, ArrowUpRight, ChevronDown, ChevronRight, Minus } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { LoadFailure } from "@/components/ui";
+import { Link } from "@/components/ui/link";
 import type { ReadState } from "@/lib/failed-read";
-import {
-  SALE_CATEGORY_LABEL,
-  type ClassPopularity,
-  type FinanceAttention,
-  type FinanceOverview,
-  type LedgerSide,
-} from "@/lib/finance";
-import { plural, refundsLine, signedSgd } from "@/lib/finance-view";
-import { formatSgd } from "@/lib/formatters";
+import { METHOD_CATEGORY_LABEL, SALE_CATEGORY_LABEL, type FinanceAttention, type FinanceOverview } from "@/lib/finance";
+import { NEEDS_AMOUNT, type ReportFilter } from "@/lib/finance-report";
+import { plural, signedSgd } from "@/lib/finance-view";
 import { cn } from "@/lib/utils";
 import { ticketHref } from "@/lib/workshop-places";
 
-export const CARD = "min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-soft";
+export const CARD = "min-w-0 rounded-xl border border-border bg-card";
+const SECTION = cn(CARD, "px-4 pb-2 pt-4 md:px-6 md:pb-3 md:pt-5");
 const TITLE = "text-base font-semibold text-ink";
-const ACTION =
-  "inline-flex min-h-9 pointer-coarse:min-h-tap shrink-0 items-center gap-1 rounded-md text-sm font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+
+/** What the figures leave out. Stripe's fees are in them. */
+const NOT_RECORDED_COSTS = "Profit is before rent, salaries and other costs not recorded here.";
+
+type Open = (filter: Partial<ReportFilter>) => void;
 
 export function Summary({
   overview,
   attention,
   onRetryAttention,
-  entityName,
-  onOpenSide,
-  onSetPay,
+  onOpen,
 }: {
   overview: FinanceOverview;
   attention: ReadState<FinanceAttention>;
   onRetryAttention: () => void;
-  /** The Entity the figures are narrowed to ("No entity" included); null for the whole studio. */
-  entityName: string | null;
-  /** Opens the rows behind a line of the statement. */
-  onOpenSide: (side: LedgerSide) => void;
-  /** Opens Instructor pay on the sessions with no amount. */
-  onSetPay: () => void;
+  /** Opens Report on the rows behind a line. */
+  onOpen: Open;
 }) {
   return (
     <div className="@container space-y-5">
-      <div className="grid grid-cols-1 items-start gap-5 @[760px]:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        <Statement overview={overview} onOpenSide={onOpenSide} />
-        <div className="space-y-5">
-          <NeedsAttention
-            unpriced={overview.unpriced_count}
-            attention={attention}
-            onRetry={onRetryAttention}
-            onSetPay={onSetPay}
-          />
-          <WhatSold overview={overview} />
+      <div>
+        <dl className={cn(CARD, "grid grid-cols-1 @[560px]:grid-cols-3")}>
+          <Headline label="Revenue" sgd={overview.revenue_sgd} />
+          <Headline label="Expenses" sgd={overview.expenses_sgd} />
+          <Headline label="Profit" sgd={overview.profit_sgd} />
+        </dl>
+        <p className="mt-2.5 text-xs text-muted">{NOT_RECORDED_COSTS}</p>
+      </div>
+      <div className="grid grid-cols-1 items-start gap-5 @[760px]:grid-cols-2">
+        <Revenue overview={overview} onOpen={onOpen} />
+        <div className="min-w-0 space-y-5">
+          <Expenses overview={overview} onOpen={onOpen} />
+          <section className={SECTION} aria-label="Profit">
+            <h2 className={TITLE}>Profit</h2>
+            <Line label="Revenue" sgd={overview.revenue_sgd} />
+            <Line label="Less expenses" sgd={0 - overview.expenses_sgd} />
+            <Total label="Profit" sgd={overview.profit_sgd} />
+            <p className="pb-2 text-xs text-muted">{NOT_RECORDED_COSTS}</p>
+          </section>
+          <NotCounted attention={attention} onRetry={onRetryAttention} />
         </div>
       </div>
-      <StudioActivity overview={overview} entityName={entityName} />
     </div>
   );
 }
 
-/* -------------------------------- Statement -------------------------------- */
-
-function Statement({ overview, onOpenSide }: { overview: FinanceOverview; onOpenSide: (side: LedgerSide) => void }) {
-  const { totals, unpriced_count: unpriced, sales_count: sales } = overview;
-  // Each deduction as it moves Net. Pay is below zero when a period's deductions
-  // outweigh it, and Refunds when more came back than went: both add to Net.
-  const lines: { side: LedgerSide; label: string; hint?: string; amount: number }[] = [
-    {
-      side: "sales",
-      label: "Sales at list price",
-      hint: sales === undefined ? "Before discounts" : plural(sales, "sale"),
-      amount: totals.gross_sgd,
-    },
-    { side: "discounted", label: "Discounts", amount: -totals.discounts_sgd },
-    { side: "refunds", label: "Refunds", ...refundsLine(totals.refunds_sgd) },
-    { side: "pay", label: "Instructor pay", amount: -totals.instructor_pay_sgd },
-  ];
+function Headline({ label, sgd }: { label: string; sgd: number }) {
   return (
-    <section className={CARD} aria-label="Net">
-      <div className="p-5">
-        <h2 className={TITLE}>Net</h2>
-        <p className="mt-1 break-words text-title font-semibold tabular-nums text-ink">{signedSgd(totals.net_sgd)}</p>
-        <p className={cn("mt-1 text-sm", unpriced > 0 ? "text-warning-ink" : "text-muted")}>
-          {unpriced > 0
-            ? `Not final: ${plural(unpriced, "session")} still ${unpriced === 1 ? "needs" : "need"} a pay amount`
-            : "Every session has a pay amount"}
-        </p>
-      </div>
-      <ul>
-        {lines.map((l) => (
-          <li key={l.side} className="border-t border-border">
-            <button
-              type="button"
-              onClick={() => onOpenSide(l.side)}
-              className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm text-ink">{l.label}</span>
-                {l.hint && <span className="block text-sm text-muted">{l.hint}</span>}
-              </span>
-              <span className="shrink-0 text-base font-semibold tabular-nums text-ink">
-                {/* A deduction of nothing is not a debt of nothing. */}
-                {signedSgd(l.amount === 0 ? 0 : l.amount)}
-              </span>
-              <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-muted" />
-            </button>
-          </li>
+    // On a phone, one under another: three side by side would break a figure in two.
+    <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 border-border px-4 py-2.5 not-first:border-t @[560px]:block @[560px]:px-6 @[560px]:py-5 @[560px]:not-first:border-l @[560px]:not-first:border-t-0">
+      <dt className="text-sm font-medium text-muted">{label}</dt>
+      <dd className="text-title font-semibold tabular-nums text-ink @[560px]:mt-0.5">{signedSgd(sgd)}</dd>
+    </div>
+  );
+}
+
+/* ---------------------------------- Lines ---------------------------------- */
+
+/** One line of the statement. With `onOpen` or `href`, the way to the rows behind it. */
+function Line({ label, sgd, onOpen, href, part }: { label: string; sgd: number; onOpen?: () => void; href?: string; part?: boolean }) {
+  const words = (
+    <>
+      <span className={cn("min-w-0 break-words", (onOpen || href) && "group-hover:text-accent group-hover:underline")}>{label}</span>
+      <span className={cn("shrink-0 tabular-nums", sgd < 0 && "text-error")}>{signedSgd(sgd === 0 ? 0 : sgd)}</span>
+    </>
+  );
+  const line = cn("group flex w-full items-baseline justify-between gap-4 rounded-sm py-2.5 text-left text-sm md:py-2", part ? "pl-4 text-muted" : "text-ink", FOCUS);
+  if (href) return <Link href={href} className={line}>{words}</Link>;
+  return onOpen ? (
+    <button type="button" onClick={onOpen} className={line}>
+      {words}
+    </button>
+  ) : (
+    <div className={line}>{words}</div>
+  );
+}
+
+function Total({ label, sgd }: { label: string; sgd: number }) {
+  return (
+    <div className="mt-1.5 flex items-baseline justify-between gap-4 border-t border-border py-3 text-sm font-semibold text-ink">
+      <span>{label}</span>
+      <span className={cn("shrink-0 tabular-nums", sgd < 0 && "text-error")}>{signedSgd(sgd)}</span>
+    </div>
+  );
+}
+
+const Group = ({ children }: { children: string }) => <h3 className="mb-0.5 mt-4 text-xs font-medium text-muted">{children}</h3>;
+
+function Revenue({ overview, onOpen }: { overview: FinanceOverview; onOpen: Open }) {
+  const { totals, revenue_by_payment: paid } = overview;
+  return (
+    <section className={SECTION} aria-label="Revenue">
+      <h2 className={TITLE}>Revenue</h2>
+      <Group>By what was sold</Group>
+      {overview.sales_by_category
+        .filter((c) => c.count > 0)
+        .map((c) => (
+          <Line
+            key={c.category}
+            label={SALE_CATEGORY_LABEL[c.category]}
+            sgd={c.gross_sgd}
+            onOpen={() => onOpen({ show: "sales", type: `category:${c.category}` })}
+          />
         ))}
-      </ul>
+      <Line label="Discounts" sgd={0 - totals.discounts_sgd} onOpen={() => onOpen({ show: "discounted" })} />
+      <Line label="Refunds" sgd={0 - totals.refunds_sgd} onOpen={() => onOpen({ show: "refunds" })} />
+      <Total label="Total" sgd={overview.revenue_sgd} />
+      <Group>By how it was paid</Group>
+      <Line label="Through Stripe" sgd={paid.stripe_sgd} onOpen={() => onOpen({ paid: "stripe" })} />
+      <Line label="Not through Stripe" sgd={paid.not_stripe_sgd} onOpen={() => onOpen({ paid: "not_stripe" })} />
+      {paid.not_stripe.map((m) => (
+        <Line
+          key={m.method ?? "none"}
+          part
+          label={m.method ? METHOD_CATEGORY_LABEL[m.method] : "Not recorded"}
+          sgd={m.amount_sgd}
+          onOpen={() => onOpen({ paid: m.method ? `not_stripe:${m.method}` : "not_recorded" })}
+        />
+      ))}
+      <Total label="Total" sgd={overview.revenue_sgd} />
     </section>
   );
 }
 
-/* ---------------------------- Needs your attention -------------------------- */
-
-function NeedsAttention({
-  unpriced,
-  attention,
-  onRetry,
-  onSetPay,
-}: {
-  unpriced: number;
-  attention: ReadState<FinanceAttention>;
-  onRetry: () => void;
-  onSetPay: () => void;
-}) {
-  const found = attention.status === "loaded" ? attention.data : null;
-  const items: React.ReactNode[] = [];
-  if (unpriced > 0) {
-    items.push(
-      <Todo
-        key="pay"
-        title={`${plural(unpriced, "session")} ${unpriced === 1 ? "has" : "have"} no pay amount`}
-        detail="Left out of Net until you set one"
-        action={
-          <button type="button" onClick={onSetPay} className={ACTION}>
-            Set pay
+function Expenses({ overview, onOpen }: { overview: FinanceOverview; onOpen: Open }) {
+  const { unpriced_count: unset, stripe_fees_missing: noFee } = overview;
+  return (
+    <section className={SECTION} aria-label="Expenses">
+      <h2 className={TITLE}>Expenses</h2>
+      <Line label="Instructor pay" sgd={overview.instructor_pay_sgd} onOpen={() => onOpen({ show: "pay" })} />
+      {overview.by_instructor.map((i) => (
+        <Line
+          key={i.instructor_id}
+          part
+          label={i.instructor_name}
+          sgd={i.total_sgd}
+          onOpen={() => onOpen({ show: "pay", by: i.instructor_id })}
+        />
+      ))}
+      <Line label="Stripe fees" sgd={overview.stripe_fees_sgd} onOpen={() => onOpen({ paid: "stripe" })} />
+      <Total label="Total" sgd={overview.expenses_sgd} />
+      {unset > 0 && (
+        <NotIncluded words={`${needsAmount(unset)}, so not included.`}>
+          <button type="button" onClick={() => onOpen({ show: NEEDS_AMOUNT })} className={cn("shrink-0 font-semibold underline underline-offset-2", FOCUS)}>
+            Add
           </button>
-        }
-      />,
-    );
-  }
-  if (found && found.paynow.count > 0) {
-    items.push(
-      <Todo
-        key="paynow"
-        title={`${plural(found.paynow.count, "PayNow payment")} to confirm`}
-        detail={`${formatSgd(found.paynow.amount_sgd)} customers say they have sent`}
-        action={<Review href="/admin/paynow" what="PayNow payments" />}
-      />,
-    );
-  }
-  if (found && found.cancelled_workshops.count > 0) items.push(<CancelledWorkshops key="workshops" held={found.cancelled_workshops} />);
-  if (found && found.part_payments.count > 0) {
-    items.push(
-      <Todo
-        key="part"
-        title={`${formatSgd(found.part_payments.held_sgd)} held on ${plural(found.part_payments.count, "part payment")}`}
-        detail="Not in Net until the rest is paid"
-        action={<Review href="/admin/purchases" what="partial payments" />}
-      />,
-    );
-  }
-  if (items.length === 0 && attention.status !== "failed") return null;
-  return (
-    <section className={CARD}>
-      <h2 className={cn(TITLE, "p-5 pb-3.5")}>Needs your attention</h2>
-      <ul>{items}</ul>
-      {attention.status === "failed" && (
-        <LoadFailure what="the payments waiting on you" onRetry={onRetry} className="border-t border-border py-4" />
+        </NotIncluded>
       )}
+      {noFee > 0 && <NotIncluded words={`${plural(noFee, "payment")} ${noFee === 1 ? "has" : "have"} no Stripe fee recorded, so not included.`} />}
     </section>
   );
 }
 
-function Todo({ title, detail, action, children }: { title: string; detail: string; action: React.ReactNode; children?: React.ReactNode }) {
-  return (
-    <li className="border-t border-border px-5 py-3">
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-ink">{title}</p>
-          <p className="text-sm text-muted">{detail}</p>
-        </div>
-        {action}
-      </div>
-      {children}
-    </li>
-  );
-}
+export const needsAmount = (n: number) => `${plural(n, "session")} ${n === 1 ? "needs" : "need"} an amount`;
 
-const Review = ({ href, what }: { href: string; what: string }) => (
-  <Link href={href} aria-label={`Review ${what}`} className={ACTION}>
-    Review
-  </Link>
+const NotIncluded = ({ words, children }: { words: string; children?: React.ReactNode }) => (
+  <p className="mb-2 flex items-center justify-between gap-4 rounded-lg bg-warning/15 px-3.5 py-2.5 text-sm font-medium text-warning-ink">
+    <span>{words}</span>
+    {children}
+  </p>
 );
 
-/** A cancelled workshop's tickets are refunded one member at a time, on each one's own page. */
+/* ------------------------------ Not counted yet ----------------------------- */
+
+/** As of now and for the whole studio, whatever the period: money on its way in, and money that should go back. */
+function NotCounted({ attention, onRetry }: { attention: ReadState<FinanceAttention>; onRetry: () => void }) {
+  if (attention.status === "failed") {
+    return (
+      <div className={CARD}>
+        <LoadFailure what="the payments waiting on you" onRetry={onRetry} />
+      </div>
+    );
+  }
+  if (attention.status !== "loaded") return null;
+  const { paynow, part_payments: part, cancelled_workshops: held } = attention.data;
+  return (
+    <>
+      {(paynow.count > 0 || part.count > 0) && (
+        <section className={SECTION} aria-label="Not counted yet">
+          <h2 className={TITLE}>Not counted yet</h2>
+          {paynow.count > 0 && <Line label={`PayNow to confirm (${paynow.count})`} sgd={paynow.amount_sgd} href="/admin/paynow" />}
+          {part.count > 0 && <Line label={`Partial payments held (${part.count})`} sgd={part.held_sgd} href="/admin/purchases" />}
+        </section>
+      )}
+      {held.count > 0 && <CancelledWorkshops held={held} />}
+    </>
+  );
+}
+
+/** A cancelled workshop's tickets are refunded one customer at a time, on each one's own page. */
 function CancelledWorkshops({ held }: { held: FinanceAttention["cancelled_workshops"] }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const places = held.workshops.flatMap((w) => w.places);
-  const byHand = places.every((p) => p.by_hand) ? ", to give back by hand" : "";
   return (
-    <Todo
-      title={`${plural(held.count, "cancelled workshop")} still ${held.count === 1 ? "holds" : "hold"} ticket money`}
-      detail={`${formatSgd(held.amount_sgd)} from ${plural(held.customer_count, "customer")}, not refunded${byHand}`}
-      action={
-        places.length === 1 ? (
-          <Review href={ticketHref(places[0]!)} what={`the ticket ${places[0]!.client_name} paid for`} />
-        ) : (
-          <button type="button" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((o) => !o)} className={ACTION}>
-            {open ? "Hide" : "Review"}
-            <ChevronDown aria-hidden className={cn("h-3.5 w-3.5 transition-transform motion-reduce:transition-none", open && "rotate-180")} />
-          </button>
-        )
-      }
-    >
-      <div id={listId} hidden={!open} className="mt-2 space-y-3 rounded-lg bg-paper px-4 py-3">
+    <section className={SECTION} aria-label="Cancelled workshops to refund">
+      <h2 className={TITLE}>Cancelled workshops to refund</h2>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => setOpen((o) => !o)}
+        className={cn("group flex w-full items-baseline justify-between gap-4 rounded-sm py-2.5 text-left text-sm text-ink md:py-2", FOCUS)}
+      >
+        <span className="min-w-0 break-words group-hover:text-accent group-hover:underline">
+          {plural(held.count, "workshop")}, {plural(held.customer_count, "customer")} not refunded
+          <ChevronDown aria-hidden className={cn("ml-1 inline h-4 w-4 text-muted transition-transform motion-reduce:transition-none", open && "rotate-180")} />
+        </span>
+        <span className="shrink-0 tabular-nums">{signedSgd(held.amount_sgd)}</span>
+      </button>
+      <div id={listId} hidden={!open} className="pb-2">
         {held.workshops.map((w) => (
           <div key={w.workshop_id}>
-            <p className="break-words text-sm font-medium text-ink">{w.workshop_name}</p>
-            <ul>
-              {w.places.map((p) => (
-                <li key={p.purchase_id ?? p.booking_id} className="flex items-center justify-between gap-3 text-sm">
-                  <Link href={ticketHref(p)} className={cn(ACTION, "min-w-0 shrink break-words")}>
-                    {p.client_name}
-                  </Link>
-                  <span className="shrink-0 tabular-nums text-muted">
-                    {formatSgd(p.amount_sgd)}
-                    {p.by_hand && " · give back by hand"}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <h3 className="mt-2 break-words text-xs font-medium text-muted">{w.workshop_name}</h3>
+            {w.places.map((p) => (
+              <Line
+                key={p.purchase_id ?? p.booking_id}
+                label={p.by_hand ? `${p.client_name}, give back by hand` : p.client_name}
+                sgd={p.amount_sgd}
+                href={ticketHref(p)}
+              />
+            ))}
           </div>
         ))}
       </div>
-    </Todo>
-  );
-}
-
-/* --------------------------------- What sold -------------------------------- */
-
-function WhatSold({ overview }: { overview: FinanceOverview }) {
-  const sold = overview.sales_by_category.filter((c) => c.count > 0).sort((a, b) => b.collected_sgd - a.collected_sgd);
-  return (
-    <section className={cn(CARD, "p-5")}>
-      <h2 className={TITLE}>What sold</h2>
-      <p className="mb-4 text-sm text-muted">After discounts, before refunds</p>
-      {sold.length === 0 ? (
-        <p className="text-sm text-muted">Nothing sold in this period.</p>
-      ) : (
-        <Bars
-          rows={sold.map((c) => ({
-            key: c.category,
-            name: SALE_CATEGORY_LABEL[c.category],
-            detail: `${plural(c.count, "sale")}${c.gross_sgd === c.collected_sgd ? "" : `, ${formatSgd(c.gross_sgd)} at list price`}`,
-            amount: c.collected_sgd,
-            value: formatSgd(c.collected_sgd),
-          }))}
-        />
-      )}
     </section>
-  );
-}
-
-/** Name and figure on one line with the bar beneath, so nobody has to trace across the card to match them. */
-function Bars({ rows }: { rows: { key: string; name: string; detail?: React.ReactNode; amount: number; value: string }[] }) {
-  const most = Math.max(...rows.map((r) => r.amount), 0);
-  return (
-    <ul className="space-y-3.5">
-      {rows.map((r) => (
-        <li key={r.key}>
-          <div className="flex items-baseline justify-between gap-3 text-sm">
-            <span className="min-w-0 break-words text-ink">
-              {r.name} {r.detail && <span className="text-muted">{r.detail}</span>}
-            </span>
-            <span className="shrink-0 font-semibold tabular-nums text-ink">{r.value}</span>
-          </div>
-          <div aria-hidden className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-warm">
-            <div
-              className="h-full rounded-full bg-accent"
-              style={{ width: most > 0 ? `${(Math.max(r.amount, 0) / most) * 100}%` : "0%" }}
-            />
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/* ------------------------------ Studio activity ----------------------------- */
-
-/** Classes the list shows before it is asked for the rest. */
-const MOST_CLASSES = 6;
-
-/** People, not money: kept on the page, out of the way of the figures. */
-function StudioActivity({ overview, entityName }: { overview: FinanceOverview; entityName: string | null }) {
-  const [all, setAll] = useState(false);
-  const { members, classes } = overview;
-  return (
-    <section aria-label="Studio activity" className="border-t border-border pt-5">
-      <h2 className="text-sm font-semibold text-muted">Studio activity</h2>
-      <div className="mt-3 grid grid-cols-1 items-start gap-x-10 gap-y-5 @[760px]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <dl className="space-y-2 text-sm">
-          {/* The one count here that does not move with the period, so it says when it is read. */}
-          <Fact label="Members with a live package today" hint={entityName} value={members.active} />
-          <Fact label="Members who joined in the period" hint={entityName ? "Whole studio" : null} value={members.joined} />
-        </dl>
-        <div>
-          <h3 className="text-sm font-medium text-ink">Attendance by class</h3>
-          {classes.length === 0 ? (
-            <p className="mt-2 text-sm text-muted">No classes were attended in this period.</p>
-          ) : (
-            <ul className="mt-2 grid grid-cols-1 gap-x-10 gap-y-1.5 @[560px]:grid-cols-2">
-              {(all ? classes : classes.slice(0, MOST_CLASSES)).map((c) => (
-                <li key={c.class_type_id} className="flex flex-wrap items-baseline gap-x-3 text-sm">
-                  <span className="min-w-0 flex-1 basis-24 break-words text-ink">{c.name}</span>
-                  {c.previous !== null && <Trend row={{ ...c, previous: c.previous }} />}
-                  <span className="min-w-8 shrink-0 text-right tabular-nums text-ink">{c.attended}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {classes.length > MOST_CLASSES && (
-            <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className={cn(ACTION, "mt-1")}>
-              {all ? "Show fewer" : `Show all ${classes.length} classes`}
-            </button>
-          )}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function Fact({ label, hint, value }: { label: string; hint: string | null; value: number }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4">
-      <dt className="min-w-0 text-ink">
-        {label}
-        {hint && <span className="text-muted"> ({hint})</span>}
-      </dt>
-      <dd className="shrink-0 tabular-nums text-ink">{value.toLocaleString()}</dd>
-    </div>
-  );
-}
-
-function Trend({ row }: { row: ClassPopularity & { previous: number } }) {
-  const delta = row.attended - row.previous;
-  const Icon = delta > 0 ? ArrowUpRight : delta < 0 ? ArrowDownRight : Minus;
-  return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center gap-0.5 text-xs tabular-nums",
-        delta > 0 ? "text-sage" : delta < 0 ? "text-error" : "text-muted",
-      )}
-      title={`${row.previous} in the previous period of the same length`}
-    >
-      <Icon aria-hidden className="h-3 w-3" />
-      {delta === 0 ? "level" : `${delta > 0 ? "+" : "−"}${Math.abs(delta)}`}
-      {/* The tooltip's figure, where nothing hovers. */}
-      {delta !== 0 && <span className="hidden text-muted pointer-coarse:inline">from {row.previous}</span>}
-    </span>
   );
 }

@@ -19,7 +19,7 @@
  *   3. **Nothing is granted here.** This takes money. The webhook decides what
  *      that money has bought, by the one question in `balance.ts`.
  */
-import { and, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm'
+import { and, count, desc, eq, gt, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'
 
 import { db } from '../../db'
 import { clients } from '../../db/schema/identity'
@@ -27,7 +27,7 @@ import { purchases, stripePayments } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
 import { workshops } from '../../db/schema/schedule'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
-import { toCents } from '../../shared/money'
+import { toCents, toSgd } from '../../shared/money'
 import { reportError } from '../../shared/logger'
 import { now as clockNow } from '../../lib/clock'
 import { requireProviderAccount, stripeForTenant } from '../../lib/stripe'
@@ -45,7 +45,7 @@ import { attachCheckoutSession, paymentsForPurchase, type PurchaseRow } from './
 import { heldPaymentsFor, lessParts, type HeldPayments } from './refunds'
 import { requestCheckoutSession, type CheckoutLine } from './checkout-session'
 import { createSessionSurvivingStaleCustomer, providerCustomerFor } from './payment-customers'
-import { daysSilent, silenceNotice, silentCutoff } from './refund-notice'
+import { daysSilent, isSilent, silenceNotice, silentCutoff } from './refund-notice'
 import { tenantTimezone } from '../tenants/tenants'
 
 /** An unfinished Purchase, as every screen that shows one needs to see it. */
@@ -654,60 +654,124 @@ export async function countSilentPartPaidPurchases(tenantId: string, now: Date, 
   return Number(row?.n ?? 0)
 }
 
+/**
+ * Open Purchases with who bought each and when the last held payment landed.
+ * The joins are outer: a permanently deleted member leaves the sale and the
+ * money behind, and a list of money may not lose either.
+ */
+const openPurchaseRows = (where: SQL | undefined) =>
+  db
+    .select({
+      purchase: purchases,
+      clientName: clients.name,
+      clientEmail: clients.email,
+      clientPhone: clients.phone,
+      lastPaymentAt: sql<string | null>`max(${stripePayments.createdAt})`,
+      paymentCount: sql<number>`count(${stripePayments.id})::int`,
+    })
+    .from(purchases)
+    .leftJoin(clients, eq(clients.id, purchases.clientId))
+    .leftJoin(stripePayments, heldPaymentJoin)
+    .where(where)
+    .groupBy(purchases.id, purchases.tenantId, clients.name, clients.email, clients.phone)
+    .$dynamic()
+
+type OpenPurchaseRow = Awaited<ReturnType<typeof openPurchaseRows>>[number]
+
+/**
+ * Each row as its screens read it. `heldPaymentsFor` says whether a Refund of it
+ * is already on its way: the same read the member page makes, so both withhold
+ * the button on the same terms.
+ */
+async function viewsOf(tenantId: string, rows: readonly OpenPurchaseRow[]): Promise<OpenPurchaseView[]> {
+  const held = await heldPaymentsFor(tenantId, rows.map(r => r.purchase.id))
+  return rows.map(({ purchase, paymentCount }) =>
+    view(
+      purchase,
+      outstandingCents(toCents(purchase.totalSgd), toCents(purchase.amountPaidSgd)),
+      held.get(purchase.id) ?? { ...NOTHING_HELD, count: Number(paymentCount ?? 0) },
+    ),
+  )
+}
+
 export async function listSilentPartPaidPurchases(
   tenantId: string,
   now: Date = new Date(),
   extra?: SQL,
 ): Promise<SilentPurchaseView[]> {
-  const rows = await db
-    .select({
-      purchase: purchases,
-      clientName: clients.name,
-      clientEmail: clients.email,
-      lastPaymentAt: sql<string | null>`max(${stripePayments.createdAt})`,
-      paymentCount: sql<number>`count(${stripePayments.id})::int`,
-    })
-    .from(purchases)
-    .innerJoin(clients, eq(clients.id, purchases.clientId))
-    .innerJoin(stripePayments, heldPaymentJoin)
-    .where(partPaidOpen(tenantId, extra))
-    .groupBy(purchases.id, purchases.tenantId, clients.name, clients.email)
+  // A Purchase whose member was permanently deleted keeps the sale and loses
+  // the person: there is nobody left to chase, so it is never silent.
+  const rows = await openPurchaseRows(and(partPaidOpen(tenantId, extra), isNotNull(purchases.clientId)))
     .having(lastPaymentIsSilent(now))
     .orderBy(purchases.createdAt)
 
-  // Whether a Refund of each is already on its way — the same read the
-  // member page makes, so both screens withhold the button on the same terms.
-  const held = await heldPaymentsFor(tenantId, rows.map(r => r.purchase.id))
-
+  const views = await viewsOf(tenantId, rows)
   const timezone = await tenantTimezone(tenantId)
-  const out: SilentPurchaseView[] = []
-  for (const row of rows) {
-    if (!row.lastPaymentAt) continue
-    // A Purchase whose member was permanently deleted keeps the sale and
-    // loses the person — there is nobody left to chase, and the join that names
-    // them returns nothing. Skipping it here says so in the one place the type
-    // makes it unavoidable, rather than leaving a row with no name on a list
-    // whose whole purpose is telling an admin who to contact.
-    if (!row.purchase.clientId) continue
+  return rows.flatMap((row, i) => {
+    if (!row.lastPaymentAt || !row.purchase.clientId || row.clientName === null || row.clientEmail === null) return []
     const lastPaymentAt = new Date(row.lastPaymentAt)
-    const outstanding = outstandingCents(
-      toCents(row.purchase.totalSgd),
-      toCents(row.purchase.amountPaidSgd),
-    )
-    out.push({
-      ...view(row.purchase, outstanding, held.get(row.purchase.id) ?? {
-        ...NOTHING_HELD,
-        count: Number(row.paymentCount ?? 0),
-      }),
+    return {
+      ...views[i]!,
       clientId: row.purchase.clientId,
       clientName: row.clientName,
       clientEmail: row.clientEmail,
       lastPaymentAt,
       daysSilent: daysSilent(lastPaymentAt, now),
       silenceNotice: silenceNotice(lastPaymentAt, now, timezone),
-    })
+    }
+  })
+}
+
+/** An Open Purchase with money on it, silent or not, as Partial payments lists it. */
+export interface HeldPurchaseView extends OpenPurchaseView {
+  /** Who is buying; all null once that member was permanently deleted. */
+  clientId: string | null
+  clientName: string | null
+  clientPhone: string | null
+  lastPaymentAt: Date
+  daysSilent: number
+  /** On the list `listSilentPartPaidPurchases` makes, which the badge and the bell count. */
+  silent: boolean
+}
+
+/**
+ * Every Open Purchase the studio is holding money against, quietest first, with
+ * what it holds on them all and what they still owe.
+ *
+ * The rows and `heldSgd` are Finance's `part_payments` (`financeAttention`): the
+ * same Purchases it counts, and the same sum.
+ */
+export async function listHeldPurchases(
+  tenantId: string,
+  now: Date = new Date(),
+): Promise<{ purchases: HeldPurchaseView[]; heldSgd: string; outstandingSgd: string }> {
+  const rows = await openPurchaseRows(
+    and(eq(purchases.tenantId, tenantId), eq(purchases.status, 'open'), gt(purchases.amountPaidSgd, '0')),
+  )
+  const views = await viewsOf(tenantId, rows)
+  const list = rows.map((row, i): HeldPurchaseView => {
+    const { purchase } = row
+    const lastPaymentAt = row.lastPaymentAt ? new Date(row.lastPaymentAt) : (purchase.partPaidAt ?? purchase.createdAt)
+    return {
+      ...views[i]!,
+      clientId: purchase.clientId,
+      clientName: row.clientName,
+      clientPhone: row.clientPhone,
+      lastPaymentAt,
+      daysSilent: daysSilent(lastPaymentAt, now),
+      silent:
+        purchase.clientId !== null &&
+        purchase.partPaidAt !== null &&
+        row.lastPaymentAt !== null &&
+        isSilent(lastPaymentAt, now),
+    }
+  })
+  list.sort((a, b) => a.lastPaymentAt.getTime() - b.lastPaymentAt.getTime() || a.id.localeCompare(b.id))
+  return {
+    purchases: list,
+    heldSgd: toSgd(toCents(await heldOnOpenPurchases(tenantId))),
+    outstandingSgd: toSgd(list.reduce((cents, p) => cents + toCents(p.outstandingSgd), 0)),
   }
-  return out
 }
 
 /** Re-exported so a route can quote the floor and the switch from one module. */

@@ -67,7 +67,7 @@ export function providerMethod(p: ProviderMethodColumns): PaymentMethod | null {
       ? p.wallet
         ? 'wallet'
         : 'card'
-      : p.method === 'paynow' || p.method === 'cash'
+      : p.method === 'paynow' || p.method === 'cash' || p.method === 'bank_transfer'
         ? p.method
         : WALLETS.has(p.method)
           ? 'wallet'

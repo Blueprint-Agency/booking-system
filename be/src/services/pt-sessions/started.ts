@@ -1,14 +1,28 @@
 import { AppError, BadRequestError } from '../../shared/errors'
 
 /**
- * A private session is put, or moved, only to a time still to come. From one
- * already past there is no way back: neither staff nor the member can cancel it,
- * its sessions read as used and its instructor is owed the pay.
+ * Staff may record a private session whose start has passed: add one manually,
+ * schedule a member's request, or add a member to a manual one. The call has to
+ * say so (`allow_past: true`), which the portal sends once staff have confirmed,
+ * so an old open tab or a mistyped date records nothing. An upcoming session is
+ * never moved to a time already past, flag or not.
+ *
+ * Because its sessions read as used and its instructor is owed the pay, an Admin
+ * can take a mistake back (`cancelPtRequest`, `allowStarted`).
  */
 export function startAlreadyPast(): BadRequestError {
   return new BadRequestError('starts_at_in_past', {
     message: 'That time has already passed. Pick a date and start time still to come.',
   })
+}
+
+/**
+ * Whether the session was recorded at or after its own start, manual or a
+ * member's request, so an Admin may still cancel it. One booked ahead and then
+ * held may not be.
+ */
+export function mayBeCancelledAfterStart(scheduledAt: Date | null, startsAt: Date): boolean {
+  return scheduledAt !== null && scheduledAt >= startsAt
 }
 
 /**

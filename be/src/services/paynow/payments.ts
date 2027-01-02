@@ -18,7 +18,7 @@ import { auditLog, purchases } from '../../db/schema/ledger'
 import { paynowPayments } from '../../db/schema/paynow'
 import { AppError, BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import type { ErrorCode } from '../../shared/error-codes'
-import { sgdText, toCents } from '../../shared/money'
+import { sgdText, toCents, toSgd } from '../../shared/money'
 import { openCheckoutPurchase, type CheckoutSale } from '../billing/checkout-session'
 import { paymentsForPurchase, purchaseById, type PurchaseRow } from '../billing/purchases'
 import { unwindRefundForTenant } from '../billing/refunds'
@@ -266,6 +266,10 @@ export async function listPendingPaynowPayments(
     .orderBy(asc(paynowPayments.submittedAt))
   return options.limit === undefined ? query : query.limit(options.limit)
 }
+
+/** What these payments come to. */
+export const paynowTotalSgd = (payments: readonly { amountSgd: string }[]): string =>
+  toSgd(payments.reduce((cents, p) => cents + toCents(p.amountSgd), 0))
 
 export async function countPendingPaynowPayments(tenantId: string): Promise<number> {
   const [row] = await db

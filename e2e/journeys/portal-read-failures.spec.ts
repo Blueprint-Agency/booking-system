@@ -7,7 +7,7 @@ import { signInStaff, studio } from '../src/studio'
  * Each test makes one API call fail the way the server would (a `500`) and
  * asserts what an admin can see: the screen says what could not be loaded and
  * offers Try again, none of the false things a failure could be drawn as ("No
- * active admins yet", "Nothing has gone quiet", "No members match.", an empty
+ * active admins yet", "No partial payments", "No members match.", an empty
  * week, no bubble on the bell), and after the read recovers Try again brings
  * the real screen in. One more test fails a read with a `401` and checks that
  * the session ends and the admin is sent to sign in. The pure rules are the
@@ -117,12 +117,14 @@ test('ADM-03 when the staff list cannot be read, the Staff page says so with Try
     await expect(tryAgain(page, 'the staff list')).toBeVisible()
     await expect(page.getByText('No active admins yet.')).toHaveCount(0)
     await expect(page.getByText('No active instructors yet.')).toHaveCount(0)
-    await expect(page.getByText(/^Active \(/)).toHaveCount(0)
+    const tabs = page.getByRole('tablist', { name: 'Staff' }).getByRole('tab')
+    await expect(tabs).toHaveText(['Admins', 'Instructors', 'Archived'])
     expect(failing.served(), 'the journey served the 500 to the staff read').toBeGreaterThan(0)
 
     await failing.stop()
     await tryAgain(page, 'the staff list').click()
     await expect(page.getByText(staff.admin.name, { exact: true }).first()).toBeVisible()
+    await expect(tabs).toHaveText([/^Admins\d+$/, /^Instructors\d+$/, /^Archived\d+$/])
     await expect(page.getByText("Couldn't load the staff list.")).toHaveCount(0)
   } finally {
     await page.close()
@@ -176,24 +178,25 @@ test('ADM-05 when the schedule cannot be read, the admin timetable says so with 
   }
 })
 
-test('ADM-06 when the partial payments cannot be read, the page says so with Try again and never says "Nothing has gone quiet", and Try again brings the real page in', async ({
+test('ADM-06 when the partial payments cannot be read, the page says so with Try again and never says "No partial payments", and Try again brings the real page in', async ({
   browser,
 }) => {
   const page = await adminPage(browser)
   try {
-    const failing = await failRead(page, '/portal/admin/purchases/silent')
+    const failing = await failRead(page, '/portal/admin/purchases')
     await page.goto(portalUrl('/admin/purchases'))
 
     await expect(page.getByRole('alert').filter({ hasText: "Couldn't load the partial payments." })).toBeVisible()
-    await expect(page.getByText('Nothing has gone quiet')).toHaveCount(0)
-    await expect(page.getByText(/Holding S\$/)).toHaveCount(0)
+    await expect(page.getByText('No partial payments.')).toHaveCount(0)
+    await expect(page.getByText('Holding', { exact: true })).toHaveCount(0)
+    await expect(page.getByText(/S\$\d/)).toHaveCount(0)
     expect(failing.served(), 'the journey served the 500 to the partial payments read').toBeGreaterThan(0)
 
     await failing.stop()
     await tryAgain(page, 'the partial payments').click()
     await expect(page.getByText("Couldn't load the partial payments.")).toHaveCount(0)
     // Either the studio holds partial payments or it has none; both are answers.
-    await expect(page.getByText(/Nothing has gone quiet|Holding S\$/).first()).toBeVisible()
+    await expect(page.getByText(/^(No partial payments\.|Holding)$/).first()).toBeVisible()
   } finally {
     await page.close()
   }
@@ -205,23 +208,25 @@ test("ADM-07 when the count of Unlimited Plans calling a location home cannot be
   const page = await adminPage(browser)
   try {
     const failing = await failRead(page, '/live-unlimited-count')
-    const asked: string[] = []
-    page.on('dialog', dialog => {
-      asked.push(dialog.message())
-      void dialog.dismiss()
-    })
     const archives: string[] = []
     page.on('request', req => {
       if (req.method() === 'POST' && req.url().endsWith('/archive')) archives.push(req.url())
     })
 
     await page.goto(portalUrl('/admin/locations'))
-    await page.getByRole('button', { name: 'Archive', exact: true }).first().click()
+    const archive = page.getByRole('button', { name: /^Archive / }).first()
+    await archive.click()
 
-    await expect.poll(() => asked.length).toBeGreaterThan(0)
-    expect(asked[0]).toMatch(/Couldn.t check whether any live Unlimited Plan calls/)
-    expect(asked[0]).toMatch(/Archive anyway\?$/)
+    const question = page.getByRole('dialog', { name: /^Archive .+\?$/ })
+    await expect(question).toHaveAccessibleDescription(
+      /^Couldn.t check whether any live Unlimited Plan calls .+ Archive anyway\?$/,
+    )
     expect(failing.served(), 'the journey served the 500 to the count').toBeGreaterThan(0)
+    await question.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(question).toHaveCount(0)
+    // Still active, and nothing was on its way.
+    await page.waitForLoadState('networkidle')
+    await expect(archive).toBeVisible()
     expect(archives, 'declining sent no archive request').toEqual([])
   } finally {
     await page.close()

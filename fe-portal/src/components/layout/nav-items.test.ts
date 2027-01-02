@@ -42,17 +42,17 @@ test("CPS-19 the sidebar offers ClassPass to an admin among the active location'
   assert.ok(classpass, "ClassPass is in the nav");
   assert.equal(classpass.label, "ClassPass");
   const here = NAV_ITEMS.filter((item) => item.group === "Location").map((item) => item.label);
-  assert.equal(here[here.indexOf("PT Requests") + 1], "ClassPass");
+  assert.equal(here[here.indexOf("PT requests") + 1], "ClassPass");
   assert.equal(visibleToRole(classpass, "admin"), true);
   assert.equal(visibleToRole(classpass, "instructor"), false);
 });
 
 test("WSP-78 the sidebar offers Workshops & Retreats under Packages to an admin, right after Private Sessions, and never to an instructor", () => {
   const workshops = NAV_ITEMS.find((item) => item.href === "/admin/workshops");
-  assert.ok(workshops, "Workshops & Retreats is in the nav");
-  assert.equal(workshops.label, "Workshops & Retreats");
+  assert.ok(workshops, "Workshops & retreats is in the nav");
+  assert.equal(workshops.label, "Workshops & retreats");
   const packages = NAV_ITEMS.filter((item) => item.group === "Packages").map((item) => item.label);
-  assert.equal(packages[packages.indexOf("Private Sessions") + 1], "Workshops & Retreats");
+  assert.equal(packages[packages.indexOf("Private sessions") + 1], "Workshops & retreats");
   assert.equal(visibleToRole(workshops, "admin"), true);
   assert.equal(visibleToRole(workshops, "instructor"), false);
   // The editor opened from there keeps the group open, and lists every location's.
@@ -62,13 +62,13 @@ test("WSP-78 the sidebar offers Workshops & Retreats under Packages to an admin,
 
 test("ADM-14 the location's pages and the everyday ones are always in view and everything else folds into four groups", () => {
   const labels = (place: string) => NAV_ITEMS.filter((item) => item.group === place).map((item) => item.label);
-  assert.deepEqual(labels("Location"), ["Schedule", "Attendance", "PT Requests", "ClassPass", "Rooms"]);
-  assert.deepEqual(labels("Studio"), ["Customers", "Corporate Requests"]);
+  assert.deepEqual(labels("Location"), ["Schedule", "Attendance", "PT requests", "ClassPass", "Rooms"]);
+  assert.deepEqual(labels("Studio"), ["Customers", "Corporate requests"]);
   assert.deepEqual(NAV_GROUPS.map((g) => g.group), ["Money", "Packages", "Team", "Settings"]);
   assert.deepEqual(labels("Settings"), [
-    "Class Types",
+    "Class types",
     "Entities",
-    "Global Policy",
+    "Global policy",
     "Business details",
     "PayNow settings",
   ]);

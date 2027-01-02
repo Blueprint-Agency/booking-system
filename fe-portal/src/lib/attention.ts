@@ -86,9 +86,9 @@ export interface AttentionPanelData {
 
 // ── The Updates tab ─────────────────────────────────────────────────────────
 
-/** The tab's label: the unread count beside it, nothing when all are read. */
-export function updatesTabLabel(unread: number): string {
-  return unread > 0 ? `Updates (${unread} new)` : "Updates";
+/** The count beside the tab's name: the unread, and none when all are read. */
+export function updatesTabCount(unread: number): number | undefined {
+  return unread > 0 ? unread : undefined;
 }
 
 export function unreadCount(updates: readonly AttentionUpdate[]): number {
@@ -190,8 +190,8 @@ export function summaryUnchecked(
 }
 
 /** The To do tab: a count only once the summary has been read. */
-export function toDoTabLabel(count: number | null): string {
-  return count === null ? "To do" : `To do (${count})`;
+export function toDoTabCount(count: number | null): number | undefined {
+  return count ?? undefined;
 }
 
 // ── Deep links ──────────────────────────────────────────────────────────────

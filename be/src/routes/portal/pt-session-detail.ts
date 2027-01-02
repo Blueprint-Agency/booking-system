@@ -13,6 +13,8 @@ export function ptSessionDetailJson(d: PtSessionDetail, opts: { admin: boolean }
     pt_request_id: d.ptRequestId,
     // `portal` marks a manual session staff created.
     origin: d.origin,
+    // Staff put it on: an Admin may cancel it even once it has started.
+    cancellable_after_start: d.cancellableAfterStart,
     lifecycle: d.lifecycle,
     starts_at: d.startsAt.toISOString(),
     ends_at: d.endsAt.toISOString(),

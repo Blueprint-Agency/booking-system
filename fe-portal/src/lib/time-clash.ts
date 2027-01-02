@@ -8,6 +8,7 @@
 // words the warning and runs that ask-then-retry; the backend decides.
 
 import { ApiError } from "@/lib/api";
+import { askToGoOn } from "@/lib/confirm-store";
 import { formatInZone, zoneFormat } from "@/lib/studio-time";
 
 /** What a `time_clash` refusal carries. */
@@ -81,13 +82,13 @@ export async function withClashConfirm<T>(
   noun: ClashNoun,
   timezone: string,
   run: (extra: { allow_clash?: true }) => Promise<T>,
-  ask: (message: string) => boolean = (m) => window.confirm(m),
+  ask: (message: string) => boolean | Promise<boolean> = askToGoOn(),
 ): Promise<T> {
   try {
     return await run({});
   } catch (err) {
     const t = timeClashOf(err);
-    if (!t || !ask(timeClashPrompt(t, noun, timezone))) throw err;
+    if (!t || !(await ask(timeClashPrompt(t, noun, timezone)))) throw err;
     return run({ allow_clash: true });
   }
 }

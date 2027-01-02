@@ -1,41 +1,41 @@
 "use client";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import {
-  Plus,
-  Mail,
-  Archive,
-  RefreshCw,
-  X,
-  Shield,
-  Sparkles,
-  RotateCcw,
-  Trash2,
-  Eye,
-} from "lucide-react";
 import { toast } from "sonner";
 import {
+  ActionsHead,
   Avatar,
-  Badge,
   Button,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
   Dialog,
   DialogFooter,
   EmptyState,
   Input,
   Label,
   LoadFailure,
+  NARROW,
   PageHeader,
-  Tabs,
-  TabsList,
-  TabsTrigger,
+  Pagination,
+  RadioGroup,
+  RowAction,
+  RowActions,
+  Section,
+  StatusTag,
+  TableCard,
+  TableHead,
+  TableRow,
   tabPanelProps,
   UnderlineTabs,
+  usePaged,
+  WIDE,
 } from "@/components/ui";
 import { ApiError } from "@/lib/api";
-import { answeredElsewhere } from "@/lib/failed-read";
 import { useAttention } from "@/components/attention/attention-provider";
 import { withoutParams } from "@/lib/attention";
-import { staffLinkTarget, type StaffLinkTarget } from "@/lib/staff-deep-link";
+import { staffLinkTarget, staffTabFor, type StaffLinkTarget, type StaffTab } from "@/lib/staff-deep-link";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import { formatDate, formatDateTime, formatRelative } from "@/lib/formatters";
@@ -58,6 +58,9 @@ import {
   type PendingEmail,
   type StaffEditPatch,
 } from "@/components/staff/staff-edit-dialog";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
+import { useList } from "@/lib/use-list";
+import { cn } from "@/lib/utils";
 
 // ---------------- API shapes ----------------
 
@@ -110,16 +113,23 @@ interface InvitationApiRow {
   invited_by_staff_name: string | null;
 }
 
-type InvitableRole = "admin" | "instructor";
+type Role = StaffApiRow["role"];
 
 interface StaffListResponse {
   staff: StaffApiRow[];
   invitations: InvitationApiRow[];
 }
 
-// ---------------- Page ----------------
+const ROLE_LABEL: Record<Role, string> = { admin: "Admin", instructor: "Instructor" };
 
-type StaffTab = "admin" | "instructors";
+/** What a refusal said, or `fallback` with the status it came back with. */
+function refusal(err: unknown, fallback: string): string {
+  if (!(err instanceof ApiError)) return `${fallback}.`;
+  const body = err.body as { error?: string; message?: string } | null;
+  return body?.message ?? body?.error ?? `${fallback} (HTTP ${err.status}).`;
+}
+
+// ---------------- Page ----------------
 
 // `useSearchParams` (the bell's `?invitation=` / `?staff=` links) needs a Suspense boundary.
 export default function StaffPage() {
@@ -140,19 +150,15 @@ function StaffView() {
   const router = useRouter();
   /** The invitation a bell link named: ringed and scrolled to. */
   const [highlightInviteId, setHighlightInviteId] = useState<string | null>(null);
-  const [staff, setStaff] = useState<StaffApiRow[]>([]);
-  const [invites, setInvites] = useState<InvitationApiRow[]>([]);
-  const [tab, setTab] = useState<StaffTab>("admin");
-  const [view, setView] = useState<"active" | "archived">("active");
-  const [loading, setLoading] = useState(true);
-  // The staff list has never been read: the page says so, and draws no counts,
-  // no "No active … yet" and no hidden invitations.
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [everLoaded, setEverLoaded] = useState(false);
-  const nothingLoaded = loadFailed && !everLoaded;
+  const [tab, setTab] = useState<StaffTab>("admins");
+  const { data, failed, loading, reload, setData } = useList<StaffListResponse>(
+    "staff",
+    (client) => client.get<StaffListResponse>("/portal/admin/staff", { include_archived: "true" }),
+    { scope: "staff" },
+  );
   const [inviteDialog, setInviteDialog] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<InvitationApiRow | null>(null);
-  const [busyInviteId, setBusyInviteId] = useState<string | null>(null);
+  const { isBusy: inviteBusy, run: runInvite } = useRowBusy();
   const [archiveTarget, chooseArchiveTarget] = useState<StaffApiRow | null>(null);
   /** What a refused archive of `archiveTarget` said they still have to teach. */
   const [stillAssigned, setStillAssigned] = useState<AssignedSession[] | null>(null);
@@ -160,42 +166,13 @@ function StaffView() {
     chooseArchiveTarget(target);
     setStillAssigned(null);
   };
-  const [archiveBusy, setArchiveBusy] = useState(false);
-  const [unarchiveBusyId, setUnarchiveBusyId] = useState<string | null>(null);
-  const [deleteBusyId, setDeleteBusyId] = useState<string | null>(null);
+  const [archiveBusy, runArchive] = useBusy();
+  // A dialog's Restore, which closes the dialog and so has no row to wait on.
+  const { run: runRestore } = useRowBusy();
   const [editTarget, setEditTarget] = useState<StaffApiRow | null>(null);
-  const [permissionsBusyId, setPermissionsBusyId] = useState<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    try {
-      const data = await api.get<StaffListResponse>("/portal/admin/staff", {
-        include_archived: "true",
-      });
-      setStaff(data.staff);
-      setInvites(data.invitations);
-      setLoadFailed(false);
-      setEverLoaded(true);
-    } catch (err) {
-      // A `401` ends the session and maintenance puts up its screen; both
-      // replace this page, so no failure is drawn for them.
-      if (!answeredElsewhere(err)) {
-        const msg =
-          err instanceof ApiError ? `Failed to load (HTTP ${err.status}).` : "Failed to load.";
-        toast.error(msg);
-        // A re-read after an action that fails keeps the rows already read,
-        // under a notice; with none ever read, the page says so instead.
-        setLoadFailed(true);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const replaceRow = (row: StaffApiRow) =>
+    setData((was) => was && { ...was, staff: was.staff.map((s) => (s.id === row.id ? row : s)) });
 
   // Held in a ref, as `useRequestDeepLink` holds its callback: the effect below
   // runs on the URL and the loaded lists, not on this function's identity.
@@ -203,9 +180,8 @@ function StaffView() {
   useEffect(() => {
     showRef.current = (target: StaffLinkTarget) => {
       setTab(target.tab);
-      setView(target.view);
       if (target.kind === "staff") {
-        setEditTarget(staff.find(s => s.id === target.id) ?? null);
+        setEditTarget(data?.staff.find((s) => s.id === target.id) ?? null);
       } else {
         setHighlightInviteId(target.id);
       }
@@ -213,30 +189,38 @@ function StaffView() {
   });
 
   // A link from the bell shows its row: the person's profile opens, or the
-  // invitation is ringed, on the tab (and Active/Archived view) it belongs to.
-  // The params are dropped once used, so following the same link again works.
+  // invitation is ringed, on the tab it belongs to. The params are dropped once
+  // used, so following the same link again works. One to somebody added since
+  // the list was read has it read again, once, before it is given up on.
+  const readAgainFor = useRef<string | null>(null);
   useEffect(() => {
     // A list that failed to load has nothing to find the link's row in; the link waits for Try again.
-    if (loading || nothingLoaded) return;
-    const query = `?${search.toString()}`;
+    if (loading || !data) return;
     if (!search.has("invitation") && !search.has("staff")) return;
-    const target = staffLinkTarget(query, staff, invites);
+    const query = `?${search.toString()}`;
+    const target = staffLinkTarget(query, data.staff, data.invitations);
+    if (!target && readAgainFor.current !== query) {
+      readAgainFor.current = query;
+      void reload();
+      return;
+    }
+    readAgainFor.current = null;
     if (target) showRef.current(target);
     router.replace(`${pathname}${withoutParams(query, ["invitation", "staff"])}`, { scroll: false });
-  }, [loading, nothingLoaded, staff, invites, search, pathname, router]);
+  }, [loading, data, reload, search, pathname, router]);
 
   useEffect(() => {
     if (!highlightInviteId) return;
     document
       .querySelector(`[data-invitation-id="${highlightInviteId}"]`)
       ?.scrollIntoView?.({ block: "center" });
-  }, [highlightInviteId, tab, view, loading]);
+  }, [highlightInviteId, tab]);
 
   // Mirrors the backend rank rule (be/src/services/auth/staff-rank.ts): an admin
   // manages everyone, other admins included. The BE is the enforcement point —
   // including the last-admin guard, whose refusal is shown as an error — this
   // only keeps buttons off rows that would 403.
-  const RANK: Record<StaffApiRow["role"], number> = {
+  const RANK: Record<Role, number> = {
     admin: 2,
     instructor: 1,
   };
@@ -257,48 +241,25 @@ function StaffView() {
     return canManageStaff && target.status === "archived";
   }
 
-  async function handleUnarchive(target: StaffApiRow) {
+  async function handleRestore(target: StaffApiRow) {
     if (!api) return;
-    setUnarchiveBusyId(target.id);
     try {
       await api.post(`/portal/admin/staff/${target.id}/unarchive`);
       toast.success(`${target.name} has been restored.`);
-      await refresh();
+      await reload();
     } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        toast.error(body?.message ?? body?.error ?? `Unarchive failed (HTTP ${err.status}).`);
-      } else {
-        toast.error("Unarchive failed.");
-      }
-    } finally {
-      setUnarchiveBusyId(null);
+      toast.error(refusal(err, "Restore failed"));
     }
   }
 
   async function handleDelete(target: StaffApiRow) {
     if (!api) return;
-    if (
-      !window.confirm(
-        `Delete ${target.name}? They will be removed from the UI and cannot be restored.`,
-      )
-    ) {
-      return;
-    }
-    setDeleteBusyId(target.id);
     try {
       await api.del(`/portal/admin/staff/${target.id}`);
       toast.success(`${target.name} has been deleted.`);
-      setStaff((prev) => prev.filter((s) => s.id !== target.id));
+      setData((was) => was && { ...was, staff: was.staff.filter((s) => s.id !== target.id) });
     } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        toast.error(body?.message ?? body?.error ?? `Delete failed (HTTP ${err.status}).`);
-      } else {
-        toast.error("Delete failed.");
-      }
-    } finally {
-      setDeleteBusyId(null);
+      toast.error(refusal(err, "Delete failed"));
     }
   }
 
@@ -312,17 +273,12 @@ function StaffView() {
     if (!api) return null;
     try {
       const updated = await api.patch<StaffApiRow>(`/portal/admin/staff/${id}`, patch);
-      setStaff(prev => prev.map(s => (s.id === updated.id ? updated : s)));
+      replaceRow(updated);
       toast.success("Profile updated.");
       void refreshAttention();
       return updated;
     } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        toast.error(body?.message ?? body?.error ?? `Update failed (HTTP ${err.status}).`);
-      } else {
-        toast.error("Update failed.");
-      }
+      toast.error(refusal(err, "Update failed"));
       return null;
     }
   }
@@ -334,69 +290,48 @@ function StaffView() {
     permissions: InstructorPermission[],
   ) {
     if (!api) return;
-    setPermissionsBusyId(target.id);
     try {
       const updated = await api.patch<StaffApiRow>(`/portal/admin/staff/${target.id}`, {
         permissions,
       });
-      setStaff(prev => prev.map(s => (s.id === updated.id ? updated : s)));
+      replaceRow(updated);
       toast.success(`${target.name}'s permissions updated.`);
     } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        toast.error(body?.message ?? body?.error ?? `Update failed (HTTP ${err.status}).`);
-      } else {
-        toast.error("Update failed.");
-      }
-    } finally {
-      setPermissionsBusyId(null);
+      toast.error(refusal(err, "Update failed"));
     }
   }
 
   async function handleArchive(target: StaffApiRow) {
     if (!api) return;
-    setArchiveBusy(true);
     try {
       await api.post(`/portal/admin/staff/${target.id}/archive`);
       toast.success(`${target.name} has been archived.`);
       setArchiveTarget(null);
-      await refresh();
+      await reload();
       void refreshAttention();
     } catch (err) {
       const sessions = assignedSessionsOf(err);
-      if (sessions) {
-        setStillAssigned(sessions);
-      } else if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        toast.error(body?.message ?? body?.error ?? `Archive failed (HTTP ${err.status}).`);
-      } else {
-        toast.error("Archive failed.");
-      }
-    } finally {
-      setArchiveBusy(false);
+      if (sessions) setStillAssigned(sessions);
+      else toast.error(refusal(err, "Archive failed"));
     }
   }
-  const roleInTab = (role: StaffApiRow["role"], t: StaffTab) =>
-    t === "instructors" ? role === "instructor" : role === "admin";
 
-  const tabStaff = staff.filter(s => roleInTab(s.role, tab));
-  // Pending staff are already represented by their invitation row above,
-  // so the main list shows only fully-accepted (active) accounts.
-  const active = tabStaff.filter(s => s.status === "active");
-  const archived = tabStaff.filter(s => s.status === "archived");
-  const pendingInvites = invites.filter(i => i.status === "pending" && roleInTab(i.role, tab));
-
-  // Active counts per tab for the tab labels.
-  const adminCount = staff.filter(
-    s => s.status === "active" && roleInTab(s.role, "admin"),
-  ).length;
-  const instructorCount = staff.filter(
-    s => s.status === "active" && roleInTab(s.role, "instructors"),
-  ).length;
+  // Pending staff are already represented by their invitation row, so the
+  // lists hold only fully-accepted (active) accounts and archived ones.
+  const people: Record<StaffTab, StaffApiRow[]> | null = data && {
+    admins: data.staff.filter((s) => s.status === "active" && s.role === "admin"),
+    instructors: data.staff.filter((s) => s.status === "active" && s.role === "instructor"),
+    archived: data.staff.filter((s) => s.status === "archived"),
+  };
+  const shown = people?.[tab];
+  const pendingInvites =
+    tab === "archived" || !data
+      ? []
+      : data.invitations.filter((i) => i.status === "pending" && staffTabFor(i.role) === tab);
 
   async function handleInvite(
     email: string,
-    role: InvitableRole,
+    role: Role,
     permissions: InstructorPermission[],
   ) {
     if (!api) return;
@@ -409,51 +344,40 @@ function StaffView() {
       });
       toast.success(`Invitation sent to ${email}.`);
       setInviteDialog(false);
-      await refresh();
+      await reload();
     } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        const code = body?.error ?? "";
-        if (code === "email_in_use") {
-          toast.error("That email is already on the staff list.");
-          return;
-        }
-        if (code === "email_was_archived") {
-          toast.error("That email was previously archived — restore it instead of re-inviting.");
-          return;
-        }
-        toast.error(body?.message ?? body?.error ?? `Invite failed (HTTP ${err.status}).`);
+      const code = err instanceof ApiError ? (err.body as { error?: string } | null)?.error : undefined;
+      if (code === "email_in_use") {
+        toast.error("That email is already on the staff list.");
+      } else if (code === "email_was_archived") {
+        toast.error("That email was archived. Restore it instead of inviting it again.");
       } else {
-        toast.error("Invite failed.");
+        toast.error(refusal(err, "Invite failed"));
       }
     }
   }
 
   async function handleResend(inv: InvitationApiRow) {
     if (!api) return;
-    setBusyInviteId(inv.id);
     try {
       await api.post(`/portal/admin/staff/invitations/${inv.id}/resend`);
       toast.success(`Invitation re-sent to ${inv.email}.`);
-      await refresh();
+      await reload();
       void refreshAttention();
     } catch (err) {
       const said = err instanceof ApiError ? (err.body as { message?: string } | null)?.message : undefined;
       const msg = err instanceof ApiError ? `Resend failed (HTTP ${err.status}).` : "Resend failed.";
       toast.error(said ?? msg);
-    } finally {
-      setBusyInviteId(null);
     }
   }
 
   async function handleRevoke(inv: InvitationApiRow) {
     if (!api) return;
-    setBusyInviteId(inv.id);
     try {
       await api.post(`/portal/admin/staff/invitations/${inv.id}/revoke`);
       toast.success(`Invitation to ${inv.email} revoked.`);
       setRevokeTarget(null);
-      await refresh();
+      await reload();
       void refreshAttention();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -461,22 +385,31 @@ function StaffView() {
       } else {
         toast.error("Revoke failed.");
       }
-    } finally {
-      setBusyInviteId(null);
     }
   }
+
+  const list = shown && (
+    <PeopleTable
+      key={tab}
+      people={shown}
+      archived={tab === "archived"}
+      selfId={currentStaff?.id ?? null}
+      onOpen={setEditTarget}
+      canArchive={canArchiveTarget}
+      onArchive={setArchiveTarget}
+      canManageArchived={canManageArchived}
+      onRestore={handleRestore}
+      onDelete={handleDelete}
+      onPermissionsChange={canManageStaff ? handlePermissions : undefined}
+    />
+  );
+  const empty = { admins: "No active admins yet.", instructors: "No active instructors yet.", archived: "No archived staff." }[tab];
 
   return (
     <div>
       <PageHeader
         title="Staff"
-        actions={
-          canManageStaff ? (
-            <Button onClick={() => setInviteDialog(true)}>
-              <Plus className="h-4 w-4" /> Invite staff
-            </Button>
-          ) : null
-        }
+        actions={canManageStaff ? <Button onClick={() => setInviteDialog(true)}>Invite staff</Button> : null}
         overTabs
       />
 
@@ -484,178 +417,56 @@ function StaffView() {
         id="staff"
         label="Staff"
         value={tab}
-        onChange={(next) => {
-          setTab(next);
-          setView("active");
-        }}
+        onChange={setTab}
         onPage
         tabs={[
-          { value: "admin", label: "Admin", count: everLoaded ? adminCount : undefined },
-          { value: "instructors", label: "Instructors", count: everLoaded ? instructorCount : undefined },
+          { value: "admins", label: "Admins", count: people?.admins.length },
+          { value: "instructors", label: "Instructors", count: people?.instructors.length },
+          { value: "archived", label: "Archived", count: people?.archived.length },
         ]}
       />
 
-      <div {...tabPanelProps("staff", tab)} className="pt-4 md:pt-6">
-      {loading ? (
-        <div className="rounded-xl border border-border bg-card px-5 py-12 text-center text-sm text-muted">
-          Loading staff…
-        </div>
-      ) : nothingLoaded ? (
-        <div className="rounded-xl border border-border bg-card">
-          <LoadFailure what="the staff list" onRetry={refresh} />
-        </div>
-      ) : (
-        <>
-          {loadFailed && (
-            <LoadFailure
-              what="the staff list"
-              variant="inline"
-              detail="Showing what loaded earlier."
-              onRetry={refresh}
-              className="mb-4"
-            />
-          )}
-          {active.length + archived.length > 0 && (
-            <Tabs
-              value={view}
-              onValueChange={v => setView(v as "active" | "archived")}
-              className="mb-6"
-            >
-              <TabsList>
-                <TabsTrigger value="active">Active ({active.length})</TabsTrigger>
-                <TabsTrigger value="archived">Archived ({archived.length})</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          )}
-
-          {view === "active" ? (
-            <>
-              {pendingInvites.length > 0 && (
-                <section className="mb-8">
-              <h2 className="mb-3 text-base font-semibold text-ink">
-                Pending invitations
-              </h2>
-              <div className="rounded-xl border border-border bg-card shadow-soft">
-                <ul className="divide-y divide-border">
-                  {pendingInvites.map(inv => (
-                    <li
-                      key={inv.id}
-                      data-invitation-id={inv.id}
-                      className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5${
-                        inv.id === highlightInviteId ? " bg-accent/5 ring-1 ring-inset ring-accent" : ""
-                      }`}
-                    >
-                      {/* basis-full below sm so the email and its sent/expires
-                          line get the full row width; the badge and the two
-                          actions wrap onto a second line underneath. */}
-                      <div className="flex min-w-0 basis-full items-start gap-3 sm:flex-1 sm:basis-auto">
-                        <Mail className="mt-1 h-4 w-4 shrink-0 text-muted" />
-                        <div className="min-w-0">
-                          <div className="font-medium break-all text-ink">{inv.email}</div>
-                          <div className="text-xs text-muted">
-                            {inv.role === "admin" ? "Admin" : "Instructor"}{" "}
-                            · sent{" "}
-                            {formatRelative(inv.created_at)} · expires{" "}
-                            {formatRelative(inv.expires_at)}
-                            {inv.invited_by_staff_name ? ` · by ${inv.invited_by_staff_name}` : ""}
-                          </div>
-                        </div>
-                      </div>
-                      <Badge tone="warning">Pending</Badge>
-                      {canManageStaff && (
-                        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busyInviteId === inv.id}
-                            onClick={() => handleResend(inv)}
-                          >
-                            <RefreshCw className="h-3.5 w-3.5" /> Resend
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={busyInviteId === inv.id}
-                            onClick={() => setRevokeTarget(inv)}
-                          >
-                            <X className="h-3.5 w-3.5" /> Revoke
-                          </Button>
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </section>
-          )}
-
-          <section>
-            {/* The tab has said it; only under the invitations does the list need its name back. */}
-            {pendingInvites.length > 0 && (
-              <h2 className="mb-3 text-base font-semibold text-ink">
-                {tab === "instructors" ? "Instructors" : "Admins"}
-              </h2>
-            )}
-            {active.length === 0 ? (
-              <div className="rounded-xl border border-border bg-card px-5 py-12 text-center text-sm text-muted">
-                {tab === "instructors"
-                  ? "No active instructors yet."
-                  : "No active admins yet."}
-              </div>
-            ) : (
-              <div className="rounded-xl border border-border bg-card shadow-soft">
-                <ul className="divide-y divide-border">
-                  {active.map(s => (
-                    <StaffRow
-                      key={s.id}
-                      staff={s}
-                      isSelf={s.id === currentStaff?.id}
-                      canArchive={canArchiveTarget(s)}
-                      onArchive={() => setArchiveTarget(s)}
-                      onOpen={() => setEditTarget(s)}
-                      onPermissionsChange={
-                        canManageStaff ? next => void handlePermissions(s, next) : undefined
-                      }
-                      permissionsBusy={permissionsBusyId === s.id}
-                    />
-                  ))}
-                </ul>
-              </div>
-            )}
-              </section>
-            </>
-          ) : archived.length === 0 ? (
-            <EmptyState title="No archived staff" />
+      <div {...tabPanelProps("staff", tab)} className="pt-4 md:pt-5">
+        {failed && data && (
+          <LoadFailure what="the staff list" variant="inline" detail="Showing what loaded earlier." onRetry={reload} className="mb-4" />
+        )}
+        {!shown ? (
+          failed ? (
+            <TableCard>
+              <LoadFailure what="the staff list" onRetry={reload} />
+            </TableCard>
           ) : (
-            <section>
-              <div className="rounded-xl border border-border bg-card opacity-90 shadow-soft">
-                <ul className="divide-y divide-border">
-                  {archived.map(s => (
-                    <StaffRow
-                      key={s.id}
-                      staff={s}
-                      isSelf={s.id === currentStaff?.id}
-                      canArchive={canArchiveTarget(s)}
-                      onArchive={() => setArchiveTarget(s)}
-                      onOpen={() => setEditTarget(s)}
-                      canManageArchived={canManageArchived(s)}
-                      onUnarchive={() => handleUnarchive(s)}
-                      onDelete={() => handleDelete(s)}
-                      unarchiveBusy={unarchiveBusyId === s.id}
-                      deleteBusy={deleteBusyId === s.id}
-                    />
-                  ))}
-                </ul>
-              </div>
-            </section>
-          )}
-        </>
-      )}
+            <ContentLoading label="Loading the staff list" />
+          )
+        ) : (
+          <div className="space-y-8">
+            {pendingInvites.length > 0 && (
+              <Section title="Pending invitations">
+                <InvitationTable
+                  invitations={pendingInvites}
+                  highlightId={highlightInviteId}
+                  isBusy={inviteBusy}
+                  onResend={canManageStaff ? (inv) => void runInvite(inv.id, () => handleResend(inv)) : undefined}
+                  onRevoke={canManageStaff ? setRevokeTarget : undefined}
+                />
+              </Section>
+            )}
+            {shown.length === 0 ? (
+              <EmptyState title={empty} />
+            ) : pendingInvites.length > 0 ? (
+              // The tab has said it; only under the invitations does the list need its name back.
+              <Section title={tab === "instructors" ? "Instructors" : "Admins"}>{list}</Section>
+            ) : (
+              list
+            )}
+          </div>
+        )}
       </div>
 
       {inviteDialog && (
-        <InviteAdminDialog
-          defaultRole={tab === "instructors" ? "instructor" : "admin"}
+        <InviteStaffDialog
+          // Archived holds both: the role that opens less is the one to start from.
+          defaultRole={tab === "admins" ? "admin" : "instructor"}
           onSubmit={handleInvite}
           onClose={() => setInviteDialog(false)}
         />
@@ -664,9 +475,9 @@ function StaffView() {
       {archiveTarget && (
         <Dialog
           open
-          onOpenChange={o => !o && setArchiveTarget(null)}
+          onOpenChange={(o) => !o && setArchiveTarget(null)}
           busy={archiveBusy}
-          title={stillAssigned ? "Still has sessions to teach" : "Archive staff?"}
+          title={stillAssigned ? "Still has sessions to teach" : `Archive ${archiveTarget.name}?`}
           description={
             stillAssigned
               ? `${archiveTarget.name} can't be archived yet. Give each of these to someone else or cancel it, then try again.`
@@ -675,7 +486,7 @@ function StaffView() {
         >
           {stillAssigned && (
             <ul className="max-h-64 divide-y divide-border overflow-y-auto rounded-lg border border-border">
-              {stillAssigned.map(s => (
+              {stillAssigned.map((s) => (
                 <li key={`${s.kind}-${s.id}`}>
                   <Link
                     href={assignedSessionHref(s)}
@@ -699,7 +510,7 @@ function StaffView() {
             <Button
               variant="danger"
               disabled={archiveBusy}
-              onClick={() => handleArchive(archiveTarget)}
+              onClick={() => void runArchive(() => handleArchive(archiveTarget))}
             >
               {archiveBusy ? "Archiving…" : stillAssigned ? "Try again" : "Archive"}
             </Button>
@@ -709,27 +520,28 @@ function StaffView() {
 
       {editTarget && (
         <StaffEditDialog
+          key={editTarget.id}
           staff={editTarget}
           canEdit={canEditTarget(editTarget)}
           canChangeRole={canManageStaff && editTarget.id !== currentStaff?.id}
-          // Signing out, resending and blocking are an admin's on the BE, with
-          // archive's own guards (not yourself, not the last admin). Block and
-          // unblock close this dialog: archive has its confirm, and both refresh
+          // Signing out, resending and archiving are an admin's on the BE, with
+          // archive's own guards (not yourself, not the last admin). Archive and
+          // Restore close this dialog: archive has its confirm, and both refresh
           // the list.
           access={{
             canRevoke: canManageStaff,
             canResend:
               canManageStaff && editTarget.status !== "archived" && !isPlaceholderEmail(editTarget.email),
-            onBlock: canArchiveTarget(editTarget)
+            onArchive: canArchiveTarget(editTarget)
               ? () => {
                   setEditTarget(null);
                   setArchiveTarget(editTarget);
                 }
               : undefined,
-            onUnblock: canManageArchived(editTarget)
+            onRestore: canManageArchived(editTarget)
               ? () => {
                   setEditTarget(null);
-                  void handleUnarchive(editTarget);
+                  void runRestore(editTarget.id, () => handleRestore(editTarget));
                 }
               : undefined,
           }}
@@ -737,7 +549,7 @@ function StaffView() {
           isSelf={editTarget.id === currentStaff?.id}
           onSubmit={handleEdit}
           onPendingEmailChanged={(id, pending) => {
-            setStaff(prev => prev.map(s => (s.id === id ? { ...s, pending_email: pending } : s)));
+            setData((was) => was && { ...was, staff: was.staff.map((s) => (s.id === id ? { ...s, pending_email: pending } : s)) });
             // Nothing moves until the link is clicked — the sign-in, and any
             // pending invitation, follow the address then.
             if (pending) toast.success(`Confirmation link sent to ${pending.email}.`);
@@ -750,23 +562,23 @@ function StaffView() {
       {revokeTarget && (
         <Dialog
           open
-          onOpenChange={o => !o && setRevokeTarget(null)}
-          busy={busyInviteId === revokeTarget.id}
-          title={`Revoke invitation?`}
+          onOpenChange={(o) => !o && setRevokeTarget(null)}
+          busy={inviteBusy(revokeTarget.id)}
+          title="Revoke invitation?"
           description={`The link sent to ${revokeTarget.email} will stop working.`}
         >
           <DialogFooter>
             <Button
               variant="ghost"
               onClick={() => setRevokeTarget(null)}
-              disabled={busyInviteId === revokeTarget.id}
+              disabled={inviteBusy(revokeTarget.id)}
             >
               Cancel
             </Button>
             <Button
               variant="danger"
-              disabled={busyInviteId === revokeTarget.id}
-              onClick={() => handleRevoke(revokeTarget)}
+              disabled={inviteBusy(revokeTarget.id)}
+              onClick={() => void runInvite(revokeTarget.id, () => handleRevoke(revokeTarget))}
             >
               Revoke
             </Button>
@@ -777,175 +589,278 @@ function StaffView() {
   );
 }
 
-// ---------------- Staff row ----------------
+// ---------------- Invitations ----------------
 
-function StaffRow({
-  staff,
-  isSelf,
-  canArchive,
-  onArchive,
-  onOpen,
-  canManageArchived,
-  onUnarchive,
-  onDelete,
-  unarchiveBusy,
-  deleteBusy,
-  onPermissionsChange,
-  permissionsBusy,
+const INVITATION_COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_8rem_7rem_10rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,0.5fr)_9rem_8rem_11rem]";
+/** A column, or the line that stands in for it, by whether the table has room for all of them. */
+const ROOMY = "hidden @[900px]:block";
+const NOT_ROOMY = "@[900px]:hidden";
+
+function InvitationTable({
+  invitations,
+  highlightId,
+  isBusy,
+  onResend,
+  onRevoke,
 }: {
-  staff: StaffApiRow;
-  isSelf: boolean;
-  canArchive?: boolean;
-  onArchive?: () => void;
-  onOpen: () => void;
-  canManageArchived?: boolean;
-  onUnarchive?: () => void;
-  onDelete?: () => void;
-  unarchiveBusy?: boolean;
-  deleteBusy?: boolean;
-  /** Saves an Instructor's switches; absent, the row shows none. */
-  onPermissionsChange?: (next: InstructorPermission[]) => void;
-  permissionsBusy?: boolean;
+  invitations: InvitationApiRow[];
+  highlightId: string | null;
+  isBusy: (id: string) => boolean;
+  /** Both left out for staff who may not. */
+  onResend?: (inv: InvitationApiRow) => void;
+  onRevoke?: (inv: InvitationApiRow) => void;
 }) {
-  const timezone = useStudioZone();
-  const isArchived = staff.status === "archived";
-  const isPending = staff.status === "pending";
-
-  // basis-full below sm: the identity owns its own line on a phone, so the meta
-  // and the action buttons wrap underneath instead of squeezing the name into a
-  // one-word-per-line column.
-  const identity = (
-    <div className="flex min-w-0 basis-full items-center gap-3 sm:flex-1 sm:basis-auto">
-      <Avatar name={staff.name} src={staff.photo_url} size={36} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-medium break-words text-ink">{staff.name}</span>
-          {staff.role === "admin" && (
-            <Badge tone="accent">
-              <Shield className="mr-0.5 h-3 w-3" /> Admin
-            </Badge>
-          )}
-          {staff.role === "instructor" && <Badge tone="cyan">Instructor</Badge>}
-          {isPending && <Badge tone="warning">Pending invite</Badge>}
-          {isSelf && <span className="text-xs text-muted">(you)</span>}
-        </div>
-        <div className="break-words text-xs text-muted sm:truncate">
-          {isPlaceholderEmail(staff.email) ? "No email — no login" : staff.email}
-        </div>
-        {staff.pending_email && (
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs">
-            <span className="min-w-0 break-words text-ink sm:truncate">{staff.pending_email.email}</span>
-            {staff.pending_email.expired ? (
-              <Badge tone="error">Link expired</Badge>
-            ) : (
-              <Badge tone="warning">Unverified</Badge>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const meta = (
-    <div className="shrink-0 text-xs text-muted">
-      {isArchived
-        ? `Archived ${staff.archived_at ? formatDate(timezone, staff.archived_at) : ""}`
-        : staff.accepted_at
-        ? `Joined ${formatDate(timezone, staff.accepted_at)}`
-        : staff.invited_at
-        ? `Invited ${formatRelative(staff.invited_at)}`
-        : "—"}
-    </div>
-  );
-
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-5">
-      {identity}
-      {meta}
-      <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-        {/* Opens read-only; the Edit button lives inside the dialog and appears
-            only for a viewer who outranks this person. */}
-        <Button size="sm" variant="ghost" onClick={onOpen}>
-          <Eye className="h-3.5 w-3.5" /> View
-        </Button>
-        {canArchive && onArchive && (
-          <Button size="sm" variant="ghost" onClick={onArchive}>
-            <Archive className="h-3.5 w-3.5" /> Archive
-          </Button>
-        )}
-        {isArchived && canManageArchived && onUnarchive && (
-          <Button size="sm" variant="ghost" disabled={unarchiveBusy} onClick={onUnarchive}>
-            <RotateCcw className="h-3.5 w-3.5" /> Unarchive
-          </Button>
-        )}
-        {isArchived && canManageArchived && onDelete && (
-          <Button size="sm" variant="ghost" disabled={deleteBusy} onClick={onDelete}>
-            <Trash2 className="h-3.5 w-3.5" /> Delete
-          </Button>
-        )}
-      </div>
-      {/* An Admin's row has none: the switches never gate an Admin. */}
-      {staff.role === "instructor" && onPermissionsChange && (
-        // Clear of View and Archive on a touch screen, where a switch answers 13px past its edge.
-        <div className="basis-full pointer-coarse:pt-2 sm:pl-12">
-          <PermissionSwitches
-            compact
-            idPrefix={`perm-${staff.id}`}
-            value={knownPermissions(staff.permissions)}
-            onChange={onPermissionsChange}
-            disabled={permissionsBusy}
-          />
-        </div>
-      )}
-    </li>
+    <TableCard>
+      <DataTable label="Pending invitations">
+        <TableHead columns={INVITATION_COLUMNS}>
+          <ColumnHead>Email</ColumnHead>
+          <ColumnHead className="hidden @[900px]:flex">Invited by</ColumnHead>
+          <ColumnHead>Sent</ColumnHead>
+          <ColumnHead>Expires</ColumnHead>
+          <ActionsHead />
+        </TableHead>
+        {invitations.map((inv) => {
+          const sent = formatRelative(inv.created_at);
+          const expires = formatRelative(inv.expires_at);
+          return (
+            <TableRow
+              key={inv.id}
+              columns={INVITATION_COLUMNS}
+              data-invitation-id={inv.id}
+              className={cn(inv.id === highlightId && "bg-accent/5 ring-1 ring-inset ring-accent")}
+            >
+              <Cell>
+                <p className="font-semibold">{inv.email}</p>
+                {inv.invited_by_staff_name && (
+                  <p className={cn(NOT_ROOMY, "text-xs text-muted")}>Invited by {inv.invited_by_staff_name}</p>
+                )}
+                <p className={cn(NARROW, "text-xs text-muted")}>
+                  Sent {sent}, expires {expires}
+                </p>
+              </Cell>
+              <Cell className={cn(ROOMY, "text-muted")}>{inv.invited_by_staff_name ?? "–"}</Cell>
+              <Cell className={cn(WIDE, "text-muted")}>{sent}</Cell>
+              <Cell className={cn(WIDE, "text-muted")}>{expires}</Cell>
+              {onResend && onRevoke && (
+                <RowActions>
+                  <RowAction disabled={isBusy(inv.id)} onClick={() => onResend(inv)} aria-label={`Resend the invitation to ${inv.email}`}>
+                    Resend
+                  </RowAction>
+                  <RowAction danger disabled={isBusy(inv.id)} onClick={() => onRevoke(inv)} aria-label={`Revoke the invitation to ${inv.email}`}>
+                    Revoke
+                  </RowAction>
+                </RowActions>
+              )}
+            </TableRow>
+          );
+        })}
+      </DataTable>
+    </TableCard>
   );
 }
 
-// ---------------- Invite-admin dialog ----------------
+// ---------------- People ----------------
 
-function InviteAdminDialog({
+const PEOPLE_COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_7rem_10rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_7rem_11rem]";
+const ARCHIVED_COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_6rem_7rem_13rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_6rem_7rem_14rem]";
+
+interface PeopleActions {
+  onOpen: (s: StaffApiRow) => void;
+  canArchive: (s: StaffApiRow) => boolean;
+  onArchive: (s: StaffApiRow) => void;
+  canManageArchived: (s: StaffApiRow) => boolean;
+  onRestore: (s: StaffApiRow) => Promise<void>;
+  onDelete: (s: StaffApiRow) => Promise<void>;
+  /** Saves an Instructor's switches; absent, the row shows none. */
+  onPermissionsChange?: (s: StaffApiRow, next: InstructorPermission[]) => Promise<void>;
+}
+
+function PeopleTable({
+  people,
+  archived,
+  selfId,
+  ...actions
+}: {
+  people: StaffApiRow[];
+  /** Both roles together, so each row says its own. */
+  archived: boolean;
+  selfId: string | null;
+} & PeopleActions) {
+  const { visible, pagination } = usePaged(people);
+  return (
+    <TableCard>
+      <DataTable label="Staff">
+        <TableHead columns={archived ? ARCHIVED_COLUMNS : PEOPLE_COLUMNS}>
+          <ColumnHead>Name</ColumnHead>
+          <ColumnHead className="hidden @[900px]:flex">Email</ColumnHead>
+          {archived && <ColumnHead>Role</ColumnHead>}
+          <ColumnHead>{archived ? "Archived" : "Joined"}</ColumnHead>
+          <ActionsHead />
+        </TableHead>
+        {visible.map((s) => (
+          <PersonRow key={s.id} staff={s} archived={archived} isSelf={s.id === selfId} {...actions} />
+        ))}
+      </DataTable>
+      <Pagination {...pagination} noun="staff" />
+    </TableCard>
+  );
+}
+
+function PersonRow({
+  staff: s,
+  archived,
+  isSelf,
+  onOpen,
+  canArchive,
+  onArchive,
+  canManageArchived,
+  onRestore,
+  onDelete,
+  onPermissionsChange,
+}: { staff: StaffApiRow; archived: boolean; isSelf: boolean } & PeopleActions) {
+  const timezone = useStudioZone();
+  const [busy, run] = useBusy();
+  const day = (iso: string) => formatDate(timezone, iso, "d MMM yyyy");
+  const since = archived
+    ? { word: "Archived", when: s.archived_at ? day(s.archived_at) : null }
+    : s.accepted_at
+      ? { word: "Joined", when: day(s.accepted_at) }
+      : { word: "Invited", when: s.invited_at ? formatRelative(s.invited_at) : null };
+  const email = (
+    <>
+      <p className="break-words">{isPlaceholderEmail(s.email) ? "No email, so no login" : s.email}</p>
+      {s.pending_email && (
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="min-w-0 break-words text-ink">{s.pending_email.email}</span>
+          {s.pending_email.expired ? <StatusTag status="expired" label="Link expired" /> : <StatusTag status="unverified" />}
+        </p>
+      )}
+    </>
+  );
+  return (
+    <TableRow columns={archived ? ARCHIVED_COLUMNS : PEOPLE_COLUMNS} className="items-center">
+      <Cell className="col-span-full flex items-center gap-3 @[640px]:col-span-1">
+        <Avatar name={s.name} src={s.photo_url} size={36} className="max-md:self-start" />
+        <div className="min-w-0">
+          <p>
+            <span className="font-semibold">{s.name}</span>
+            {isSelf && <span className="text-xs text-muted"> (you)</span>}
+          </p>
+          <div className={cn(NOT_ROOMY, "text-xs text-muted")}>{email}</div>
+          {since.when && (
+            <p className={cn(NARROW, "text-xs text-muted")}>
+              {archived && `${ROLE_LABEL[s.role]}, `}
+              {archived ? since.word.toLowerCase() : since.word} {since.when}
+            </p>
+          )}
+        </div>
+      </Cell>
+      <Cell className={cn(ROOMY, "text-muted")}>{email}</Cell>
+      {archived && <Cell className={cn(WIDE, "text-muted")}>{ROLE_LABEL[s.role]}</Cell>}
+      <Cell className={cn(WIDE, "text-muted")}>
+        {/* The heading says Joined. */}
+        {since.word === "Invited" && since.when ? `Invited ${since.when}` : (since.when ?? "–")}
+      </Cell>
+      <RowActions>
+        {/* Opens read-only; the Edit button lives inside the dialog and appears
+            only for a viewer who outranks this person. */}
+        <RowAction onClick={() => onOpen(s)} aria-label={`View ${s.name}`}>
+          View
+        </RowAction>
+        {canArchive(s) && (
+          <RowAction onClick={() => onArchive(s)} aria-label={`Archive ${s.name}`}>
+            Archive
+          </RowAction>
+        )}
+        {canManageArchived(s) && (
+          <>
+            <RowAction disabled={busy} onClick={() => void run(() => onRestore(s))} aria-label={`Restore ${s.name}`}>
+              Restore
+            </RowAction>
+            <RowAction
+              danger
+              disabled={busy}
+              onClick={() =>
+                void run(() => onDelete(s), {
+                  title: `Delete ${s.name}?`,
+                  body: "They will be removed from the portal and can’t be restored.",
+                  action: "Delete",
+                })
+              }
+              aria-label={`Delete ${s.name}`}
+            >
+              Delete
+            </RowAction>
+          </>
+        )}
+      </RowActions>
+      {/* An Admin's row has none: the switches never gate an Admin. */}
+      {!archived && s.role === "instructor" && onPermissionsChange && (
+        // Clear of View and Archive on a touch screen, where a switch answers 13px past its edge.
+        <Cell className="col-span-full pb-1 pt-2 pointer-coarse:pt-4 @[640px]:pl-[48px]">
+          <PermissionSwitches
+            compact
+            idPrefix={`perm-${s.id}`}
+            value={knownPermissions(s.permissions)}
+            onChange={(next) => void run(() => onPermissionsChange(s, next))}
+            disabled={busy}
+          />
+        </Cell>
+      )}
+    </TableRow>
+  );
+}
+
+// ---------------- Invite dialog ----------------
+
+const ROLE_OPTIONS: { value: Role; label: string }[] = [
+  { value: "admin", label: "Admin: runs the studio, all locations" },
+  { value: "instructor", label: "Instructor: teaches classes, no admin access" },
+];
+
+function InviteStaffDialog({
   defaultRole,
   onSubmit,
   onClose,
 }: {
-  defaultRole: InvitableRole;
+  defaultRole: Role;
   onSubmit: (
     email: string,
-    role: InvitableRole,
+    role: Role,
     permissions: InstructorPermission[],
-  ) => void | Promise<void>;
+  ) => Promise<void>;
   onClose: () => void;
 }) {
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<InvitableRole>(defaultRole);
+  const [role, setRole] = useState<Role>(defaultRole);
   // All three on: the common case needs no clicks, and matches the backend's default.
   const [permissions, setPermissions] = useState<InstructorPermission[]>([
     ...INSTRUCTOR_PERMISSIONS,
   ]);
-  const [submitting, setSubmitting] = useState(false);
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!email.trim()) return;
-    setSubmitting(true);
-    try {
-      await onSubmit(email.trim(), role, permissions);
-    } finally {
-      setSubmitting(false);
-    }
-  }
+  const [submitting, run] = useBusy();
 
   return (
     <Dialog
       open
-      onOpenChange={o => !o && onClose()}
+      onOpenChange={(o) => !o && onClose()}
       title="Invite staff"
       description="The emailed sign-up link expires in 7 days."
-      // The role and the permissions are buttons, which the dialog can't see change.
+      // The permissions are buttons, which the dialog can't see change.
       dirty={email !== "" || role !== defaultRole || permissions.length !== INSTRUCTOR_PERMISSIONS.length}
       busy={submitting}
     >
-      <form className="space-y-4" onSubmit={handleSubmit}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!email.trim()) return;
+          void run(() => onSubmit(email.trim(), role, permissions));
+        }}
+      >
         <div className="space-y-1.5">
           <Label htmlFor="invite-email">Email</Label>
           <Input
@@ -954,49 +869,14 @@ function InviteAdminDialog({
             required
             autoFocus
             value={email}
-            onChange={e => setEmail(e.target.value)}
+            onChange={(e) => setEmail(e.target.value)}
             placeholder="name@example.com"
           />
         </div>
 
         <div className="space-y-1.5">
           <Label>Role</Label>
-          {/* One card per row on a phone — side by side leaves no room for
-              the role descriptions. */}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <button
-              type="button"
-              onClick={() => setRole("admin")}
-              className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
-                role === "admin"
-                  ? "border-accent bg-accent/5 text-ink"
-                  : "border-border bg-card text-muted hover:text-ink"
-              }`}
-            >
-              <div className="flex items-center gap-1.5 font-medium">
-                <Shield className="h-3.5 w-3.5" /> Admin
-              </div>
-              <div className="mt-0.5 text-xs text-muted">
-                Runs the studio, all locations.
-              </div>
-            </button>
-            <button
-              type="button"
-              onClick={() => setRole("instructor")}
-              className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
-                role === "instructor"
-                  ? "border-accent bg-accent/5 text-ink"
-                  : "border-border bg-card text-muted hover:text-ink"
-              }`}
-            >
-              <div className="flex items-center gap-1.5 font-medium">
-                <Sparkles className="h-3.5 w-3.5" /> Instructor
-              </div>
-              <div className="mt-0.5 text-xs text-muted">
-                Teaches classes; no admin access.
-              </div>
-            </button>
-          </div>
+          <RadioGroup label="Role" value={role} onValueChange={setRole} options={ROLE_OPTIONS} disabled={submitting} />
         </div>
 
         {role === "instructor" && (
@@ -1016,7 +896,7 @@ function InviteAdminDialog({
             Cancel
           </Button>
           <Button type="submit" disabled={submitting || !email.trim()}>
-            {submitting ? "Sending…" : "Send invite"}
+            {submitting ? "Sending…" : "Send invitation"}
           </Button>
         </DialogFooter>
       </form>

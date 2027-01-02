@@ -14,16 +14,19 @@ import { useWorkspace } from "@/lib/workspace-context";
 
 /** Money owed an instructor that no session covers, or taken back from them. */
 export function ManualEntryDialog({
+  instructorId: first,
   onClose,
   onCreated,
 }: {
+  /** Whose pay is on screen, to start with; empty for nobody's. */
+  instructorId: string;
   onClose: () => void;
   onCreated: (entry: { instructorId: string; day: string }) => void;
 }) {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
   const { read: instructors, retry } = useRead("finance-payable-instructors", fetchPayableInstructors, { scope: "finance-lists" });
-  const [instructorId, setInstructorId] = useState("");
+  const [instructorId, setInstructorId] = useState(first);
   const [direction, setDirection] = useState<"pay" | "deduct">("pay");
   const [amount, setAmount] = useState("");
   const [amountLeft, setAmountLeft] = useState(false);
@@ -51,7 +54,7 @@ export function ManualEntryDialog({
       });
       onCreated({ instructorId, day: date });
     } catch (err) {
-      toast.error(financeErrorMessage(err, "Couldn't add the entry"));
+      toast.error(financeErrorMessage(err, "Couldn't add it"));
       setSaving(false);
     }
   }
@@ -62,7 +65,7 @@ export function ManualEntryDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Add pay entry"
+      title="Add extra pay or deduction"
       busy={saving}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
@@ -144,7 +147,7 @@ export function ManualEntryDialog({
             Cancel
           </Button>
           <Button type="submit" disabled={!valid || saving}>
-            {saving ? "Adding…" : "Add entry"}
+            {saving ? "Adding…" : "Add"}
           </Button>
         </DialogFooter>
       </form>

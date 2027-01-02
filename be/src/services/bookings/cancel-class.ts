@@ -14,7 +14,7 @@
  * (0 credits used) just release the seat — outcome `n_a`, no balance write. All in one
  * transaction; the class row is locked FOR UPDATE so it can't race in-flight bookings/cancels.
  */
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
 import { classes } from '../../db/schema/schedule'
 import { classTypes } from '../../db/schema/catalog'
@@ -92,6 +92,7 @@ export async function cancelClassInTx(
       mainInstructorId: classes.mainInstructorId,
       startsAt: classes.startsAt,
       endsAt: classes.endsAt,
+      createdAt: classes.createdAt,
       classTypeId: classes.classTypeId,
     })
     .from(classes)
@@ -109,13 +110,32 @@ export async function cancelClassInTx(
   // A class that has already finished can't be "cancelled" — that would refund
   // every attendee for a class they sat through. Mid-session cancellation (state
   // `ongoing`) stays allowed: the aircon really does break 10 minutes in.
+  // One exception: an Admin may take off a class recorded after it had ended,
+  // typed in by mistake, once nobody holds a place or a no-show on it.
   const state = computeEventState({
     startsAt: cls.startsAt,
     endsAt: cls.endsAt,
     lifecycle: cls.lifecycle,
     now,
   })
-  if (state === 'completed') throw new ConflictError('class_completed')
+  if (state === 'completed') {
+    const recordedAfter = source === 'admin' && cls.createdAt > cls.endsAt
+    // Read under the class lock, which every booking takes, so none slips in.
+    const [held] = recordedAfter
+      ? await tx
+          .select({ id: bookings.id })
+          .from(bookings)
+          .where(
+            and(
+              eq(bookings.tenantId, tenantId),
+              eq(bookings.classId, classId),
+              inArray(bookings.state, ['confirmed', 'no_show']),
+            ),
+          )
+          .limit(1)
+      : []
+    if (!recordedAfter || held) throw new ConflictError('class_completed')
+  }
 
   // All confirmed bookings → cancel + refund, below. Locked before the check-in
   // question, so a check-in in flight is either counted here or refused after.
@@ -155,7 +175,8 @@ export async function cancelClassInTx(
 
   // Everyone teaching it is told an admin cancelled it. An instructor
   // cancelling their own class tells the admins by email, not the instructors.
-  if (source === 'admin') {
+  // Nobody is told about one recorded by mistake after the fact.
+  if (source === 'admin' && state !== 'completed') {
     await recordSessionCancelledByAdmin(tenantId, {
       actorStaffId,
       kind: 'class',

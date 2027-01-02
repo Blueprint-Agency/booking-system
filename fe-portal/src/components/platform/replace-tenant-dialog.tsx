@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Upload } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, Notice } from "@/components/ui";
 import type { PlatformTenant } from "@/lib/platform";
 
 /**
@@ -46,7 +45,7 @@ export function ReplaceTenantDialog({ tenant, onOpenChange, onConfirm }: Replace
     >
       {tenant && (
         <form className="flex flex-col gap-4" onSubmit={submit}>
-          <div className="rounded-lg border border-error/40 bg-error/5 p-3 text-sm text-ink">
+          <Notice tone="red" role="note">
             <p>
               Every member, booking, class, package, payment record and staff record in{" "}
               <span className="font-medium">{tenant.name}</span> is deleted, and the archive’s are
@@ -61,10 +60,10 @@ export function ReplaceTenantDialog({ tenant, onOpenChange, onConfirm }: Replace
               Kept as they are: the studio’s address, name, branding, settings, payment account,
               term and status.
             </p>
-            <p className="mt-2 text-muted">
+            <p className="mt-2">
               Export the studio first if there is any chance you will want its current data back.
             </p>
-          </div>
+          </Notice>
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="replace-file">Archive</Label>
@@ -72,7 +71,6 @@ export function ReplaceTenantDialog({ tenant, onOpenChange, onConfirm }: Replace
               htmlFor="replace-file"
               className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-white px-3 py-2 text-sm text-ink hover:bg-paper focus-within:ring-2 focus-within:ring-accent"
             >
-              <Upload className="h-4 w-4 shrink-0 text-muted" aria-hidden />
               <span className="min-w-0 wrap-anywhere">{file ? file.name : "Choose a .zip file"}</span>
               <input
                 id="replace-file"
@@ -99,7 +97,7 @@ export function ReplaceTenantDialog({ tenant, onOpenChange, onConfirm }: Replace
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="ghost"onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <Button type="submit" variant="danger" disabled={!file || !matches}>

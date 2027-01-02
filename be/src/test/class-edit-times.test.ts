@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, sql, inArray } from 'drizzle-orm'
 import { inTenantContext, integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
 
 const run = Date.now().toString(36)
@@ -515,8 +515,9 @@ describe('editing a class’s times over HTTP', { skip: integrationTestsEnabled 
       .insert(schema.rooms)
       .values({ tenantId: tenant.id, locationId, name: `${TAG} spare`, capacity: 20 })
       .returning({ id: schema.rooms.id })
-    const create = (by: Staff, role: 'admin' | 'instructor', startsAt: Date) =>
+    const create = (by: Staff, role: 'admin' | 'instructor', startsAt: Date, extra: object = {}) =>
       send('POST', `/portal/${role}/schedule/classes`, by.headers, {
+        ...extra,
         class_type_id: classTypeId,
         main_instructor_id: walkIn.id,
         location_id: locationId,
@@ -537,9 +538,150 @@ describe('editing a class’s times over HTTP', { skip: integrationTestsEnabled 
         assert.ok(refused.body.message)
       }
     }
+    // Neither refusal is lifted by the flag said falsely.
+    const untrue = await create(admin, 'admin', new Date(Date.now() - 24 * 60 * MINUTE), { allow_past: false })
+    assert.equal(untrue.body.error, 'starts_at_in_past')
     const running = await create(admin, 'admin', new Date(Date.now() - 20 * MINUTE))
     assert.equal(running.status, 201, JSON.stringify(running.body))
     await harness.db.delete(schema.classes).where(eq(schema.classes.id, running.body.id))
     await harness.db.delete(schema.rooms).where(eq(schema.rooms.id, spare!.id))
+  })
+
+  test('SCH-102 a class already over is created when staff say so: nobody is told or nagged, staff add who came, and members still cannot book it', async () => {
+    const teacher = await staff('recorded', 'instructor')
+    const [spare] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: tenant.id, locationId, name: `${TAG} recorded`, capacity: 20 })
+      .returning({ id: schema.rooms.id })
+    const startsAt = new Date(Math.floor((Date.now() - 48 * HOUR) / MINUTE) * MINUTE)
+    const body = (at: Date) => ({
+      class_type_id: classTypeId,
+      main_instructor_id: teacher.id,
+      location_id: locationId,
+      room_id: spare!.id,
+      starts_at: at.toISOString(),
+      ends_at: new Date(at.getTime() + HOUR).toISOString(),
+      capacity_online: 5,
+      credit_cost: 2,
+      allow_past: true,
+    })
+    const made = await send('POST', '/portal/admin/schedule/classes', admin.headers, {
+      ...body(startsAt),
+      instructor_pay_sgd: 40,
+    })
+    assert.equal(made.status, 201, JSON.stringify(made.body))
+    const own = await send(
+      'POST',
+      '/portal/instructor/schedule/classes',
+      teacher.headers,
+      body(new Date(startsAt.getTime() - 3 * HOUR)),
+    )
+    assert.equal(own.status, 201, JSON.stringify(own.body))
+
+    // A clash is judged as for any other class.
+    const clash = await send('POST', '/portal/admin/schedule/classes', admin.headers, body(startsAt))
+    assert.equal(clash.body.error, 'schedule_conflict', JSON.stringify(clash.body))
+
+    const row = await classRow(made.body.id)
+    assert.equal(row.instructorPaySgd, '40.00')
+    assert.ok(row.checkinNagSentAt, 'claimed, so the nag job never picks it up')
+    const told = await harness.db.select().from(schema.staffUpdates).where(eq(schema.staffUpdates.recipientStaffId, teacher.id))
+    assert.deepEqual(told, [])
+    const audit = await harness.db.select().from(schema.auditLog).where(eq(schema.auditLog.targetId, made.body.id))
+    assert.ok(audit.some(a => (a.payload as { detail?: { allow_past?: boolean } }).detail?.allow_past === true))
+
+    const holder = await member()
+    const refused = await send('POST', '/me/bookings/class', holder.headers, { class_id: made.body.id })
+    assert.equal(refused.body.error, 'class_already_started', JSON.stringify(refused.body))
+    assert.equal(await creditsLeft(holder.clientId), 5)
+
+    const added = await send('POST', `/portal/admin/schedule/classes/${made.body.id}/bookings`, admin.headers, {
+      client_id: holder.clientId,
+    })
+    assert.equal(added.status, 201, JSON.stringify(added.body))
+    assert.equal(await creditsLeft(holder.clientId), 3)
+
+    const { scheduledJobs } = await import('../jobs')
+    await scheduledJobs.sendCheckInNags()
+    await scheduledJobs.expireWaitlists()
+    const mail = await harness.db
+      .select({ slug: schema.emailLog.templateSlug })
+      .from(schema.emailLog)
+      .where(inArray(schema.emailLog.recipientUserId, [holder.clientId, teacher.id]))
+    assert.deepEqual(mail, [])
+    assert.equal(await creditsLeft(holder.clientId), 3)
+  })
+
+  test('CXL-102 an Admin cancels a class recorded after it ended once nobody is on it, and it can be recorded again; any other ended class stays', async () => {
+    const teacher = await staff('mistyped', 'instructor')
+    const [spare] = await harness.db
+      .insert(schema.rooms)
+      .values({ tenantId: tenant.id, locationId, name: `${TAG} mistyped`, capacity: 20 })
+      .returning({ id: schema.rooms.id })
+    const startsAt = new Date(Math.floor((Date.now() - 96 * HOUR) / MINUTE) * MINUTE)
+    const record = () =>
+      send('POST', '/portal/admin/schedule/classes', admin.headers, {
+        class_type_id: classTypeId,
+        main_instructor_id: teacher.id,
+        location_id: locationId,
+        room_id: spare!.id,
+        starts_at: startsAt.toISOString(),
+        ends_at: new Date(startsAt.getTime() + HOUR).toISOString(),
+        capacity_online: 5,
+        credit_cost: 2,
+        instructor_pay_sgd: 40,
+        allow_past: true,
+      })
+    const made = await record()
+    assert.equal(made.status, 201, JSON.stringify(made.body))
+    const cancel = (id: string) => send('POST', `/portal/admin/schedule/classes/${id}/cancel`, admin.headers)
+    const byInstructor = () =>
+      send('POST', `/portal/instructor/schedule/classes/${made.body.id}/cancel`, teacher.headers, { reason: 'Mistake' })
+
+    const holder = await member()
+    const added = await send('POST', `/portal/admin/schedule/classes/${made.body.id}/bookings`, admin.headers, {
+      client_id: holder.clientId,
+    })
+    assert.equal(added.status, 201, JSON.stringify(added.body))
+    const held = await cancel(made.body.id)
+    assert.deepEqual([held.status, held.body.error], [409, 'class_completed'], JSON.stringify(held.body))
+    assert.equal(await creditsLeft(holder.clientId), 3)
+
+    const dropped = await send('POST', `/portal/admin/bookings/${added.body.booking_id}/cancel`, admin.headers, {
+      credit: 'return',
+    })
+    assert.equal(dropped.status, 200, JSON.stringify(dropped.body))
+    assert.equal(await creditsLeft(holder.clientId), 5)
+    const mail = () =>
+      harness.db
+        .select({ id: schema.emailLog.id })
+        .from(schema.emailLog)
+        .where(inArray(schema.emailLog.recipientUserId, [holder.clientId, teacher.id]))
+    const mailed = (await mail()).length
+
+    assert.equal((await byInstructor()).body.error, 'class_completed')
+    const done = await cancel(made.body.id)
+    assert.equal(done.status, 200, JSON.stringify(done.body))
+    assert.equal((await classRow(made.body.id)).lifecycle, 'cancelled')
+    assert.equal((await mail()).length, mailed)
+    assert.equal(await creditsLeft(holder.clientId), 5)
+    const told = await harness.db.select().from(schema.staffUpdates).where(eq(schema.staffUpdates.recipientStaffId, teacher.id))
+    assert.deepEqual(told, [])
+    const audit = await harness.db.select().from(schema.auditLog).where(eq(schema.auditLog.targetId, made.body.id))
+    assert.ok(audit.some(a => a.action.endsWith('/cancel')))
+
+    const again = await record()
+    assert.equal(again.status, 201, JSON.stringify(again.body))
+
+    // One that was on the timetable before it ended was held: it stays, booked or not.
+    const ran = await addClass()
+    await startedAgo(ran.id, 5 * HOUR)
+    await harness.db
+      .update(schema.classes)
+      .set({ createdAt: new Date(Date.now() - 24 * HOUR) })
+      .where(eq(schema.classes.id, ran.id))
+    const kept = await cancel(ran.id)
+    assert.deepEqual([kept.status, kept.body.error], [409, 'class_completed'], JSON.stringify(kept.body))
+    assert.equal((await classRow(ran.id)).lifecycle, 'active')
   })
 })

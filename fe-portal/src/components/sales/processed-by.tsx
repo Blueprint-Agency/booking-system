@@ -8,6 +8,7 @@ import {
   processedByFailure,
   processorOptions,
   saveProcessedBy,
+  sellerName,
   type ProcessedBy,
   type Processor,
 } from "@/lib/processed-by";
@@ -17,7 +18,7 @@ import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
 /**
- * Who processed a sale: the field a sale is added with, and the line that shows
+ * Who sold a sale (`processed_by` to the API): the field a sale is added with, and the line that shows
  * it on one already made, with the dialog that changes it. Finance and the
  * customer's page use the same line, so both change it the same way.
  */
@@ -26,30 +27,28 @@ export const useProcessors = () => useRead<Processor[]>("sale-processors", fetch
 
 export function ProcessedByField({
   id,
-  customerName,
   value,
   onChange,
   past,
 }: {
   id: string;
-  customerName: string;
   value: string;
   onChange: (chosen: string) => void;
-  /** For a sale already made: whoever processed it may have left since. */
+  /** For a sale already made: whoever sold it may have left since. */
   past?: boolean;
 }) {
   const { read, retry } = useProcessors();
   const options = useMemo(
-    () => processorOptions(customerName, read.status === "loaded" ? read.data : [], { past }),
-    [customerName, read, past],
+    () => processorOptions(read.status === "loaded" ? read.data : [], { past }),
+    [read, past],
   );
   return (
     <div className="space-y-1.5">
-      <Label htmlFor={id}>Processed by</Label>
+      <Label htmlFor={id}>Sold by</Label>
       <SelectMenu
         id={id}
         required
-        requiredMessage="Choose who processed this sale."
+        requiredMessage="Choose who sold this."
         disabled={read.status === "loading"}
         value={value}
         onChange={onChange}
@@ -66,14 +65,12 @@ export function ProcessedByField({
 export function ProcessedByValue({
   value,
   what,
-  customerName,
   onChanged,
   className,
 }: {
   value: ProcessedBy;
   /** What was sold, for the button's name and the dialog's: "Bundle of 10". */
   what: string;
-  customerName: string;
   /** Left out for somebody who may only read it. */
   onChanged?: (now: ProcessedBy) => void;
   className?: string;
@@ -81,12 +78,13 @@ export function ProcessedByValue({
   const [changing, setChanging] = useState(false);
   return (
     <span className={cn("inline-flex min-w-0 flex-wrap items-baseline gap-x-2", className)}>
-      <span className={cn("min-w-0 break-words", value.by === "not_set" && "text-muted")}>{value.name}</span>
+      <span className={cn("min-w-0 break-words", value.by === "not_set" && "text-muted")}>{sellerName(value)}</span>
       {onChanged && (
         <button
           type="button"
+          data-compact
           aria-haspopup="dialog"
-          aria-label={`${value.by === "not_set" ? "Set" : "Change"} who processed ${what}`}
+          aria-label={`${value.by === "not_set" ? "Set" : "Change"} who sold ${what}`}
           onClick={() => setChanging(true)}
           className="tap-area rounded font-semibold text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
@@ -97,7 +95,6 @@ export function ProcessedByValue({
         <ProcessedByDialog
           value={value}
           what={what}
-          customerName={customerName}
           onClose={() => setChanging(false)}
           onSaved={(now) => {
             setChanging(false);
@@ -112,13 +109,11 @@ export function ProcessedByValue({
 function ProcessedByDialog({
   value,
   what,
-  customerName,
   onClose,
   onSaved,
 }: {
   value: ProcessedBy;
   what: string;
-  customerName: string;
   onClose: () => void;
   onSaved: (now: ProcessedBy) => void;
 }) {
@@ -130,8 +125,8 @@ function ProcessedByDialog({
   async function save() {
     if (!api) return;
     try {
-      const saved = await saveProcessedBy(api, value, chosen, customerName);
-      toast.success(`Saved. Processed by ${saved.name}.`);
+      const saved = await saveProcessedBy(api, value, chosen);
+      toast.success(saved.by === "customer" ? "Saved as a self-purchase." : `Saved. Sold by ${saved.name}.`);
       onSaved(saved);
     } catch (err) {
       toast.error(processedByFailure(err));
@@ -139,7 +134,7 @@ function ProcessedByDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()} title="Who processed this sale?" description={what} busy={busy}>
+    <Dialog open onOpenChange={(open) => !open && onClose()} title="Who sold this?" description={what} busy={busy}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
@@ -147,7 +142,7 @@ function ProcessedByDialog({
           if (chosen && chosen !== now) void run(save);
         }}
       >
-        <ProcessedByField id="processed-by" customerName={customerName} value={chosen} onChange={setChosen} past />
+        <ProcessedByField id="processed-by" value={chosen} onChange={setChosen} past />
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel

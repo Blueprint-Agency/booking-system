@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
-import { Button, Dialog, LoadFailure, Pagination, usePaged } from "@/components/ui";
+import { Button, ContentLoading, Dialog, LoadFailure, Pagination, usePaged } from "@/components/ui";
 import { rowsOf } from "@/lib/failed-read";
 import { useRead } from "@/lib/use-read";
 import { ScheduleFromCorporateRequestDialog } from "@/components/corporate-requests/schedule-from-corporate-request-dialog";
@@ -82,9 +81,7 @@ export function CorporateRequestPickerDialog({
       dirty={false}
     >
       {loading ? (
-        <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
+        <ContentLoading label="Loading the pending corporate requests" className="min-h-24" />
       ) : failed ? (
         <div className="space-y-3">
           <LoadFailure what="the pending corporate requests" onRetry={retry} className="py-4" />
@@ -113,9 +110,9 @@ export function CorporateRequestPickerDialog({
                 <button
                   type="button"
                   onClick={() => setPicked(r)}
-                  className="block min-h-11 w-full px-3 py-2 text-left hover:bg-paper"
+                  className="block w-full px-3 py-2.5 text-left hover:bg-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                 >
-                  <div className="break-words text-sm font-medium text-ink">
+                  <div className="break-words text-sm font-semibold text-ink">
                     {r.client.name}
                   </div>
                   <div className="text-xs text-muted">{r.package.name}</div>

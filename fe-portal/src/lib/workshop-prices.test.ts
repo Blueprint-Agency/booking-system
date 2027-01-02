@@ -30,7 +30,7 @@ test("WSP-76 the editor opened from the list leads back to the list where it was
     assert.match(pathname, /^\/admin\/workshops\/(w1\/edit|new)$/);
     assert.deepEqual(workshopListBack(search), {
       href: "/admin/workshops?view=past&page=2",
-      label: "Back to Workshops & Retreats",
+      label: "Workshops & retreats",
     });
   }
   assert.equal(workshopListBack("").href, "/admin/workshops");

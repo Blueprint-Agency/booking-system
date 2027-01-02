@@ -1,8 +1,7 @@
 "use client";
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Dialog, DialogFooter, Input, Label } from "@/components/ui";
+import { Button, confirmAction, Dialog, DialogFooter, Input, Label } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import {
   clearPaymentCredentials,
@@ -139,9 +138,11 @@ export function PaymentCredentialsDialog({
   async function clear() {
     if (!tenant) return;
     if (
-      !window.confirm(
-        `Remove ${tenant.name}'s payment credentials? It stops taking online payments straight away, and its webhook endpoint is deleted from its Stripe account. Its stored credentials are destroyed and cannot be recovered — they would have to be entered again.`,
-      )
+      !(await confirmAction({
+        title: `Remove ${tenant.name}'s payment credentials?`,
+        body: "It stops taking online payments straight away, and its webhook endpoint is deleted from its Stripe account. Its stored credentials are destroyed and cannot be recovered: they would have to be entered again.",
+        action: "Stop online payments",
+      }))
     ) {
       return;
     }
@@ -170,7 +171,7 @@ export function PaymentCredentialsDialog({
         tenant
           ? tenant.payments.configured
             ? `${tenant.name} charges on its own account (${tenant.payments.account_id}). Entering a new secret key here replaces it.`
-            : `${tenant.name} isn't taking online payments — its payments are not set up. Entering its Stripe secret key lets it take them, on its own account.`
+            : `${tenant.name} isn't taking online payments: they are not set up. Entering its Stripe secret key lets it take them, on its own account.`
           : ""
       }
     >
@@ -218,16 +219,14 @@ export function PaymentCredentialsDialog({
         <DialogFooter>
           {tenant?.payments.configured && (
             <Button type="button" variant="secondary" disabled={busy} onClick={() => void clear()}>
-              {clearing && <Loader2 className="h-4 w-4 animate-spin" />}
               Stop online payments
             </Button>
           )}
-          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             Close
           </Button>
           <Button type="submit" disabled={!canSubmit}>
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            {tenant?.payments.configured ? "Replace key" : "Save key"}
+            {submitting ? "Saving…" : tenant?.payments.configured ? "Replace key" : "Save key"}
           </Button>
         </DialogFooter>
       </form>

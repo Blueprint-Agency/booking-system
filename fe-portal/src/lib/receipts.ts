@@ -8,6 +8,8 @@
  * is the member's Receipt's, so the admin and the member read one Receipt the
  * same way on a call.
  */
+import { formatSgd } from "./formatters";
+
 export type ReceiptStatus = "issued" | "refunded";
 
 export const RECEIPT_KINDS = [
@@ -93,9 +95,9 @@ export interface Receipt {
   html: string;
 }
 
-/** Money as the Receipt prints it: `S$150.00`, always to the cent. */
+/** What a Receipt came to, always to the cent: `S$1,150.00`. */
 export function receiptAmount(sgd: string): string {
-  return `S$${(Math.round(Number(sgd) * 100) / 100).toFixed(2)}`;
+  return formatSgd(Number(sgd), { cents: true });
 }
 
 const KIND_LABELS: Record<ReceiptKind, string> = {

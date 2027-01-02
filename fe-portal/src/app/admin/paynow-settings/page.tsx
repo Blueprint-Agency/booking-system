@@ -1,8 +1,19 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { ImageUp, Loader2, QrCode, Save } from "lucide-react";
 import { toast } from "sonner";
-import { Badge, Button, FormSection, Input, Label, LoadFailure, PageHeader, Textarea } from "@/components/ui";
+import {
+  Button,
+  ContentLoading,
+  FormActions,
+  FormSection,
+  Input,
+  Label,
+  LoadFailure,
+  PageHeader,
+  Switch,
+  TableCard,
+  Textarea,
+} from "@/components/ui";
 import {
   checkoutSummary,
   getPaynowSettings,
@@ -42,19 +53,17 @@ export default function PaynowSettingsPage() {
   const dirty = saved !== null && (draft.number !== saved.number || draft.message !== saved.message);
   const unsaved = useUnsavedChanges(dirty);
 
-  if (read.status === "failed") {
+  if (read.status === "failed" || !settings || !saved) {
     return (
-      <LoadFailure
-        what="the PayNow settings"
-        onRetry={retry}
-        className="rounded-xl border border-border bg-card"
-      />
-    );
-  }
-  if (!settings || !saved) {
-    return (
-      <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading PayNow settings…
+      <div>
+        <PageHeader title="PayNow settings" />
+        {read.status === "failed" ? (
+          <TableCard>
+            <LoadFailure what="the PayNow settings" onRetry={retry} />
+          </TableCard>
+        ) : (
+          <ContentLoading label="Loading the PayNow settings" />
+        )}
       </div>
     );
   }
@@ -100,45 +109,33 @@ export default function PaynowSettingsPage() {
       <PageHeader title="PayNow settings" />
 
       <div className="space-y-6">
-        <section className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold text-ink">Offer PayNow at checkout</h2>
-            <p className="mt-0.5 text-sm text-muted">{checkoutSummary(settings)}</p>
+        <FormSection title="PayNow at checkout">
+          <div className="space-y-1.5">
+            <label className="flex w-fit cursor-pointer items-center gap-3">
+              <Switch
+                checked={settings.enabled}
+                disabled={busy !== null}
+                aria-labelledby="offer-paynow"
+                onChange={(on) => void save("switch", on, on ? "PayNow turned on." : "PayNow turned off.")}
+              />
+              <span id="offer-paynow" className="min-w-0 text-sm font-medium text-ink">
+                Offer PayNow at checkout
+              </span>
+            </label>
+            <p className="text-sm text-muted">{checkoutSummary(settings)}</p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={settings.enabled}
-            aria-label="Offer PayNow at checkout"
-            disabled={busy !== null}
-            onClick={() =>
-              save("switch", !settings.enabled, settings.enabled ? "PayNow turned off." : "PayNow turned on.")
-            }
-            className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors before:absolute before:-inset-2 before:content-[''] disabled:opacity-50 ${
-              settings.enabled ? "bg-accent" : "bg-border"
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                settings.enabled ? "translate-x-5" : "translate-x-0.5"
-              }`}
-            />
-          </button>
-        </section>
+        </FormSection>
 
-        <section className="flex items-start justify-between gap-4 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold text-ink">Card payments</h2>
-            <p className="mt-0.5 text-sm text-muted">
+        <FormSection title="Card payments">
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium text-ink">{settings.card_payments ? "Connected" : "Not set up"}</p>
+            <p className="text-sm text-muted">
               {settings.card_payments
                 ? "Taken through your Stripe account."
                 : "Contact ReserveToday to connect your Stripe account. You can sell by PayNow without it."}
             </p>
           </div>
-          <Badge tone={settings.card_payments ? "sage" : "neutral"} className="mt-0.5 shrink-0">
-            {settings.card_payments ? "Connected" : "Not set up"}
-          </Badge>
-        </section>
+        </FormSection>
 
         <FormSection title="Your PayNow QR">
           <div className="flex flex-wrap items-center gap-4">
@@ -147,7 +144,7 @@ export default function PaynowSettingsPage() {
                 // eslint-disable-next-line @next/next/no-img-element -- the studio's own upload, any size
                 <img src={settings.qr_url} alt="Your PayNow QR code" className="h-full w-full object-contain p-3" />
               ) : (
-                <QrCode className="h-10 w-10 text-muted" aria-hidden />
+                <span className="text-sm text-muted">No QR yet</span>
               )}
             </div>
             <div className="space-y-2">
@@ -163,8 +160,7 @@ export default function PaynowSettingsPage() {
                 }}
               />
               <Button type="button" variant="secondary" disabled={busy !== null} onClick={() => fileInput.current?.click()}>
-                {busy === "qr" ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageUp className="h-4 w-4" />}
-                {settings.qr_url ? "Replace QR" : "Upload QR"}
+                {busy === "qr" ? "Uploading…" : settings.qr_url ? "Replace QR" : "Upload QR"}
               </Button>
               <p className="text-xs text-muted">JPG, PNG or WebP, up to 5MB.</p>
               {/* Kept: a wrong QR sends every customer's money to somebody else. */}
@@ -218,14 +214,14 @@ export default function PaynowSettingsPage() {
               </div>
             )}
           </FormSection>
-          <div className="mt-6 flex justify-end gap-2">
+          <FormActions className="mt-6">
             <Button type="button" variant="ghost" disabled={!dirty || busy !== null} onClick={() => setDraft(saved)}>
               Reset
             </Button>
             <Button type="submit" disabled={!dirty || busy !== null}>
-              {busy === "save" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save
+              {busy === "save" ? "Saving…" : "Save settings"}
             </Button>
-          </div>
+          </FormActions>
         </form>
       </div>
     </div>

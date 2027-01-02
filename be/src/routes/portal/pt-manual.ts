@@ -30,6 +30,8 @@ const manualFields = {
   override: z.boolean().optional(),
   // "Book anyway" after `time_clash`: a member holds a booking at an overlapping time.
   allow_clash: z.boolean().optional(),
+  // "Add it anyway?" to a session in the past.
+  allow_past: z.boolean().optional(),
 }
 
 // Only an Admin sets pay: blank leaves the session Unpriced and an Admin prices
@@ -59,6 +61,7 @@ export function manualSessionFields(body: ManualBody) {
     members: body.members.map(m => ({ clientId: m.client_id, clientPackageId: m.client_package_id ?? null })),
     override: body.override === true,
     allowClash: body.allow_clash === true,
+    allowPast: body.allow_past === true,
   }
 }
 
@@ -71,6 +74,7 @@ export const addManualMemberSchema = z.object({
   client_package_id: z.string().uuid().optional(),
   override: z.boolean().optional(),
   allow_clash: z.boolean().optional(),
+  allow_past: z.boolean().optional(),
 })
 
 type AddMemberBody = z.infer<typeof addManualMemberSchema>
@@ -81,6 +85,7 @@ export function addManualMemberFields(body: AddMemberBody) {
     clientPackageId: body.client_package_id ?? null,
     override: body.override === true,
     allowClash: body.allow_clash === true,
+    allowPast: body.allow_past === true,
   }
 }
 

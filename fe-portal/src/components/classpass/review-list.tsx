@@ -1,21 +1,34 @@
 "use client";
 import { Link } from "@/components/ui/link";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Loader2 } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
-  Badge,
+  ActionsHead,
   Button,
   buttonStyles,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
+  EmptyState,
+  FilterSelect,
   LoadFailure,
   namedOptions,
+  NARROW,
   Pagination,
+  PRESSED,
   RadioGroup,
+  RowAction,
+  RowActions,
+  RowDetails,
+  RowToggle,
+  Section,
   SelectMenu,
-  Tabs,
-  TabsList,
-  TabsTrigger,
+  TableCard,
+  TableHead,
+  TableRow,
   usePaged,
+  WIDE,
 } from "@/components/ui";
 import { ApiError, type Api } from "@/lib/api";
 import { withWantedFirst } from "@/lib/attention";
@@ -39,9 +52,11 @@ import {
   reviewWhatLine,
   type ClassPassReviewItem,
 } from "@/lib/classpass-review";
+import { useRowBusy } from "@/lib/use-busy";
 import type { ApiScheduleEntry } from "@/lib/use-schedule";
+import { cn } from "@/lib/utils";
 import { DismissedReview } from "./dismissed-list";
-import { DetailsToggle, ReviewDetails } from "./review-details";
+import { ReviewDetails, ReviewWhat } from "./review-details";
 
 function refusal(err: unknown): string {
   const code = err instanceof ApiError ? (err.body as { error?: string } | null)?.error : undefined;
@@ -77,6 +92,9 @@ function refusal(err: unknown): string {
 
 type Locations = { id: string; name: string; archivedAt: string | null }[];
 
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_7.5rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_18rem]";
+
 /**
  * ClassPass review: every ClassPass email the importer couldn't place (or kept
  * while it was off), one row each, until an Admin books it into a class,
@@ -110,7 +128,7 @@ export function ClassPassReview({
   /** Something was booked, closed or mapped: the list, mappings and counts are stale. */
   onChanged: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  const { isBusy, run: runRow } = useRowBusy();
   const [view, setView] = useState<"open" | "dismissed">("open");
   // A bell link names an open item, listed first: bring that list and page back, once per link.
   const [seenLink, setSeenLink] = useState(linkNo);
@@ -121,79 +139,96 @@ export function ClassPassReview({
   const ordered = useMemo(() => withWantedFirst(items ?? [], focusId), [items, focusId]);
   const { visible, pagination } = usePaged(ordered, linkNo, { keepPage: true });
 
-  async function run<T>(work: () => Promise<T>, done: (result: T) => string, undo?: () => void): Promise<void> {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const result = await work();
-      toast.success(done(result), undo && { action: { label: "Undo", onClick: undo } });
-    } catch (err) {
-      toast.error(refusal(err));
-    } finally {
-      onChanged();
-      setBusy(false);
-    }
-  }
+  const run = <T,>(id: string, work: () => Promise<T>, done: (result: T) => string, undo?: () => void) =>
+    runRow(id, async () => {
+      try {
+        const result = await work();
+        toast.success(done(result), undo && { action: { label: "Undo", onClick: undo } });
+      } catch (err) {
+        toast.error(refusal(err));
+      } finally {
+        onChanged();
+      }
+    });
 
-  const restore = (id: string) => void run(() => restoreClassPassReviewItem(api, id), restoredSummary);
+  const restore = (id: string) => void run(id, () => restoreClassPassReviewItem(api, id), restoredSummary);
 
   const count = items?.length ?? 0;
 
   return (
-    <section aria-labelledby="classpass-review-heading">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h2 id="classpass-review-heading" className="text-base font-semibold text-ink">
-          Needs review{count > 0 && <span className="ml-1.5 font-normal text-muted">{count}</span>}
-        </h2>
-        <Tabs value={view} onValueChange={(v) => setView(v as typeof view)}>
-          <TabsList>
-            <TabsTrigger value="open">To review</TabsTrigger>
-            <TabsTrigger value="dismissed">Dismissed</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
-
-      {view === "dismissed" ? (
-        <DismissedReview api={api} locationId={locationId} revision={items} busy={busy} onRestore={restore} />
-      ) : loadError && !items ? (
-        <LoadFailure what="the review list" variant="inline" onRetry={onReload} />
-      ) : items === null ? (
-        <div className="flex items-center gap-2 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
-      ) : items.length === 0 ? (
-        <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-4 py-5 shadow-soft">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-sage" aria-hidden />
-          <p className="text-sm font-medium text-ink">Nothing to review</p>
-        </div>
-      ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          <ul className="divide-y divide-border">
-            {visible.map((item) => (
-              <ReviewRow
-                key={item.id}
-                api={api}
-                item={item}
-                locations={locations}
-                focused={item.id === focusId}
-                linkNo={linkNo}
-                busy={busy}
-                onBook={(classId) => run(() => bookClassPassReviewItem(api, item.id, classId), () => "Booked.")}
-                onDismiss={() =>
-                  run(
-                    () => dismissClassPassReviewItem(api, item.id),
-                    () => "Dismissed.",
-                    () => restore(item.id),
-                  )
-                }
-                onMap={(to) => run(() => mapClassPassReviewLocation(api, item.id, to), (r) => mappedSummary(r.items))}
-              />
-            ))}
-          </ul>
-          <Pagination {...pagination} noun="review items" />
-        </div>
+    <Section
+      title="Needs review"
+      aside={
+        <>
+          {count > 0 && <span className="text-sm tabular-nums text-muted">{count} to review</span>}
+          <div className="max-md:w-36">
+            <FilterSelect
+              label="Which bookings"
+              rest="open"
+              value={view}
+              onChange={(v) => setView(v as typeof view)}
+              options={[
+                { value: "open", label: "To review" },
+                { value: "dismissed", label: "Dismissed" },
+              ]}
+            />
+          </div>
+        </>
+      }
+    >
+      {view === "dismissed" && (
+        <DismissedReview api={api} locationId={locationId} revision={items} isBusy={isBusy} onRestore={restore} />
       )}
-    </section>
+      {/* Kept while Dismissed is looked at, with the class or location being picked. */}
+      <div hidden={view !== "open"}>
+        {loadError && !items ? (
+          <TableCard>
+            <LoadFailure what="the review list" onRetry={onReload} />
+          </TableCard>
+        ) : items === null ? (
+          <ContentLoading label="Loading the review list" className="min-h-28" />
+        ) : items.length === 0 ? (
+          <EmptyState title="Nothing to review." />
+        ) : (
+          <TableCard>
+            <DataTable label="Needs review">
+              <TableHead columns={COLUMNS}>
+                <ColumnHead>Customer</ColumnHead>
+                <ColumnHead>Booking</ColumnHead>
+                <ColumnHead>Why it’s here</ColumnHead>
+                <ActionsHead />
+              </TableHead>
+              {visible.map((item) => (
+                <ReviewRow
+                  key={item.id}
+                  api={api}
+                  item={item}
+                  locations={locations}
+                  focused={item.id === focusId}
+                  linkNo={linkNo}
+                  busy={isBusy(item.id)}
+                  onBook={(classId) =>
+                    void run(item.id, () => bookClassPassReviewItem(api, item.id, classId), () => "Booked.")
+                  }
+                  onDismiss={() =>
+                    void run(
+                      item.id,
+                      () => dismissClassPassReviewItem(api, item.id),
+                      () => "Dismissed.",
+                      () => restore(item.id),
+                    )
+                  }
+                  onMap={(to) =>
+                    void run(item.id, () => mapClassPassReviewLocation(api, item.id, to), (r) => mappedSummary(r.items))
+                  }
+                />
+              ))}
+            </DataTable>
+            <Pagination {...pagination} noun="review items" />
+          </TableCard>
+        )}
+      </div>
+    </Section>
   );
 }
 
@@ -220,13 +255,20 @@ function ReviewRow({
   onMap: (locationId: string) => void;
 }) {
   const timezone = useStudioZone();
-  const rowRef = useRef<HTMLLIElement>(null);
+  const rowId = `classpass-review-${item.id}`;
+  const detailsId = `${rowId}-details`;
+  const [opened, setOpened] = useState<boolean | null>(null);
+  const open = opened ?? focused;
+  // Followed again, a link opens the row it opened before.
+  const [seenLink, setSeenLink] = useState(linkNo);
+  if (seenLink !== linkNo) {
+    setSeenLink(linkNo);
+    if (focused) setOpened(true);
+  }
   useEffect(() => {
-    if (focused) rowRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [focused, linkNo]);
+    if (focused) document.getElementById(rowId)?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [focused, linkNo, rowId]);
 
-  const [detailsOpen, setDetailsOpen] = useState<boolean | null>(null);
-  const showDetails = detailsOpen ?? focused;
   const [classes, setClasses] = useState<ApiScheduleEntry[] | null>(null);
   const [picking, setPicking] = useState(false);
   const [classId, setClassId] = useState<string | null>(null);
@@ -240,8 +282,11 @@ function ReviewRow({
   const memberName = item.member_name ? displayName(item.member_name) : null;
   const who = memberName ?? item.member_email ?? "Unknown member";
   const what = reviewWhatLine(item, (iso) => formatDateTime(timezone, iso));
+  const reason = item.kind === "cancellation" ? "Cancellation" : reviewReasonLabel(item.reason);
 
   async function pickClass() {
+    setOpened(true);
+    if (picking) return;
     setPicking(true);
     setClasses(null);
     try {
@@ -254,119 +299,105 @@ function ReviewRow({
     }
   }
 
-  const bookButton = (variant: "primary" | "ghost", label = "Book into a class") => (
-    <Button size="sm" variant={variant} disabled={busy} onClick={() => void pickClass()}>
-      {label}
-    </Button>
-  );
-  const dismissButton = (variant: "secondary" | "ghost") => (
-    <Button size="sm" variant={variant} disabled={busy} onClick={onDismiss}>
-      Dismiss
-    </Button>
-  );
-
   return (
-    <li
-      ref={rowRef}
-      id={`classpass-review-${item.id}`}
-      className={`scroll-mt-24 px-4 py-4 sm:px-5 ${focused ? "bg-accent/5" : ""}`}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-        <div className="min-w-0">
-          <p className="break-words font-medium text-ink sm:truncate">{who}</p>
-          {what && <p className="text-sm text-muted">{what}</p>}
-        </div>
-        <Badge tone={item.reason === "unparsed" || item.reason === "import_error" ? "error" : "warning"}>
-          {item.kind === "cancellation" ? "Cancellation" : reviewReasonLabel(item.reason)}
-        </Badge>
-      </div>
-      <p className="mt-2 text-sm text-ink">{hint}</p>
-
-      {picking ? (
-        <div className="mt-3 space-y-3">
-          {classes === null ? (
-            <span className="flex items-center gap-2 text-sm text-muted">
-              <Loader2 className="h-4 w-4 animate-spin" /> Finding classes…
-            </span>
-          ) : classes.length === 0 ? (
-            <p className="text-sm text-muted">No classes within a day of this booking.</p>
-          ) : (
-            <RadioGroup
-              label={`Class to book ${who} into`}
-              value={classId}
-              onValueChange={setClassId}
-              disabled={busy}
-              options={classes.map((c) => ({
-                value: c.id,
-                label: [c.label, formatDateTime(timezone, c.starts_at), locationName(c.location_id)]
-                  .filter(Boolean)
-                  .join(" · "),
-              }))}
-            />
-          )}
-          <div className="flex flex-wrap gap-2">
-            {classes && classes.length > 0 && (
-              <Button size="sm" disabled={busy || !classId} onClick={() => classId && onBook(classId)}>
-                Book {memberName ?? "member"}
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setPicking(false)}>
-              Cancel
-            </Button>
+    <Fragment>
+      <TableRow
+        id={rowId}
+        columns={COLUMNS}
+        className={cn(PRESSED, "scroll-mt-20", open && "bg-paper", focused && "bg-accent/5 hover:bg-accent/5")}
+      >
+        <Cell className="col-span-full @[640px]:col-span-1">
+          <RowToggle open={open} onToggle={() => setOpened(!open)} controls={detailsId}>
+            {who}
+          </RowToggle>
+          <div className={cn(NARROW, "pl-[22px] text-xs text-muted")}>
+            {what && <p>{what}</p>}
+            <p className="mt-1 text-sm text-ink">{reason}</p>
+            <p>{hint}</p>
           </div>
-        </div>
-      ) : (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        </Cell>
+        <Cell className={WIDE}>
+          <ReviewWhat item={item} />
+        </Cell>
+        <Cell className={WIDE}>
+          {reason}
+          <p className="text-xs text-muted">{hint}</p>
+        </Cell>
+        <RowActions>
           {primary === "map" && (
-            <>
+            <RowAction disabled={busy} onClick={() => setOpened(true)} aria-label={`Map the location of ${who}’s booking`}>
+              Map location
+            </RowAction>
+          )}
+          {createHref && (
+            <Link href={createHref} className={cn(buttonStyles({ size: "sm", variant: "ghost" }), "text-accent")}>
+              Create class
+            </Link>
+          )}
+          {bookable && (
+            <RowAction disabled={busy} onClick={() => void pickClass()} aria-label={`Pick a class for ${who}`}>
+              Pick class
+            </RowAction>
+          )}
+          <RowAction disabled={busy} onClick={onDismiss} aria-label={`Dismiss ${who}’s booking`}>
+            Dismiss
+          </RowAction>
+        </RowActions>
+      </TableRow>
+
+      {open && (
+        <RowDetails id={detailsId}>
+          {primary === "map" && (
+            <div className="flex flex-wrap items-center gap-2">
               <SelectMenu
                 ariaLabel={`Location for ${item.location_name}`}
                 value={locationId}
                 disabled={busy}
                 onChange={setLocationId}
-                className="w-auto min-w-48"
-                size="sm"
-                triggerClassName="text-sm"
-                fitOptions
+                className="w-full max-w-64"
                 placeholder="Choose a location…"
                 options={namedOptions(options)}
               />
-              <Button size="sm" disabled={busy || !locationId} onClick={() => onMap(locationId)}>
+              <Button disabled={busy || !locationId} onClick={() => onMap(locationId)}>
                 Map location
               </Button>
-              {bookable && bookButton("ghost")}
-              {dismissButton("ghost")}
-            </>
+            </div>
           )}
-          {primary === "create" && createHref && (
-            <>
-              <Link
-                href={createHref}
-                className={buttonStyles({ size: "sm" })}
-              >
-                Create class
-              </Link>
-              {bookButton("ghost", "Pick another class")}
-              {dismissButton("ghost")}
-            </>
+          {picking && (
+            <div className="max-w-xl space-y-3">
+              {classes === null ? (
+                <ContentLoading label="Finding classes" className="min-h-16" />
+              ) : classes.length === 0 ? (
+                <p className="text-sm text-muted">No classes within a day of this booking.</p>
+              ) : (
+                <RadioGroup
+                  label={`Class to book ${who} into`}
+                  value={classId}
+                  onValueChange={setClassId}
+                  disabled={busy}
+                  options={classes.map((c) => ({
+                    value: c.id,
+                    label: [c.label, formatDateTime(timezone, c.starts_at), locationName(c.location_id)]
+                      .filter(Boolean)
+                      .join(", "),
+                  }))}
+                />
+              )}
+              <div className="flex flex-wrap gap-2">
+                {classes && classes.length > 0 && (
+                  <Button disabled={busy || !classId} onClick={() => classId && onBook(classId)}>
+                    Book {memberName ?? "member"}
+                  </Button>
+                )}
+                <Button variant="ghost" disabled={busy} onClick={() => setPicking(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
           )}
-          {primary === "book" && (
-            <>
-              {bookButton("primary")}
-              {dismissButton("ghost")}
-            </>
-          )}
-          {primary === "dismiss" && (
-            <>
-              {dismissButton("secondary")}
-              {bookable && bookButton("ghost")}
-            </>
-          )}
-          <DetailsToggle open={showDetails} onToggle={() => setDetailsOpen(!showDetails)} />
-        </div>
+          <ReviewDetails item={item} />
+        </RowDetails>
       )}
-
-      {showDetails && <ReviewDetails item={item} />}
-    </li>
+    </Fragment>
   );
 }

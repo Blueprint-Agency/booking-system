@@ -237,6 +237,8 @@ export interface ManualSessionBody {
   instructor_pay_sgd?: number | null;
   members: { client_id: string; client_package_id: string }[];
   override?: true;
+  /** Staff confirmed the start is in the past (`confirmPast`, ./past-time.ts). */
+  allow_past?: true;
 }
 
 /**
@@ -334,14 +336,14 @@ const PENDING_CANCEL_CONSEQUENCE =
 const SESSIONLESS_CANCEL_CONSEQUENCE =
   "Cancel this scheduled request? It has no session on the Schedule. The sessions it was holding go back to the requester's package, unless that package has been refunded.";
 
-/** The request as the PT Requests drawer holds it, enough to word its cancel. */
+/** The request as the PT requests page holds it, enough to word its cancel. */
 interface CancellableRequest {
   status: string;
   session: { starts_at: string } | null;
 }
 
 /**
- * What the drawer offers on a scheduled request: Cancel session before its
+ * What an opened row offers on a scheduled request: Cancel session before its
  * session starts, nothing once it has, and Cancel request when it has no
  * session (it named none, or its session is gone).
  */
@@ -376,10 +378,28 @@ export function canCancelSession(
   return s.lifecycle === "active" && now.getTime() < new Date(s.starts_at).getTime();
 }
 
+/** A held manual session with a free seat, which staff may still fill once they confirm. */
+export function canAddPastMember(s: ManualSessionState, now: Date = new Date()): boolean {
+  if (!s.ends_at || new Date(s.ends_at) > now) return false;
+  return isManual(s) && s.lifecycle === "active" && s.clients.length < seatLimit(s.session_type);
+}
+
+/**
+ * An Admin may take back a started session staff put on (the server says which,
+ * `cancellable_after_start`), sending `allow_started` to do it.
+ */
+export function canTakeBackSession(
+  s: { lifecycle: Lifecycle; starts_at: string; cancellable_after_start?: boolean },
+  now: Date = new Date(),
+): boolean {
+  return s.lifecycle === "active" && s.cancellable_after_start === true && now.getTime() >= new Date(s.starts_at).getTime();
+}
+
 export interface AddMemberBody {
   client_id: string;
   client_package_id: string;
   override?: true;
+  allow_past?: true;
 }
 
 /** The add-member call's body, or the sentence saying what stops it. */
@@ -463,10 +483,12 @@ export function cancelSession(
   role: StaffRole,
   ptRequestId: string,
   note: string | null = null,
+  /** An Admin taking back a session already started. */
+  allowStarted = false,
 ): Promise<unknown> {
   return api.post(
     role === "admin" ? `/portal/admin/pt-sessions/${ptRequestId}/cancel` : `/portal/instructor/pt-requests/${ptRequestId}/cancel`,
-    { note },
+    { note, ...(allowStarted ? { allow_started: true } : {}) },
   );
 }
 
@@ -489,6 +511,8 @@ const SESSION_ACTION_COPY: Partial<Record<ErrorCode, string>> = {
   cannot_cancel: "This session can no longer be cancelled.",
   session_already_started: "This session has already started, so it can no longer be cancelled.",
   not_your_request: "This session is not one you are teaching.",
+  session_already_marked: "A member is marked attended or no-show. Set them back to Booked, then cancel the session.",
+  already_no_show: "That member is marked no-show on this session. Undo the no-show instead.",
 };
 
 /** A refused action on an existing session; the seat rule's codes read as on create. */

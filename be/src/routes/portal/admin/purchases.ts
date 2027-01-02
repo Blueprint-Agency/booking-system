@@ -4,7 +4,9 @@ import { z } from 'zod'
 
 import { tenantId } from '../../../middleware/tenant'
 import {
+  listHeldPurchases,
   listSilentPartPaidPurchases,
+  type HeldPurchaseView,
   type SilentPurchaseView,
 } from '../../../services/billing/open-purchases'
 import { issueOpenPurchaseRefund } from '../../../services/billing/refunds'
@@ -20,7 +22,7 @@ import { abandonedReturnLine, SILENT_AFTER_DAYS } from '../../../services/billin
  * explicitly — it deliberately exposes no endpoint that edits a purchase or a
  * Refund — and this list exists precisely to be acted on.
  *
- * Two routes and no third. There is no sweep, no reminder job and no "dismiss":
+ * Two lists and a refund, and nothing else. There is no sweep, no reminder job and no "dismiss":
  * money moving back to a member without a person choosing it is not an
  * improvement on money sitting still, so the whole feature is a list and a
  * button. A studio that would rather keep the money and be generous grants a
@@ -58,7 +60,37 @@ function silentView(p: SilentPurchaseView) {
   }
 }
 
+function heldView(p: HeldPurchaseView) {
+  return {
+    id: p.id,
+    item_name: p.itemName,
+    client_id: p.clientId,
+    client_name: p.clientName,
+    client_phone: p.clientPhone,
+    created_at: p.createdAt,
+    paid_sgd: p.paidSgd,
+    outstanding_sgd: p.outstandingSgd,
+    last_payment_at: p.lastPaymentAt,
+    days_silent: p.daysSilent,
+    silent: p.silent,
+    payment_count: p.paymentCount,
+    refund_amount_sgd: p.refundSgd,
+    refund_progress: p.refundProgress,
+  }
+}
+
 const app = new Hono()
+  // All of it, quietest first: the Partial payments page. Its held total and its
+  // rows are Finance's `part_payments`, so the two never disagree.
+  .get('/', async c => {
+    const { purchases, heldSgd, outstandingSgd } = await listHeldPurchases(tenantId(c))
+    return c.json({
+      purchases: purchases.map(heldView),
+      held_sgd: heldSgd,
+      outstanding_sgd: outstandingSgd,
+      silent_after_days: SILENT_AFTER_DAYS,
+    })
+  })
   // Everything the studio is holding against nothing granted, that nobody has
   // touched in a long time. Unpaginated on purpose: a studio with enough of
   // these to need pages has a problem this list is not the answer to.

@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, chipStyles, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, SelectMenu } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, Notice, SelectMenu } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
-import { LATEST_DATE, todayIso } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE,todayIso } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
 import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -20,6 +20,7 @@ import {
 import type { StaffRole } from "@/lib/class-seats";
 import { scheduleErrorMessage, type Slot } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
+import { confirmPast } from "@/lib/past-time";
 import { PayInput } from "@/components/schedule/pay-input";
 import { payOrNull, payProblem } from "@/lib/pay";
 import {
@@ -134,6 +135,7 @@ export function ScheduleFromRequestDialog({
   // Partner must be a member before a 2on1 can be scheduled (BE enforces too).
   const partnerBlocked =
     currentRequest.session_type === "2on1" && !currentRequest.co_client?.clientId;
+  const partnerNamed = currentRequest.co_client?.name ?? currentRequest.co_client?.email;
 
   useEffect(() => {
     setLinkedRequest(null);
@@ -229,7 +231,14 @@ export function ScheduleFromRequestDialog({
       setErr(END_BEFORE_START);
       return;
     }
+    // Busy while the question is up, so a second press sends nothing.
     setSaving(true);
+    // Asked from the start: one already running is past too.
+    const past = await confirmPast("session", timezone, { startsAt: times.startsAt });
+    if (!past) {
+      setSaving(false);
+      return;
+    }
     setErr(null);
     try {
       // A member booked elsewhere at this time is asked about first.
@@ -241,6 +250,7 @@ export function ScheduleFromRequestDialog({
         // Only with a time the member did not propose: a note typed and then
         // left behind by picking one of their slots is not sent.
         note: offProposal ? ptNoteOrNull(note) : null,
+        ...past,
       };
       await withClashConfirm("session", timezone, (extra) =>
         isAdmin
@@ -304,46 +314,50 @@ export function ScheduleFromRequestDialog({
     >
       <form className="space-y-4" onSubmit={handleSubmit}>
         {partnerBlocked && (
-          <div className="space-y-3 rounded-md border border-warning/30 bg-warning/10 p-3 text-xs text-warning-ink">
-            <p>
-              Partner ({currentRequest.co_client?.name ?? currentRequest.co_client?.email ?? "—"}) is
-              not linked to a member account yet.
+          <div className="space-y-2">
+            <Notice tone="amber">
+              The partner{partnerNamed ? `, ${partnerNamed},` : ""} isn’t linked to a member account yet.
               {!isAdmin && " Ask an admin to link their account before this can be scheduled."}
-            </p>
+            </Notice>
             {isAdmin && (
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                type="email"
-                value={partnerEmail}
-                onChange={(e) => setPartnerEmail(e.target.value)}
-                placeholder="partner@email.com"
-              />
-              <Button type="button" onClick={handleLinkPartner} disabled={partnerLinking}>
-                {partnerLinking && <Loader2 className="h-4 w-4 animate-spin" />}
-                {partnerLinking ? "Linking…" : "Link partner"}
-              </Button>
-            </div>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  type="email"
+                  aria-label="Partner’s account email"
+                  value={partnerEmail}
+                  onChange={(e) => setPartnerEmail(e.target.value)}
+                  placeholder="partner@email.com"
+                />
+                <Button type="button" variant="secondary" onClick={handleLinkPartner} disabled={partnerLinking}>
+                  {partnerLinking && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {partnerLinking ? "Linking…" : "Link partner"}
+                </Button>
+              </div>
             )}
-            {partnerLinkError && <p className="text-error">{partnerLinkError}</p>}
+            {partnerLinkError && (
+              <p role="alert" className="text-sm text-error">
+                {partnerLinkError}
+              </p>
+            )}
           </div>
         )}
         {currentRequest.slots.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 md:pointer-coarse:gap-y-3">
             <span className="text-xs text-muted">Proposed slots:</span>
             {currentRequest.slots.map((s, i) => (
-              <button
+              <Button
                 key={i}
                 type="button"
-                data-compact
+                size="sm"
+                variant="secondary"
                 onClick={() => {
                   setDate(s.proposed_date);
                   setStartTime(ptSlotStart(s));
                   setEndTime(ptSlotEnd(s));
                 }}
-                className={chipStyles()}
               >
                 {ptSlotLabel(timezone, s)}
-              </button>
+              </Button>
             ))}
           </div>
         )}
@@ -354,7 +368,7 @@ export function ScheduleFromRequestDialog({
             <Label>Date</Label>
             <Input
               type="date"
-              min={todayIso(timezone)}
+              min={EARLIEST_DATE}
               max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}
@@ -456,11 +470,7 @@ export function ScheduleFromRequestDialog({
         {offProposal && (
           <ScheduleNoteField id="pt-schedule-note" value={note} onChange={setNote} disabled={saving} />
         )}
-        {err && (
-          <p role="alert" className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-            {err}
-          </p>
-        )}
+        {err && <Notice tone="red">{err}</Notice>}
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving || partnerLinking}>
             Cancel

@@ -75,9 +75,14 @@ type Overview = {
   unpriced_count: number
   sales_by_category: { category: string; gross_sgd: number; collected_sgd: number; count: number }[]
   by_instructor: Ledger['instructor_totals']
-  members: { active: number; joined: number }
-  classes: { class_type_id: string; name: string; attended: number; previous: number | null }[]
 }
+
+/** The Types as the export words them. */
+const TYPE_LABEL: Record<string, string> = {
+  credit: 'Credit', unlimited: 'Unlimited', trial: 'Trial', pt_package: 'PT Package', addon: 'Add-on', corporate: 'Corporate', merch: 'Merch',
+  refund: 'Refund', class: 'Class pay', pt_session: 'PT session pay', manual: 'Extra pay',
+}
+const typeSaid = (r: { type: string; kind: string }) => (r.type === 'workshop' ? (r.kind === 'instructor_pay' ? 'Workshop pay' : 'Workshop') : TYPE_LABEL[r.type])
 
 /** Sum of money figures, in cents, the way a bookkeeper's spreadsheet should. */
 const sum = (values: (number | null)[]) => values.reduce<number>((s, v) => s + Math.round((v ?? 0) * 100), 0) / 100
@@ -1001,6 +1006,12 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(pay.totals.instructor_pay_sgd, PERIOD_TOTALS.instructor_pay_sgd)
     assert.equal(pay.unpriced_count, 1)
 
+    // What the studio's customers did is everything else, the gift among it: the two are the whole ledger.
+    const customers = await side('customers')
+    const whole = await ledger(adminAtOne, PERIOD)
+    assert.deepEqual([...idsOf(customers.rows), ...idsOf(pay.rows)].sort(), idsOf(whole.rows))
+    assert.ok(customers.rows.length > sales.rows.length + refunds.rows.length, 'the package given for nothing is listed')
+
     // Beside the other filters, and refused when it is no side at all.
     assert.deepEqual(idsOf((await side('sales', { method: 'card' })).rows), [])
     assert.deepEqual(idsOf((await side('pay', { needs_pay: 'true' })).rows), [ids.unpriced])
@@ -1023,7 +1034,7 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
         JSON.stringify(query),
       )
       const file = await csv(adminAtOne, { ...PERIOD, ...query })
-      assert.deepEqual(file.map(r => r.user), l.rows.map(r => r.user_name ?? ''), JSON.stringify(query))
+      assert.deepEqual(file.map(r => r.Customer || r.Staff), l.rows.map(r => r.user_name ?? ''), JSON.stringify(query))
     }
   })
 
@@ -1253,6 +1264,11 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     }
   })
 
+  test('FIN-149 the overview still answers the portal it is replacing, which reads members and classes unasked', async () => {
+    const o = (await overview(adminAtOne, PERIOD)) as Overview & { members: unknown; classes: unknown }
+    assert.deepEqual([o.members, o.classes], [{ active: 0, joined: 0 }, []])
+  })
+
   test('FIN-38 sales by Sale Category sum to the Gross tile for the same period', async () => {
     const o = await overview(adminAtOne, PERIOD)
     assert.deepEqual(o.sales_by_category, [
@@ -1269,43 +1285,6 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.deepEqual(o.by_instructor, l.instructor_totals)
   })
 
-  test('FIN-39 Active Members is counted as of today, not over the period', async () => {
-    const today = at(200, 0)
-    harness.clock.set(today)
-    try {
-      const before_ = (await overview(adminAtOne, PERIOD)).members.active
-      // Live today, though bought long after the period.
-      const current = await member(one, 'Current Holder')
-      await sale(one, current, at(150, 9), '10.00', '10.00', { expiresAt: at(300) })
-      // Live all through the period, but expired before today — its flag not yet swept.
-      const lapsed = await member(one, 'Lapsed Holder')
-      await sale(one, lapsed, at(-200, 9), '10.00', '10.00', { expiresAt: at(50) })
-
-      const after_ = await overview(adminAtOne, PERIOD)
-      assert.equal(after_.members.active, before_ + 1)
-      const otherPeriod = await overview(adminAtOne, PAGING)
-      assert.equal(otherPeriod.members.active, after_.members.active, 'the period does not move it')
-    } finally {
-      harness.clock.set(NOW)
-    }
-  })
-
-  test('FIN-40 members joined counts only those who joined inside the period', async () => {
-    const o = await overview(adminAtOne, PERIOD)
-    // Early Joiner (day 3) — not Late (day 45), not Prior (day -2), not studio two's Kai (day 3).
-    assert.equal(o.members.joined, 1)
-    const previous = await overview(adminAtOne, span(-30, 0))
-    assert.equal(previous.members.joined, 1, 'Prior Joiner, in the window before')
-  })
-
-  test('FIN-41 class popularity ranks class types by attendance against the window before', async () => {
-    const o = await overview(adminAtOne, PERIOD)
-    const mine = o.classes.filter(c => c.class_type_id === one.classTypeId)
-    // Three check-ins at the shared class; the no-show does not count. One the window before.
-    assert.deepEqual(mine, [{ class_type_id: one.classTypeId, name: CLASS_TYPE_NAME, attended: 3, previous: 1 }])
-    assert.ok(!o.classes.some(c => c.class_type_id === two.classTypeId))
-  })
-
   // ── CSV ──────────────────────────────────────────────────────────────────
 
   test('FIN-42, FIN-43 the CSV holds exactly the rows the screen showed for the same filters', async () => {
@@ -1316,21 +1295,92 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
       assert.equal(file.length, screen.rows.length, JSON.stringify(filter))
       screen.rows.forEach((r, i) => {
         const line = file[i]!
-        assert.equal(line.type, r.type)
-        assert.equal(line.user, r.user_name ?? '')
-        assert.equal(line.price_sgd, r.list_price_sgd == null ? '' : String(r.list_price_sgd))
-        assert.equal(line.discount_sgd, r.discount_sgd == null ? '' : String(r.discount_sgd))
-        assert.equal(line.money_in_sgd, r.paid_sgd == null ? '' : String(r.paid_sgd))
-        assert.equal(line.money_out_sgd, r.pay_sgd == null ? '' : String(r.pay_sgd))
-        assert.equal(line.location, r.unattributed ? 'Unattributed' : r.location_name)
+        const isPay = r.kind === 'instructor_pay' || r.kind === 'manual'
+        assert.equal(line.Type, typeSaid(r))
+        assert.equal(line.Customer, isPay ? '' : (r.user_name ?? ''))
+        if (isPay) assert.equal(line.Staff, r.user_name)
+        assert.equal(line['List price'], r.list_price_sgd == null ? '' : String(r.list_price_sgd))
+        assert.equal(line.Discount, r.discount_sgd == null ? '' : String(r.discount_sgd))
+        // Money in above zero, pay below it, and a session with no amount said to have none.
+        assert.equal(line.Amount, isPay ? (r.pay_sgd == null ? 'Not set' : String(0 - r.pay_sgd)) : String(r.paid_sgd))
+        assert.equal(line.Location, r.unattributed ? 'No location' : r.location_name)
       })
     }
     const unattributed = await csv(adminAtOne, { ...PERIOD, location: 'unattributed' })
     assert.equal(unattributed.length, 8)
-    assert.ok(unattributed.every(line => line.location === 'Unattributed'))
-    const moneyIn = unattributed.reduce((s, line) => s + Math.round(Number(line.money_in_sgd || 0) * 100), 0) / 100
+    assert.ok(unattributed.every(line => line.Location === 'No location'))
+    const moneyIn = sum(unattributed.filter(line => line.Type !== 'Extra pay').map(line => Number(line.Amount)))
     // 150 + 500 − 500 + 0 + 25 + 120 + 0
     assert.equal(moneyIn, 295)
+  })
+
+  test('FIN-140 the export adds up to the screen: its amounts to Net, those less its fees to Profit, and its two ways of paying to Revenue', async () => {
+    const queries: Record<string, string>[] = [{}, { side: 'customers' }, { side: 'pay' }, { q: WORKSHOP_NAME }, { location: annex.id }, { category: 'classes' }]
+    for (const query of queries) {
+      const screen = (await ledger(adminAtOne, { ...PERIOD, ...query })) as Flow & { net_sgd: number; revenue_sgd: number; stripe_fees_sgd: number; profit_sgd: number }
+      const file = await csv(adminAtOne, { ...PERIOD, ...query })
+      // As a spreadsheet adds a column up: a cell that is words is passed by.
+      const column = (name: string) => sum(file.map(line => Number(line[name]) || 0))
+      assert.equal(column('Amount'), screen.net_sgd, JSON.stringify(query))
+      assert.equal(sum([column('Amount'), -column('Stripe fee')]), screen.profit_sgd, JSON.stringify(query))
+      assert.equal(sum([column('Amount through Stripe'), column('Amount not through Stripe')]), screen.revenue_sgd, JSON.stringify(query))
+    }
+  })
+
+  test('FIN-141 the export stands in the order on screen, whichever heading it was put in', async () => {
+    for (const sort of ['date', 'customer', 'item', 'type', 'method', 'conducted_by', 'amount']) {
+      for (const dir of ['asc', 'desc']) {
+        const query = { ...PERIOD, sort, dir }
+        const screen = await ledger(adminAtOne, query)
+        const file = await csv(adminAtOne, query)
+        assert.deepEqual(
+          file.map(line => [line.Type, line.Customer || line.Staff, line.Item]),
+          screen.rows.map(r => [typeSaid(r), r.user_name ?? '', (r as Line & { refund_of: string | null }).refund_of ?? r.variant ?? '']),
+          `${sort} ${dir}`,
+        )
+      }
+    }
+    const amounts = (await ledger(adminAtOne, { ...PERIOD, sort: 'amount', dir: 'asc' })).rows.map(r =>
+      r.kind === 'instructor_pay' || r.kind === 'manual' ? (r.pay_sgd == null ? null : 0 - r.pay_sgd) : r.paid_sgd,
+    )
+    const known = amounts.filter(a => a !== null)
+    assert.deepEqual(known, [...known].sort((a, b) => a - b))
+    assert.equal(amounts.at(-1), null, 'a session with no amount is last, not nought')
+    assert.equal((await get(adminAtOne, '', { ...PERIOD, sort: 'colour' })).status, 400)
+  })
+
+  test('FIN-142 an amount edited a moment ago is in the next export, which is never kept by a browser', async () => {
+    const shared = async () => (await csv(adminAtOne, { ...PERIOD, processed_by: tara.staffId, type: 'class' })).map(line => line.Amount)
+    const before_ = await shared()
+    const was = rowsOf(await ledger(adminAtOne, PERIOD), ids.shared).find(r => r.instructor_id === tara.staffId)!.pay_sgd
+    await send(adminAtOne, 'PATCH', `/pay/class/${ids.shared}`, { instructor_pay_sgd: 61.5, instructor_id: tara.staffId })
+    try {
+      const after_ = await shared()
+      assert.equal(after_.length, before_.length)
+      assert.ok(after_.includes('-61.5') && !before_.includes('-61.5'))
+    } finally {
+      await send(adminAtOne, 'PATCH', `/pay/class/${ids.shared}`, { instructor_pay_sgd: was, instructor_id: tara.staffId })
+    }
+    const res = await harness.app.request(url('/export'), { headers: adminAtOne.headers })
+    assert.equal(res.headers.get('cache-control'), 'private, no-store')
+  })
+
+  test('FIN-143 an instructor’s name lists their own sessions, and their pay is the summary’s line for them', async () => {
+    const o = await overview(adminAtOne, PERIOD)
+    for (const who of o.by_instructor) {
+      const theirs_ = await ledger(adminAtOne, { ...PERIOD, side: 'pay', processed_by: who.instructor_id })
+      assert.ok(theirs_.rows.length > 0 && theirs_.rows.every(r => r.instructor_id === who.instructor_id))
+      assert.equal(theirs_.totals.instructor_pay_sgd, who.total_sgd, who.instructor_name)
+    }
+  })
+
+  test('FIN-145 each Sale Category is a filter, listing what the summary’s line adds up', async () => {
+    for (const c of (await overview(adminAtOne, PERIOD)).sales_by_category) {
+      const l = await ledger(adminAtOne, { ...PERIOD, side: 'sales', category: c.category })
+      assert.deepEqual([l.rows.length, l.totals.gross_sgd], [c.count, c.gross_sgd], c.category)
+    }
+    // A workshop's pay is not a workshop sold.
+    assert.ok((await ledger(adminAtOne, { ...PERIOD, category: 'workshops' })).rows.every(r => r.kind === 'workshop_ticket'))
   })
 
   test('TEN-71 the CSV date and time columns are on the studio\'s own clock: Sydney\'s 00:30 on the 12th is 22:30 on the 11th at Singapore, and daylight saving moves the offset', async () => {
@@ -1345,9 +1395,9 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
 
     const window = { from: '2031-08-01T00:00:00Z', to: '2031-09-01T00:00:00Z' }
     const row = (file: Record<string, string>[], title: string) => {
-      const found = file.find(line => line.variant === `${title} ${run}`)
+      const found = file.find(line => line.Item === `${title} ${run}`)
       assert.ok(found, `a CSV row for ${title}`)
-      return [found.date, found.time]
+      return [found.Date, found.Time]
     }
     const theirs_ = await csv(adminAtTwo, window)
     assert.deepEqual(row(theirs_, 'Syd midnight'), ['2031-08-12', '00:30'])
@@ -1429,14 +1479,12 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     const o = await overview(adminAtOne, PERIOD)
     assert.deepEqual(o.totals, PERIOD_TOTALS)
     assert.equal(sum(o.sales_by_category.map(c => c.gross_sgd)), 1205)
-    assert.equal(o.members.joined, 1)
-    assert.ok(!o.classes.some(c => c.class_type_id === two.classTypeId))
     assert.ok(!o.by_instructor.some(t => t.instructor_id === teacherAtTwo.staffId))
 
     const file = await csv(adminAtOne, PERIOD)
     assert.equal(file.length, 17)
-    assert.ok(!file.some(line => line.user === kai.name || line.user === teacherAtTwo.name))
-    assert.ok(!file.some(line => line.variant === `Their mat ${run}` || line.variant === `Their bonus ${run}`))
+    assert.ok(!file.some(line => line.Customer === kai.name || line.Staff === teacherAtTwo.name))
+    assert.ok(!file.some(line => line.Item === `Their mat ${run}` || line.Item === `Their bonus ${run}`))
 
     // Studio two: exactly its own, and none of studio one's.
     const theirLedger = await ledger(adminAtTwo, PERIOD)
@@ -1450,14 +1498,9 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.deepEqual(theirLedger.totals, theirTotals)
     const theirOverview = await overview(adminAtTwo, PERIOD)
     assert.deepEqual(theirOverview.totals, theirTotals)
-    assert.equal(theirOverview.members.joined, 1)
-    assert.deepEqual(
-      theirOverview.classes.filter(c => c.name === CLASS_TYPE_NAME),
-      [{ class_type_id: two.classTypeId, name: CLASS_TYPE_NAME, attended: 1, previous: 0 }],
-    )
     const theirFile = await csv(adminAtTwo, PERIOD)
     assert.equal(theirFile.length, 6)
-    assert.ok(!theirFile.some(line => [mia.name, noor.name, tara.name, omar.name].includes(line.user!)))
+    assert.ok(!theirFile.some(line => [mia.name, noor.name, tara.name, omar.name].some(name => line.Customer === name || line.Staff === name)))
   })
 
   test('TEN-11 another studio’s Manual Entry and Instructor Pay cannot be edited or deleted', async () => {

@@ -1,5 +1,4 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
 /**
  * Create or edit one Promo Code (spec-pre-launch-batch.md §9–§11).
  *
@@ -11,15 +10,30 @@ import { LoadFailure } from "@/components/ui/load-failure";
  * being editable: changing either would rewrite terms someone has accepted.
  * Label, expiry, cap and product list stay editable for the code's whole life.
  */
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { LATEST_DATE } from "@/lib/formatters";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, Check } from "lucide-react";
-import { Badge, Button, FieldGrid, FormSection, Input, Label, PageHeader, FormActions } from "@/components/ui";
+import {
+  Button,
+  buttonStyles,
+  ContentLoading,
+  FieldGrid,
+  FormActions,
+  FormSection,
+  Input,
+  Label,
+  LoadFailure,
+  Notice,
+  PageHeader,
+  RadioGroup,
+  StatusTag,
+  TableCard,
+} from "@/components/ui";
+import { Link } from "@/components/ui/link";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { localDay, localDayRange } from "@/lib/local-day";
 import { sameValue } from "@/lib/unsaved-changes";
+import { useBusy } from "@/lib/use-busy";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
@@ -106,10 +120,12 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
   const [appliesToAll, setAppliesToAll] = useState(true);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  const [saving, setSaving] = useState(false);
-  const [savedAt, setSavedAt] = useState<number | null>(null);
+  // One change at a time, whichever button it came from.
+  const [busy, run] = useBusy();
+  // Once a new code is made, until its own page has opened.
+  const [added, setAdded] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [archiveBusy, setArchiveBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -183,7 +199,8 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
               .sort(),
       }
     : { code: "", label: "", kind: "amount", off: null, cap: null, expiresOn: "", products: "all" };
-  const unsaved = useUnsavedChanges(!loading && !loadError && !sameValue(entered, stored));
+  const dirty = !loading && !loadError && !sameValue(entered, stored);
+  const unsaved = useUnsavedChanges(dirty);
 
   const toggleProduct = (p: ApiScopableProduct) => {
     setSelected((prev) => {
@@ -195,11 +212,10 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
     });
   };
 
-  const onSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!api) return;
+  const save = async () => {
+    if (!api || added) return;
     setSaveError(null);
-    setSaving(true);
+    setSaved(false);
     try {
       if (isNew) {
         const created = await api.post<ApiPromoCode>("/portal/admin/promo-codes", {
@@ -214,6 +230,7 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
           applies_to_all: appliesToAll,
           products: appliesToAll ? [] : productRefs,
         });
+        setAdded(true);
         unsaved.saved();
         router.push(`${LIST_HREF}/${created.id}/edit`);
         return;
@@ -236,44 +253,58 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
             }),
       });
       setRow(res);
-      setSavedAt(Date.now());
+      setSaved(true);
     } catch (err) {
       setSaveError(apiMessage(err));
-    } finally {
-      setSaving(false);
     }
   };
 
   // One direction only (§11): to stop a code, archive it. There is no un-archive.
-  const onArchive = async () => {
+  const archive = async () => {
     if (!api || !row) return;
     setActionError(null);
-    setArchiveBusy(true);
     try {
       setRow(await api.post<ApiPromoCode>(`/portal/admin/promo-codes/${row.id}/archive`));
     } catch (err) {
       setActionError(apiMessage(err));
-    } finally {
-      setArchiveBusy(false);
     }
   };
 
+  const archived = row?.status === "archived";
+  const header = (
+    <PageHeader
+      title={isNew ? "Add promo code" : (row?.code ?? "Edit promo code")}
+      // To the tab it is on.
+      back={{ href: archived ? `${LIST_HREF}?view=archived` : LIST_HREF, label: "Promo codes" }}
+      tag={archived && <StatusTag status="archived" />}
+      actions={
+        row &&
+        !archived && (
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => void run(archive)}>
+            Archive promo code
+          </Button>
+        )
+      }
+    />
+  );
+
   if (loading) {
     return (
-      <div className="flex h-32 items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+      <div>
+        {header}
+        <ContentLoading label="Loading the promo code" />
       </div>
     );
   }
 
   if (loadError || (!isNew && !row)) {
     return (
-      <LoadFailure
-        what="the promo code"
-        detail={loadError ?? undefined}
-        onRetry={load}
-        className="rounded-xl border border-border bg-card"
-      />
+      <div>
+        {header}
+        <TableCard>
+          <LoadFailure what="the promo code" detail={loadError ?? undefined} onRetry={load} />
+        </TableCard>
+      </div>
     );
   }
 
@@ -287,53 +318,25 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
     (isNew || frozen || customCode.trim().length >= 3);
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={isNew ? "New Promo Code" : row!.code}
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {!isNew &&
-              (row!.status === "archived" ? (
-                <Badge tone="neutral">Archived</Badge>
-              ) : (
-                <Badge tone="sage">Active</Badge>
-              ))}
-            {!isNew && row!.status !== "archived" && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={onArchive}
-                disabled={archiveBusy}
-              >
-                {archiveBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-                Archive
-              </Button>
-            )}
-            <Link href={LIST_HREF}>
-              <Button variant="ghost" size="sm">
-                Back
-              </Button>
-            </Link>
-          </div>
-        }
-      />
+    <div>
+      {header}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(save);
+        }}
+        className="space-y-6"
+      >
+        {actionError && <Notice tone="red">{actionError}</Notice>}
 
-      {actionError && (
-        <div className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error">
-          {actionError}
-        </div>
-      )}
+        {frozen && (
+          <Notice tone="amber">
+            {row!.redemption_count} member
+            {row!.redemption_count === 1 ? " has" : "s have"} already redeemed this code, so the
+            code text and the money off are fixed. Archive it if the terms need to change.
+          </Notice>
+        )}
 
-      {frozen && (
-        <div className="rounded-lg border border-border bg-paper px-3 py-2 text-sm text-muted">
-          {row!.redemption_count} member
-          {row!.redemption_count === 1 ? " has" : "s have"} already redeemed this code, so the
-          code text and the money off are fixed. Archive it if the terms need to change.
-        </div>
-      )}
-
-      <form onSubmit={onSubmit} className="space-y-6">
         <FormSection title="Code">
           <FieldGrid>
             {!frozen && (
@@ -368,28 +371,19 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
         </FormSection>
 
         <FormSection title="Discount">
-          <fieldset className="max-w-md space-y-2" disabled={frozen}>
+          <fieldset className="max-w-md space-y-3" disabled={frozen}>
             <legend className="sr-only">How much comes off</legend>
-            <div className="flex flex-wrap items-center gap-4">
-              <label className="flex min-h-10 items-center gap-2 text-sm text-ink sm:min-h-0">
-                <input
-                  type="radio"
-                  name="pc-kind"
-                  checked={kind === "amount"}
-                  onChange={() => setKind("amount")}
-                />
-                Fixed amount
-              </label>
-              <label className="flex min-h-10 items-center gap-2 text-sm text-ink sm:min-h-0">
-                <input
-                  type="radio"
-                  name="pc-kind"
-                  checked={kind === "percent"}
-                  onChange={() => setKind("percent")}
-                />
-                Percentage
-              </label>
-            </div>
+            <RadioGroup
+              label="How much comes off"
+              value={kind}
+              onValueChange={setKind}
+              disabled={frozen}
+              options={[
+                { value: "amount", label: "Fixed amount" },
+                { value: "percent", label: "Percentage" },
+              ]}
+              className="grid gap-2 space-y-0 min-[340px]:grid-cols-2"
+            />
             {kind === "amount" ? (
               <Input
                 aria-label="Amount off in SGD"
@@ -449,26 +443,16 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
         </FormSection>
 
         <FormSection title="Applies to">
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="flex min-h-10 items-center gap-2 text-sm text-ink sm:min-h-0">
-              <input
-                type="radio"
-                name="pc-scope"
-                checked={appliesToAll}
-                onChange={() => setAppliesToAll(true)}
-              />
-              Everything
-            </label>
-            <label className="flex min-h-10 items-center gap-2 text-sm text-ink sm:min-h-0">
-              <input
-                type="radio"
-                name="pc-scope"
-                checked={!appliesToAll}
-                onChange={() => setAppliesToAll(false)}
-              />
-              Selected products
-            </label>
-          </div>
+          <RadioGroup
+            label="Applies to"
+            value={appliesToAll ? "all" : "some"}
+            onValueChange={(v) => setAppliesToAll(v === "all")}
+            options={[
+              { value: "all", label: "Everything" },
+              { value: "some", label: "Selected products" },
+            ]}
+            className="grid max-w-md gap-2 space-y-0 min-[340px]:grid-cols-2"
+          />
           {!appliesToAll && (
             <div className="space-y-4 rounded-lg border border-border p-3 sm:p-4">
               {PRODUCT_GROUPS.map((group) => {
@@ -502,23 +486,21 @@ export function PromoCodeEditor({ codeId }: { codeId?: string }) {
           )}
         </FormSection>
 
-        {saveError && (
-          <div className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error">
-            {saveError}
-          </div>
-        )}
+        {saveError && <Notice tone="red">{saveError}</Notice>}
 
-        <FormActions className="items-center justify-between">
-          <div className="text-xs text-muted">
-            {savedAt && !saving && (
-              <span className="inline-flex items-center gap-1 text-sage">
-                <Check className="h-3.5 w-3.5" /> Saved
-              </span>
-            )}
-          </div>
-          <Button type="submit" disabled={saving || !canSubmit}>
-            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-            {isNew ? "Create" : "Save"}
+        <FormActions className="items-center">
+          {saved && !busy && !dirty && (
+            <span role="status" className="mr-2 text-sm text-sage">
+              Saved
+            </span>
+          )}
+          {isNew && (
+            <Link href={LIST_HREF} className={buttonStyles({ variant: "ghost" })}>
+              Cancel
+            </Link>
+          )}
+          <Button type="submit" disabled={busy || added || !canSubmit}>
+            {isNew ? "Add promo code" : "Save promo code"}
           </Button>
         </FormActions>
       </form>

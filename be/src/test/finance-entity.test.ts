@@ -23,6 +23,7 @@ const PERIOD = span(0, 30)
 const NOW = at(25, 0)
 
 type Line = {
+  user_name: string | null
   kind: string
   type: string
   id: string
@@ -41,8 +42,6 @@ type Overview = {
   unpriced_count: number
   sales_by_category: { category: string; gross_sgd: number; collected_sgd: number; count: number }[]
   by_instructor: unknown[]
-  members: { active: number; joined: number }
-  classes: { class_type_id: string; name: string; attended: number; previous: number | null }[]
 }
 
 const keyOf = (r: Line) => `${r.kind}:${r.id}:${r.instructor_id ?? ''}`
@@ -753,19 +752,20 @@ describe('Finance by Entity over HTTP', { skip: integrationTestsEnabled ? false 
 
   test('FIN-66 the CSV has an Entity column after Location, and holds exactly the filtered screen rows', async () => {
     const plain = await csv(admin, PERIOD)
-    assert.equal(plain.columns.indexOf('entity'), plain.columns.indexOf('location') + 1)
+    assert.ok(plain.columns.includes('Entity'))
+    assert.equal(plain.columns.indexOf('Entity'), plain.columns.indexOf('Location') + 1)
     for (const filter of [{}, { entity: entity.yoga }, { entity: entity.pilates }, { entity: 'none' }] as Record<string, string>[]) {
       const query = { ...PERIOD, ...filter }
       const screen = await ledger(admin, query)
       const file = await csv(admin, query)
       assert.equal(file.lines.length, screen.rows.length, JSON.stringify(filter))
       screen.rows.forEach((r, i) => {
-        assert.equal(file.lines[i]!.type, r.type)
-        assert.equal(file.lines[i]!.entity, r.entity_name ?? 'No entity')
+        assert.equal(file.lines[i]!.Customer || file.lines[i]!.Staff, r.user_name ?? '')
+        assert.equal(file.lines[i]!.Entity, r.entity_name ?? 'No entity')
       })
     }
     const none = await csv(admin, { ...PERIOD, entity: 'none' })
-    assert.ok(none.lines.every(line => line.entity === 'No entity'))
+    assert.ok(none.lines.every(line => line.Entity === 'No entity'))
   })
 
   test('FIN-67 moving a package to another Entity re-files its past sales', async () => {
@@ -792,54 +792,6 @@ describe('Finance by Entity over HTTP', { skip: integrationTestsEnabled ? false 
     assert.ok(!yoga.rows.some(r => r.id === sale))
   })
 
-  // ── the overview's members and class popularity ───────────────────────────
-
-  test('FIN-68 Active Members under an Entity counts members holding a live package of it: a member of two counts under each and once overall', async () => {
-    const before_ = {
-      all: (await overview(admin, PERIOD)).members.active,
-      yoga: (await overview(admin, { ...PERIOD, entity: entity.yoga })).members.active,
-      pilates: (await overview(admin, { ...PERIOD, entity: entity.pilates })).members.active,
-      none: (await overview(admin, { ...PERIOD, entity: 'none' })).members.active,
-    }
-    // Mia (Yoga + Pilates) and Pia (Yoga PT) hold Yoga; Mia and Noor hold Pilates; Sol holds only sourceless plans.
-    // Pia's retired-Entity plan is inactive. Pia's refunded sale is inactive; Mia's moved-from package is not Mia's.
-    assert.ok(before_.yoga >= 2 && before_.pilates >= 2 && before_.none >= 1)
-
-    const dual = await member(one, 'Dual Holder')
-    await plan(one.id, dual, at(24), '10.00', { classPackageId: catalogue.yogaBundle })
-    await plan(one.id, dual, at(24), '10.00', { classPackageId: catalogue.pilatesBundle })
-    assert.equal((await overview(admin, PERIOD)).members.active, before_.all + 1, 'once for the studio, the same query as before')
-    assert.equal((await overview(admin, { ...PERIOD, entity: entity.yoga })).members.active, before_.yoga + 1)
-    assert.equal((await overview(admin, { ...PERIOD, entity: entity.pilates })).members.active, before_.pilates + 1)
-    assert.equal((await overview(admin, { ...PERIOD, entity: 'none' })).members.active, before_.none)
-
-    // A member holding a live package with no catalogue source is in the studio number and under no Entity.
-    const loose = await member(one, 'Loose Holder')
-    await plan(one.id, loose, at(24), '10.00')
-    assert.equal((await overview(admin, PERIOD)).members.active, before_.all + 2)
-    assert.equal((await overview(admin, { ...PERIOD, entity: 'none' })).members.active, before_.none + 1)
-    assert.equal((await overview(admin, { ...PERIOD, entity: entity.yoga })).members.active, before_.yoga + 1)
-  })
-
-  test('FIN-69 Class Popularity under an Entity counts only that Entity\'s Class Types, against the window before', async () => {
-    const all = await overview(admin, PERIOD)
-    const mine = (o: Overview) => o.classes.filter(c => [catalogue.yogaType, catalogue.pilatesType, catalogue.looseType].includes(c.class_type_id))
-    assert.deepEqual(
-      mine(all).map(c => [c.class_type_id, c.attended, c.previous]).sort(),
-      [
-        [catalogue.yogaType, 3, 1],
-        [catalogue.pilatesType, 1, 0],
-        [catalogue.looseType, 1, 0],
-      ].sort(),
-    )
-    const yoga = await overview(admin, { ...PERIOD, entity: entity.yoga })
-    assert.deepEqual(yoga.classes.map(c => [c.class_type_id, c.attended, c.previous]), [[catalogue.yogaType, 3, 1]])
-    const pilates = await overview(admin, { ...PERIOD, entity: entity.pilates })
-    assert.deepEqual(pilates.classes.map(c => [c.class_type_id, c.attended, c.previous]), [[catalogue.pilatesType, 1, 0]])
-    const none = await overview(admin, { ...PERIOD, entity: 'none' })
-    assert.deepEqual(none.classes.map(c => c.class_type_id), [catalogue.looseType])
-  })
-
   // ── access and isolation ────────────────────────────────────────────────
 
   test('FIN-70 an Instructor is refused the Entity filter on the list, the overview and the export, as they are without it', async () => {
@@ -860,7 +812,7 @@ describe('Finance by Entity over HTTP', { skip: integrationTestsEnabled ? false 
     const theirs = await ledger(admin, { ...PERIOD, entity: twoEntityId })
     assert.deepEqual(theirs.rows, [])
     assert.equal(theirs.totals.gross_sgd, 0)
-    assert.equal((await overview(admin, { ...PERIOD, entity: twoEntityId })).members.active, 0)
+    assert.equal((await overview(admin, { ...PERIOD, entity: twoEntityId })).totals.gross_sgd, 0)
     assert.deepEqual((await csv(admin, { ...PERIOD, entity: twoEntityId })).lines, [])
 
     // Their own Entity narrows to their own sale, named; ours finds nothing there.

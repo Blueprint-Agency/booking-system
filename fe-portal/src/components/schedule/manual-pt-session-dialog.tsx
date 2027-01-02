@@ -9,13 +9,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, Input, Label, SelectMenu } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Input, Label, Notice, SelectMenu } from "@/components/ui";
 import { LocationRoomFields } from "@/components/schedule/location-room-fields";
 import { instructorOption, useInstructorsOnLeave } from "@/components/schedule/instructor-leave";
 import { MemberSearch, SeatRowView, toSeat, type SeatRow } from "@/components/schedule/pt-seat";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
-import { LATEST_DATE, currentHourTime, todayIso } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE,currentHourTime, todayIso } from "@/lib/formatters";
 import { ApiError } from "@/lib/api";
 import { PayInput } from "@/components/schedule/pay-input";
 import { fetchActiveInstructors, fetchActiveRooms, type CatalogInstructor, type CatalogRoom } from "@/lib/catalog";
@@ -33,6 +33,7 @@ import {
   sessionTypeLabel,
   type PtSessionType,
 } from "@/lib/pt-manual";
+import { confirmPast } from "@/lib/past-time";
 
 export function ManualPtSessionDialog({
   role,
@@ -196,10 +197,16 @@ export function ManualPtSessionDialog({
       setErr(body);
       return;
     }
+    // Busy while the question is up, so a second press sends nothing.
     setSaving(true);
+    const past = await confirmPast("session", timezone, { startsAt: new Date(body.starts_at) });
+    if (!past) {
+      setSaving(false);
+      return;
+    }
     setErr(null);
     try {
-      await createManualSession(api, timezone, role, body);
+      await createManualSession(api, timezone, role, { ...body, ...past });
       onCreated();
     } catch (e) {
       setErr(manualSessionErrorMessage(e, timezone));
@@ -225,9 +232,9 @@ export function ManualPtSessionDialog({
     >
       <form className="space-y-5" onSubmit={handleSubmit}>
         {refError && (
-          <p className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-            Failed to load catalog: {refError}
-          </p>
+          <Notice tone="red">
+            Couldn’t load the {role === "admin" ? "instructors and rooms" : "rooms"} ({refError}).
+          </Notice>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
@@ -248,7 +255,7 @@ export function ManualPtSessionDialog({
               id="manual-pt-date"
               type="date"
               required
-              min={todayIso(timezone)}
+              min={EARLIEST_DATE}
               max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}
@@ -323,7 +330,7 @@ export function ManualPtSessionDialog({
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-sm font-semibold text-ink">Members</h3>
             <span className="text-xs text-muted">
-              {seats.length} / {limit} · a {sessionTypeLabel(sessionType)} seats {limit === 1 ? "one member" : "two"}
+              {seats.length} of {limit}, a {sessionTypeLabel(sessionType)} seats {limit === 1 ? "one member" : "two"}
             </span>
           </div>
           {seats.length > 0 && (
@@ -345,11 +352,7 @@ export function ManualPtSessionDialog({
           )}
         </section>
 
-        {err && (
-          <p role="alert" className="rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">
-            {err}
-          </p>
-        )}
+        {err && <Notice tone="red">{err}</Notice>}
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancel

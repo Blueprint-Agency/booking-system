@@ -405,6 +405,46 @@ describe('moving a studio between deployments', () => {
     })
   })
 
+  test('FIN-139 a payment’s Stripe Fee and its next try travel in the archive, and an archive from before they were kept restores without', options, async () => {
+    const source = await studioWithData(`feesrc-${Date.now()}`)
+    const nextTry = '2026-03-04T05:06:07.000Z'
+    for (const [fee, tryAt] of [['3.90', null], [null, nextTry]]) {
+      await harness.db.execute(sql`
+        WITH sale AS (
+          INSERT INTO purchases (tenant_id, kind, total_sgd, amount_paid_sgd, status, settled_at)
+          VALUES (${source}, 'class_package', 100, 100, 'paid', now()) RETURNING id)
+        INSERT INTO stripe_payments (tenant_id, payment_intent_id, purchase_id, amount_sgd, kind, status, fee_sgd, fee_next_try_at)
+        SELECT ${source}, ${`pi_${randomUUID()}`}, id, 100, 'class_package', 'succeeded', ${fee}::numeric, ${tryAt}::timestamptz FROM sale`)
+    }
+    const read = async (tenantId: string) => {
+      const rows = await harness.db.execute<{ fee_sgd: string | null; next_try: number | null }>(sql`
+        SELECT fee_sgd, (extract(epoch FROM fee_next_try_at) * 1000)::float8 AS next_try
+        FROM stripe_payments WHERE tenant_id = ${tenantId} ORDER BY fee_sgd NULLS LAST`)
+      return [...rows]
+    }
+
+    // Through the file itself, as an operator moves it.
+    const archive = await unpackArchive(await packArchive(await transfer.exportTenant(source)))
+    const copy = await emptyTenant(`feecopy-${Date.now()}`)
+    await transfer.importTenant(copy, archive)
+    assert.deepEqual(await read(copy), [
+      { fee_sgd: '3.90', next_try: null },
+      { fee_sgd: null, next_try: Date.parse(nextTry) },
+    ])
+
+    archive.rows.stripe_payments = archive.rows.stripe_payments!.map(row => {
+      assert.ok('fee_sgd' in row && 'fee_next_try_at' in row, 'both columns are exported')
+      const { fee_sgd: _fee, fee_next_try_at: _next, ...older } = row
+      return older
+    })
+    const older = await emptyTenant(`feeold-${Date.now()}`)
+    await transfer.importTenant(older, archive)
+    assert.deepEqual(await read(older), [
+      { fee_sgd: null, next_try: null },
+      { fee_sgd: null, next_try: null },
+    ])
+  })
+
   test('TEN-48 an archive taken while inbox_items, waiver and waiver_signatures existed restores without them, and the rest of the studio comes across', options, async () => {
     // Those three tables were dropped (#508). A backup taken the day before still
     // lists them in its manifest and carries their rows; it must restore as a

@@ -355,8 +355,6 @@ describe('a workshop place staff sell', { skip: integrationTestsEnabled ? false 
     const cancelled = await workshop()
     assert.equal((await call(admin.headers, 'POST', `/portal/admin/workshops/${cancelled.id}/cancel`)).status, 200)
     await refused(sell(clientId, cancelled), 400, 'workshop_not_active')
-    const ended = await workshop({ startsAt: new Date(Date.now() - 3 * DAY) })
-    await refused(sell(clientId, ended), 400, 'workshop_ended')
     await nothingSold(clientId)
 
     await sold(sell(clientId, w))
@@ -366,6 +364,35 @@ describe('a workshop place staff sell', { skip: integrationTestsEnabled ? false 
     await harness.db.update(schema.clients).set({ deletedAt: new Date() }).where(eq(schema.clients.id, late))
     await refused(sell(late, other), 409, 'client_blocked')
     await nothingSold(late)
+  })
+
+  test('WSP-89 a place on an ended workshop is sold as any other, with its one charge and Receipt and no confirmation email; a member still cannot buy it', async () => {
+    const ended = await workshop({ startsAt: new Date(Date.now() - 3 * DAY), capacity: 2 })
+
+    const own = await member()
+    const { billed } = await import('./billing-details-fixture')
+    const asked = await billed(harness.app, own.headers, { workshop_id: ended.id, workshop_tier_id: ended.tierId })
+    const refusedCheckout = await call(own.headers, 'POST', '/me/checkout/workshop', asked)
+    assert.equal(refusedCheckout.body.error, 'workshop_ended', refusedCheckout.text)
+    await nothingSold(own.clientId)
+
+    const paid = (await member()).clientId
+    await sold(sell(paid, ended))
+    const gifted = (await member()).clientId
+    await sold(sell(gifted, ended, GIFT))
+    for (const clientId of [paid, gifted]) {
+      assert.equal((await placesOf(clientId)).length, 1)
+      assert.equal((await salesOf(clientId)).length, 1)
+      assert.equal((await receiptsOf(clientId)).length, 1)
+      assert.deepEqual(await mailTo(clientId, 'workshop_purchase_confirmed'), [])
+    }
+    assert.equal((await paymentsOf(paid)).length, 1)
+    // Room is judged as for any sale.
+    await refused(sell((await member()).clientId, ended), 409, 'workshop_full')
+
+    const toCome = (await member()).clientId
+    await sold(sell(toCome, await workshop()))
+    assert.equal((await mailTo(toCome, 'workshop_purchase_confirmed')).length, 1, 'one still to come is confirmed')
   })
 
   test('WSP-85 a place that overlaps another booking is warned of, and sold once staff say so; a Booking ban does not stop the studio', async () => {

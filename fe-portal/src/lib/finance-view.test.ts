@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FinanceRow } from "./finance";
-import { amountOf, byDay, byInstructor, cameBack, manualEntryAdded, pastMonthNotice, readOnlyNote, refundsLine,signedSgd, spanOf, whatFor } from "./finance-view";
+import { amountOf, cameBack, inPlace, manualEntryAdded, paidLine, paidThroughText, paidWhere, paidWith, pastMonthNotice, rowKey, signedSgd, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
 
 const pay = (id: string, who: string, paySgd: number | null, more: Partial<FinanceRow> = {}): FinanceRow => ({
   kind: "instructor_pay",
@@ -32,47 +32,42 @@ const pay = (id: string, who: string, paySgd: number | null, more: Partial<Finan
   ...more,
 });
 
-const totals = [{ instructor_id: "i-Anya", instructor_name: "Anya", total_sgd: 90.5, session_count: 2 }];
-
-test("FIN-90 instructors with an amount missing come first, and each one's total is the backend's", () => {
-  const rows = [
-    pay("1", "Anya", 40),
-    pay("2", "Cleo", null),
-    pay("3", "Bodhi", null),
-    pay("4", "Cleo", null),
-    pay("5", "Anya", 50.5, { kind: "manual", pay_kind: "manual", type: "manual" }),
-  ];
-  const groups = byInstructor(rows, totals);
-  assert.deepEqual(
-    groups.map((g) => [g.name, g.toSet, g.sessions, g.manual, g.totalSgd]),
-    [
-      ["Cleo", 2, 2, 0, 0],
-      ["Bodhi", 1, 1, 0, 0],
-      ["Anya", 0, 1, 1, 90.5],
-    ],
-  );
+test("FIN-90 an amount typed in one row leaves every row where it was, and one just given an amount stays to be undone", () => {
+  const shown = [pay("1", "Anya", 40), pay("2", "Cleo", null), pay("3", "Bodhi", null)];
+  const now = [pay("3", "Bodhi", null), pay("1", "Anya", 45), pay("9", "Dara", null)];
+  const ids = (keep: string[]) => inPlace(shown, now, new Set(keep)).map((r) => [r.id, r.pay_sgd]);
+  assert.deepEqual(ids([]), [["1", 45], ["3", null], ["9", null]]);
+  assert.deepEqual(ids([rowKey(shown[1]!)]), [["1", 45], ["2", null], ["3", null], ["9", null]]);
 });
 
-test("FIN-90 pricing somebody's last session leaves everyone where they were", () => {
-  const order = ["i-Cleo", "i-Bodhi", "i-Anya"];
-  const rows = [pay("1", "Anya", 40), pay("2", "Cleo", 60), pay("3", "Bodhi", null), pay("9", "Dara", null)];
-  assert.deepEqual(byInstructor(rows, totals, order).map((g) => g.name), ["Cleo", "Bodhi", "Anya", "Dara"]);
+test("FIN-91 a row is under the studio's day, not the browser's or UTC's, with the year when it is another", () => {
+  const late = pay("1", "Anya", 1, { occurred_at: "2026-12-10T16:30:00.000Z" });
+  assert.deepEqual(whenOf("Asia/Singapore", late, "2026-12-30"), { day: "11 Dec", time: "12:30am" });
+  assert.deepEqual(whenOf("America/New_York", late, "2026-12-30"), { day: "10 Dec", time: "11:30am" });
+  assert.equal(whenOf("Asia/Singapore", late, "2027-01-02").day, "11 Dec 2026");
+  // Extra pay is of a day, and its midnight is no time anybody chose.
+  assert.equal(whenOf("Asia/Singapore", { ...late, pay_kind: "manual" }, "2026-12-30").time, null);
 });
 
-test("FIN-91 transactions are grouped under the studio's day, not the browser's or UTC's", () => {
-  const rows = [
-    pay("1", "Anya", 1, { occurred_at: "2026-12-10T16:30:00.000Z" }),
-    pay("2", "Anya", 1, { occurred_at: "2026-12-10T15:30:00.000Z" }),
-    pay("3", "Anya", 1, { occurred_at: "2026-12-09T23:00:00.000Z" }),
-  ];
-  assert.deepEqual(
-    byDay("Asia/Singapore", rows).map((d) => [d.day, d.rows.map((r) => r.id)]),
-    [
-      ["2026-12-11", ["1"]],
-      ["2026-12-10", ["2", "3"]],
-    ],
-  );
-  assert.equal(byDay("America/New_York", rows).length, 2);
+test("FIN-143 pay is never mistaken for a sale, and is the instructor's under Staff", () => {
+  const sale = pay("1", "Mia", null, { kind: "workshop_ticket", type: "workshop", pay_kind: null, instructor_name: null });
+  const processed_by = { by: "staff" as const, staff_id: "s", name: "Jo", sale: { of: "purchase", id: "p" } };
+  assert.equal(typeOf(sale), "Workshop");
+  assert.equal(typeOf(pay("2", "Anya", 90, { type: "workshop", pay_kind: "workshop" })), "Workshop pay");
+  assert.equal(typeOf(pay("3", "Anya", 90)), "Class pay");
+  assert.equal(typeOf(pay("4", "Anya", 90, { type: "pt_session", pay_kind: "pt", session_type: "2on1" })), "PT session pay, 2-on-1");
+  assert.equal(typeOf(pay("5", "Anya", 30, { type: "manual", pay_kind: "manual" })), "Extra pay");
+  assert.equal(typeOf(pay("6", "Anya", -30, { type: "manual", pay_kind: "manual" })), "Deduction");
+  assert.equal(staffOf({ ...sale, processed_by }), "Jo");
+  assert.equal(staffOf(pay("3", "Anya", 90)), "Anya");
+});
+
+test("FIN-130 a sale says how it was paid, and how much each way where it was both", () => {
+  const share = (through: "stripe" | "not_stripe", amount_sgd: number) => ({ through, method: null, amount_sgd });
+  assert.equal(paidThroughText({ paid_through: [share("stripe", 20)] }), "Through Stripe");
+  assert.equal(paidThroughText({ paid_through: [share("not_stripe", -20)] }), "Not through Stripe");
+  assert.equal(paidThroughText({ paid_through: [share("stripe", 0.1), share("stripe", 0.2), share("not_stripe", 5)] }), "S$0.30 through Stripe, S$5.00 not");
+  assert.equal(paidThroughText({ paid_through: [] }), null);
 });
 
 test("FIN-91 a refund says what was refunded, and nothing where the backend does not say", () => {
@@ -93,24 +88,6 @@ test("FIN-107 a refund reads as money out, and one that came back to the studio 
   assert.equal(amountOf(pay("2", "Anya", null)), null);
 });
 
-test("FIN-107 the statement's Refunds line adds to Net in a month more came back than went", () => {
-  assert.deepEqual(refundsLine(80), { amount: -80, hint: "On the day the money went back" });
-  assert.deepEqual(refundsLine(-100), { amount: 100, hint: "More came back to you than you returned" });
-});
-
-test("FIN-113 a payment's or refund's panel says it can't be edited here, and a pay row's does not", () => {
-  const money = (kind: FinanceRow["kind"]) => pay("1", "Mia", null, { kind, paid_sgd: 100, pay_kind: null, editable: false });
-  for (const kind of ["purchase", "addon", "merch", "refund"] as const) {
-    assert.match(readOnlyNote(money(kind))!, /^Payments and refunds can't be edited here\. /);
-  }
-  // All but who processed a sale, where the backend says who did.
-  const processed_by = { by: "customer" as const, staff_id: null, name: "Mia", sale: { of: "purchase", id: "s" } };
-  assert.match(readOnlyNote({ ...money("merch"), processed_by })!, /Only who processed a sale can be changed\.$/);
-  assert.doesNotMatch(readOnlyNote({ ...money("refund"), processed_by })!, /can be changed/);
-  assert.equal(readOnlyNote(pay("2", "Anya", 40)), null);
-  assert.equal(readOnlyNote(pay("3", "Anya", 40, { kind: "manual", pay_kind: "manual" })), null);
-});
-
 test("PAYR-30 pay in a month that is over comes with a notice that its figures will change", () => {
   const today = "2026-12-30";
   assert.equal(pastMonthNotice({ from: "2026-12-01", to: "2026-12-30" }, today), null);
@@ -120,23 +97,42 @@ test("PAYR-30 pay in a month that is over comes with a notice that its figures w
   assert.match(pastMonthNotice(null, today)!, /past months/);
 });
 
-test("PAYR-31 a manual entry that will not be on screen says when it will", () => {
+test("PAYR-31 extra pay that will not be on screen says when it will", () => {
   const today = "2026-12-30";
   const month = { from: "2026-12-01", to: "2026-12-30" };
-  assert.equal(manualEntryAdded("2026-12-15", month, today), "Pay entry added");
+  assert.equal(manualEntryAdded("2026-12-15", month, today), "Added");
   assert.match(manualEntryAdded("2027-01-05", month, today), /appears in Finance on 5 January 2027/);
   assert.match(manualEntryAdded("2027-01-05", null, today), /5 January 2027/);
   assert.match(manualEntryAdded("2026-11-15", month, today), /under 15 November, outside the period shown/);
 });
 
-test("the period reads as its dates, and a statement's minus is a minus", () => {
-  const today = "2026-12-30";
-  assert.equal(spanOf({ from: "2026-12-01", to: "2026-12-30" }, today), "1 to 30 Dec");
-  assert.equal(spanOf({ from: "2026-11-28", to: "2026-12-04" }, today), "28 Nov to 4 Dec");
-  assert.equal(spanOf({ from: "2026-12-30", to: "2026-12-30" }, today), "30 Dec");
-  assert.equal(spanOf({ from: "2025-12-28", to: "2026-01-04" }, today), "28 Dec 2025 to 4 Jan 2026");
-  assert.equal(spanOf({ from: "2025-11-01", to: "2025-11-30" }, today), "1 to 30 Nov 2025");
-  assert.equal(spanOf(null, today), null);
-  assert.equal(signedSgd(-65), "−S$65");
-  assert.equal(signedSgd(0), "S$0");
+test("a statement's minus is a minus, and money is to the cent", () => {
+  assert.equal(signedSgd(-65), "−S$65.00");
+  assert.equal(signedSgd(0), "S$0.00");
+  assert.equal(signedSgd(1234.5), "S$1,234.50");
+});
+
+test("FIN-155 a sale was sold by somebody, a session was taught by its instructor, and extra pay was neither", () => {
+  const sold = (by: "customer" | "staff" | "not_set", name: string) => ({ pay_kind: null, instructor_name: null, processed_by: { by, staff_id: null, name, sale: { of: "purchase", id: "p" } } });
+  const paid = (pay_kind: "class" | "pt" | "workshop" | "manual") => ({ pay_kind, instructor_name: "Anya", processed_by: null });
+  assert.deepEqual([staffRole(sold("staff", "Jo")), staffLine(sold("staff", "Jo"))], ["Sold by", "Sold by Jo"]);
+  for (const kind of ["class", "pt", "workshop"] as const) assert.deepEqual([staffRole(paid(kind)), staffLine(paid(kind))], ["Taught by", "Taught by Anya"], kind);
+  assert.deepEqual([staffRole(paid("manual")), staffLine(paid("manual"))], ["Instructor", "Instructor Anya"]);
+  assert.equal(staffLine(sold("not_set", "Not set")), "Sold by Not set");
+});
+
+test("FIN-156 a sale the customer made themselves is a self-purchase, and never says their name again", () => {
+  const own = { pay_kind: null, instructor_name: null, processed_by: { by: "customer" as const, staff_id: null, name: "Ada", sale: { of: "purchase", id: "p" } } };
+  assert.deepEqual([staffOf(own), staffLine(own)], ["Self-purchase", "Self-purchase"]);
+});
+
+test("FIN-161 a row says what it was paid with and where, and nothing where nothing was paid", () => {
+  const paid = { paid_through: [{ through: "not_stripe" as const, method: null, amount_sgd: 5 }] };
+  assert.equal(paidLine({ ...paid, method_label: "PayNow", paid_where: "in_app" }), "PayNow, in the app");
+  assert.equal(paidLine({ ...paid, method_label: "Visa ··4242 + Cash", paid_where: "both" }), "Visa ··4242 + Cash, in the app and outside");
+  assert.equal(paidLine({ ...paid, method_label: null, paid_where: "outside" }), "Not recorded, outside the app");
+  assert.deepEqual([paidWith({ method_label: "Gift", paid_through: [] }), paidWhere({ paid_where: null })], ["Gift", null]);
+  assert.equal(paidLine({ method_label: null, paid_through: [], paid_where: null }), null);
+  // A backend from before it says where: the method alone.
+  assert.equal(paidLine({ ...paid, method_label: "PayNow" }), "PayNow");
 });

@@ -208,7 +208,7 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
       assert.equal(audit!.actorStaffId, admin.row.id)
     }
     assert.deepEqual(
-      (await csvOf(mat.title)).map(r => [r.method, r.money_in_sgd, r.complimentary]).sort(),
+      (await csvOf(mat.title)).map(r => [r['Paid with'], r.Amount, r.Free]).sort(),
       [
         ['Card', '45', ''],
         ['PayNow', '45', ''],
@@ -284,7 +284,7 @@ describe('Merch staff sell', { skip: integrationTestsEnabled ? false : SKIP_REAS
       ['Gift', 45, 0, true, null],
     )
     assert.deepEqual(
-      (await csvOf(mat.title)).map(r => [r.method, r.money_in_sgd, r.complimentary]),
+      (await csvOf(mat.title)).map(r => [r['Paid with'], r.Amount, r.Free]),
       [['Gift', '0', 'yes']],
     )
 

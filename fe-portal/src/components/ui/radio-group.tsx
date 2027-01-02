@@ -18,6 +18,7 @@ export function RadioGroup<V extends string>({
   onValueChange,
   options,
   label,
+  describedBy,
   disabled,
   className,
 }: {
@@ -26,12 +27,14 @@ export function RadioGroup<V extends string>({
   options: RadioOption<V>[];
   /** Read out as the group's name. */
   label: string;
+  /** The id of a line that goes with the group. */
+  describedBy?: string;
   disabled?: boolean;
   className?: string;
 }) {
   const name = useId();
   return (
-    <div role="radiogroup" aria-label={label} className={cn("space-y-2", className)}>
+    <div role="radiogroup" aria-label={label} aria-describedby={describedBy} className={cn("space-y-2", className)}>
       {options.map((o) => {
         const checked = value === o.value;
         return (

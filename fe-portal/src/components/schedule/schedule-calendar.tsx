@@ -276,48 +276,6 @@ function LaterToday({
   );
 }
 
-const GRID_VIEW_OPTIONS: readonly { v: View; label: string }[] = [
-  { v: "day", label: "Day" },
-  { v: "week", label: "Week" },
-  { v: "month", label: "Month" },
-];
-
-/**
- * Day, week, month — or `options`, for a timetable with a view of its own
- * beside the grids (My schedule's List).
- */
-export function ViewToggle<V extends string = View>({
-  value,
-  onChange,
-  options,
-}: {
-  value: V;
-  onChange: (v: V) => void;
-  options?: readonly { v: V; label: string }[];
-}) {
-  const opts = options ?? (GRID_VIEW_OPTIONS as readonly { v: string; label: string }[] as readonly { v: V; label: string }[]);
-  return (
-    <div className="inline-flex items-center rounded-md border border-border bg-paper p-0.5 max-[259px]:flex-wrap">
-      {opts.map((o) => (
-        <button
-          key={o.v}
-          type="button"
-          aria-pressed={value === o.v}
-          onClick={() => onChange(o.v)}
-          className={cn(
-            "h-8 rounded-sm px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent max-md:px-2 md:h-7",
-            value === o.v
-              ? "bg-card text-ink shadow-soft"
-              : "text-muted hover:text-ink"
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 /**
  * The week around the open day, one tap per day — day view's quick way across
  * the week, which matters most on a phone where day view is the default.
@@ -353,7 +311,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
           >
             <span
               className={cn(
-                "text-label font-semibold uppercase tracking-wider",
+                "text-label font-medium",
                 selected ? "text-white/80" : "text-muted",
               )}
             >
@@ -479,7 +437,7 @@ function MonthView({
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
           <div
             key={d}
-            className="px-1 py-2 text-center text-label font-semibold uppercase tracking-wider text-muted sm:px-2 sm:text-left"
+            className="px-1 py-2 text-center text-label font-medium text-muted sm:px-2 sm:text-left"
           >
             <span className="sm:hidden">{d.slice(0, 1)}</span>
             <span className="hidden sm:inline">{d}</span>
@@ -556,7 +514,7 @@ function MonthView({
                   );
                   const body = (
                     <>
-                      <span className="shrink-0 text-label font-bold tabular-nums text-ink/75">
+                      <span className="shrink-0 text-label font-semibold tabular-nums text-ink/75">
                         {formatTime(timezone, e.startsAt).replace("m", "")}
                       </span>
                       <span className="truncate">{e.label}</span>
@@ -707,7 +665,7 @@ function DayHeader({ day, compact, className }: { day: string; compact?: boolean
     >
       <span
         className={cn(
-          "text-label font-semibold uppercase tracking-wider",
+          "text-label font-medium",
           today ? "text-accent" : "text-muted"
         )}
       >
@@ -909,7 +867,7 @@ function EventBlock({
     entry.kind === "pt" ? null : resolver.locationName(entry.locationId),
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 
   // Row budget at 72px/hour: a 30 min block fits the title alone, 45 min adds
   // the time row, and an hour is enough for the footer and the subtitle.
@@ -949,7 +907,7 @@ function EventBlock({
       <div className="flex items-start gap-1.5">
         <span
           className={cn(
-            "truncate text-label font-bold text-ink",
+            "truncate text-label font-semibold text-ink",
             entry.eventState === "cancelled" && "line-through"
           )}
         >
@@ -962,7 +920,7 @@ function EventBlock({
           </span>
         )}
         {dayChip && !tiny && (
-          <span className={cn("shrink-0 rounded-sm px-1 text-label font-bold uppercase tracking-wide text-white", kind.solid)}>
+          <span className={cn("shrink-0 rounded-sm px-1 text-label font-semibold text-white", kind.solid)}>
             {dayChip}
           </span>
         )}
@@ -988,7 +946,7 @@ function EventBlock({
             {!(dense && instructors && !showSubtitle) && (
               <span
                 className={cn(
-                  "truncate text-label font-bold uppercase tracking-[0.06em]",
+                  "truncate text-label font-semibold",
                   kind.text
                 )}
               >
@@ -1003,10 +961,10 @@ function EventBlock({
           </span>
           {/* Whole or not at all: beside others at its time a block can be narrower than the words. */}
           {toMark && (
-            <span className="shrink-0 whitespace-nowrap text-label font-bold tabular-nums text-warning-ink @max-[70px]:hidden">{toMark}</span>
+            <span className="shrink-0 whitespace-nowrap text-label font-semibold tabular-nums text-warning-ink @max-[70px]:hidden">{toMark}</span>
           )}
           {!toMark && entry.capacity !== null && entry.bookedCount !== null && (
-            <span className="shrink-0 rounded-sm bg-ink/[0.07] px-1 text-label font-bold tabular-nums text-ink/75">
+            <span className="shrink-0 rounded-sm bg-ink/[0.07] px-1 text-label font-semibold tabular-nums text-ink/75">
               {entry.bookedCount}/{entry.capacity}
             </span>
           )}

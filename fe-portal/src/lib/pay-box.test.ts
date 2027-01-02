@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { commit, conflicted, failed, parseAmount, RESTING, saved, shownAmount, typeInto, unsaved } from "./pay-box";
+import { commit, conflicted, failed, parseAmount, payPrefix, RESTING, saved, shownAmount, typeInto, unsaved } from "./pay-box";
 
 test("PAYR-28 malformed pay is refused in place and never read as an amount or as cleared", () => {
   for (const text of ["8-0", "1e", "1e3", "80.", "80.555", "1,2", "12,34", "--5", "eighty", "80 90", "S$", "NaN", "Infinity"]) {
@@ -61,9 +61,15 @@ test("PAYR-29 a save that did not land keeps the typing, says so, and is tried a
   }
 });
 
+test("FIN-143 pay reads as money going out, and a deduction never as more of it", () => {
+  assert.equal(payPrefix(shownAmount(RESTING, 80)), "−S$");
+  assert.equal(payPrefix(shownAmount(RESTING, null)), "−S$");
+  assert.equal(payPrefix(shownAmount(RESTING, -40)), "Pay S$");
+});
+
 test("PAYR-29 a saved box shows what is stored and knows the amount it replaced", () => {
   const box = saved(40);
-  assert.equal(shownAmount(box, 60), "60");
+  assert.equal(shownAmount(box, 60), "60.00");
   assert.equal(shownAmount(box, 60.5), "60.50");
   assert.equal(box.before, 40);
   assert.equal(shownAmount(saved(null), null), "");

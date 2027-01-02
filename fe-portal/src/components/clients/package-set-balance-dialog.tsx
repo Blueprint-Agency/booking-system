@@ -38,7 +38,7 @@ export function PackageSetBalanceDialog({
         }}
       >
         <div className="text-sm text-muted">
-          Current balance: <strong className="text-ink">{current}</strong>
+          Current balance: <span className="font-semibold text-ink">{current}</span>
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="bal">New balance</Label>
@@ -51,7 +51,7 @@ export function PackageSetBalanceDialog({
             onChange={(e) => setBalance(e.target.value)}
           />
           <div className="text-xs text-muted">
-            Delta: {delta === null ? "—" : delta >= 0 ? `+${delta}` : delta}
+            Change: {delta === null ? "–" : delta >= 0 ? `+${delta}` : delta}
           </div>
         </div>
         <div className="space-y-1.5">

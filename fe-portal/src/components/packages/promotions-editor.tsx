@@ -1,12 +1,12 @@
 "use client";
-import { AlertTriangle, Plus, Trash2 } from "lucide-react";
-import { Button, chipStyles, FilterChip, Label } from "@/components/ui";
+import { Trash2 } from "lucide-react";
+import { Button, Input, Label, Notice, RadioGroup } from "@/components/ui";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { localDay, localDayRange } from "@/lib/local-day";
 import { overlappingPromotionIds } from "@/lib/promotions";
 import { addDays } from "@/lib/studio-time";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import type { Promotion, PromotionMode } from "@/types";
+import type { Promotion } from "@/types";
 
 const QUICK_PERCENTS = [10, 25, 50];
 
@@ -66,13 +66,9 @@ export function PromotionsEditor({
         <div className="text-xs text-muted">No promotions.</div>
       )}
       {conflicts.size > 0 && (
-        <div className="flex items-start gap-2 rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>
-            Two or more promotions overlap in time. Each day can have at most one active
-            promotion — adjust the highlighted date ranges so they don&apos;t overlap.
-          </span>
-        </div>
+        <Notice tone="red">
+          Each day can have only one promotion. Change the dates of the highlighted ones so they don’t overlap.
+        </Notice>
       )}
       {value.map((p) => (
         <div
@@ -82,14 +78,14 @@ export function PromotionsEditor({
           }`}
         >
           <div className="flex gap-2">
-            <input
+            <Input
               required
               maxLength={160}
               aria-label="Promotion label"
               value={p.label}
               onChange={(e) => update(p.id, { label: e.target.value })}
               placeholder="e.g. CNY Promo"
-              className="min-w-0 flex-1 rounded-md border border-border bg-card px-3 py-2 text-sm"
+              className="min-w-0 flex-1"
             />
             <button
               type="button"
@@ -100,37 +96,25 @@ export function PromotionsEditor({
               <Trash2 className="h-4 w-4" />
             </button>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {(["percent", "price"] as PromotionMode[]).map((m) => (
-              <FilterChip
-                key={m}
-                pressed={p.mode === m}
-                onClick={() =>
-                  update(p.id, {
-                    mode: m,
-                    percent: m === "percent" ? (p.percent ?? 10) : null,
-                    priceSgd: m === "price" ? (p.priceSgd ?? 0) : null,
-                  })
-                }
-              >
-                {m === "percent" ? "Percentage" : "Special price"}
-              </FilterChip>
-            ))}
-          </div>
+          <RadioGroup
+            label="How the promotion lowers the price"
+            value={p.mode}
+            onValueChange={(mode) =>
+              update(p.id, {
+                mode,
+                percent: mode === "percent" ? (p.percent ?? 10) : null,
+                priceSgd: mode === "price" ? (p.priceSgd ?? 0) : null,
+              })
+            }
+            options={[
+              { value: "percent", label: "Percentage" },
+              { value: "price", label: "Special price" },
+            ]}
+            className="grid gap-2 space-y-0 min-[340px]:grid-cols-2"
+          />
           {p.mode === "percent" ? (
-            <div className="flex flex-wrap items-center gap-2 md:pointer-coarse:gap-y-3">
-              {QUICK_PERCENTS.map((qp) => (
-                <button
-                  key={qp}
-                  type="button"
-                  data-compact
-                  onClick={() => update(p.id, { percent: qp })}
-                  className={chipStyles()}
-                >
-                  {qp}%
-                </button>
-              ))}
-              <input
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
                 type="number"
                 min={1}
                 max={99}
@@ -141,12 +125,17 @@ export function PromotionsEditor({
                     percent: Math.max(1, Math.min(99, Number(e.target.value) || 0)),
                   })
                 }
-                className="w-20 rounded-md border border-border bg-card px-2 py-1 text-sm"
+                className="w-20"
               />
-              <span className="text-xs text-muted">%</span>
+              <span className="mr-2 text-sm text-muted">% off</span>
+              {QUICK_PERCENTS.map((qp) => (
+                <Button key={qp} type="button" size="sm" variant="secondary" onClick={() => update(p.id, { percent: qp })}>
+                  {qp}%
+                </Button>
+              ))}
             </div>
           ) : (
-            <input
+            <Input
               type="number"
               min={0}
               aria-label="Special price (S$)"
@@ -155,7 +144,7 @@ export function PromotionsEditor({
                 update(p.id, { priceSgd: Math.max(0, Number(e.target.value) || 0) })
               }
               placeholder="Special price SGD"
-              className="w-40 rounded-md border border-border bg-card px-3 py-2 text-sm"
+              className="w-40"
             />
           )}
           {/* Stacked on a phone: two native date pickers side by side inside a
@@ -165,7 +154,7 @@ export function PromotionsEditor({
               <Label htmlFor={`${p.id}-starts`}>
                 Starts
               </Label>
-              <input
+              <Input
                 id={`${p.id}-starts`}
                 type="date"
                 min={todayIso(timezone)}
@@ -179,14 +168,13 @@ export function PromotionsEditor({
                   if (localDay(timezone, p.endsAt) < start) patch.endsAt = endsOn(timezone, start);
                   update(p.id, patch);
                 }}
-                className="w-full rounded-md border border-border bg-card px-2 py-1.5 text-sm"
               />
             </div>
             <div className="space-y-1">
               <Label htmlFor={`${p.id}-ends`}>
                 Ends
               </Label>
-              <input
+              <Input
                 id={`${p.id}-ends`}
                 type="date"
                 min={localDay(timezone, p.startsAt) || todayIso(timezone)}
@@ -195,7 +183,6 @@ export function PromotionsEditor({
                 onChange={(e) =>
                   e.target.value && update(p.id, { endsAt: endsOn(timezone, e.target.value) })
                 }
-                className="w-full rounded-md border border-border bg-card px-2 py-1.5 text-sm"
               />
             </div>
           </div>
@@ -204,8 +191,8 @@ export function PromotionsEditor({
           </div>
         </div>
       ))}
-      <Button type="button" size="sm" variant="ghost" onClick={add}>
-        <Plus className="h-3.5 w-3.5" /> Add promotion
+      <Button type="button" size="sm" variant="secondary" onClick={add}>
+        Add promotion
       </Button>
     </div>
   );

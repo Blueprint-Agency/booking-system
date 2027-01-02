@@ -35,9 +35,9 @@ test("SCH-84 the schedule's Entity filter is offered only when the studio has tw
   assert.equal(showEntityFilter([YOGA, PILATES]), true);
 });
 
-test("SCH-84 the filter's choices are All, then each Entity by name in the order the studio set", () => {
+test("SCH-84 the filter's choices are All entities, then each Entity by name in the order the studio set", () => {
   assert.deepEqual(entityFilterOptions([YOGA, PILATES]), [
-    { val: "", label: "All" },
+    { val: "", label: "All entities" },
     { val: "e1", label: "Yoga" },
     { val: "e2", label: "Pilates" },
   ]);

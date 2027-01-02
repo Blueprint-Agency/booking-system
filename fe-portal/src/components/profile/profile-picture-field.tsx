@@ -1,10 +1,10 @@
 "use client";
 import { useRef, useState } from "react";
-import { Camera, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar, Button, Dialog, DialogFooter, Label } from "@/components/ui";
 import { refusalMessage } from "@/lib/refusal-message";
 import { sameValue } from "@/lib/unsaved-changes";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
   MAX_ZOOM,
@@ -33,7 +33,7 @@ export function ProfilePictureField() {
   const { api, currentStaff, setOwnPhoto } = useWorkspace();
   const input = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<PickedPhoto | null>(null);
-  const [removing, setRemoving] = useState(false);
+  const [removing, run] = useBusy();
 
   if (!currentStaff) return null;
   const photoUrl = currentStaff.photoUrl;
@@ -59,15 +59,12 @@ export function ProfilePictureField() {
 
   async function remove() {
     if (!api) return;
-    setRemoving(true);
     try {
       await api.del<{ photo_url: null }>(PHOTO_PATH);
       setOwnPhoto(null);
       toast.success("Picture removed");
     } catch (err) {
       toast.error(refusalMessage(err, "Couldn't remove the picture"));
-    } finally {
-      setRemoving(false);
     }
   }
 
@@ -80,13 +77,11 @@ export function ProfilePictureField() {
         </p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={() => input.current?.click()}>
-            <Camera className="h-4 w-4" />
             {photoUrl ? "Change picture" : "Upload picture"}
           </Button>
           {photoUrl && (
-            <Button type="button" variant="ghost" size="sm" onClick={remove} disabled={removing}>
-              {removing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              Remove
+            <Button type="button" variant="ghost" size="sm" onClick={() => void run(remove)} disabled={removing}>
+              {removing ? "Removing…" : "Remove picture"}
             </Button>
           )}
         </div>
@@ -133,7 +128,7 @@ function FramePictureDialog({
   const { api } = useWorkspace();
   const [framing, setFraming] = useState<Framing>(() => frameCentred(picked.size));
   const [centred] = useState(framing);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, run] = useBusy();
   const drag = useRef<{ x: number; y: number } | null>(null);
 
   const box = previewBox(picked.size, framing, VIEW);
@@ -144,7 +139,6 @@ function FramePictureDialog({
 
   async function upload() {
     if (!api) return;
-    setUploading(true);
     try {
       const blob = await renderPicture(picked.image, picked.size, framing);
       const form = new FormData();
@@ -153,8 +147,6 @@ function FramePictureDialog({
       onUploaded(res.photo_url);
     } catch (err) {
       toast.error(refusalMessage(err, "Couldn't upload the picture"));
-    } finally {
-      setUploading(false);
     }
   }
 
@@ -230,8 +222,7 @@ function FramePictureDialog({
         <Button type="button" variant="ghost" onClick={onClose} disabled={uploading}>
           Cancel
         </Button>
-        <Button type="button" onClick={upload} disabled={uploading}>
-          {uploading && <Loader2 className="h-4 w-4 animate-spin" />}
+        <Button type="button" onClick={() => void run(upload)} disabled={uploading}>
           {uploading ? "Uploading…" : "Use picture"}
         </Button>
       </DialogFooter>

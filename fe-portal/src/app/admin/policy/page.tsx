@@ -1,9 +1,23 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useState } from "react";
-import { Save, Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FieldGrid, FormSection, Input, Label, namedOptions, PageHeader, SelectMenu, FormActions } from "@/components/ui";
+import {
+  Button,
+  ContentLoading,
+  FieldGrid,
+  FormActions,
+  FormSection,
+  Input,
+  Label,
+  LoadFailure,
+  namedOptions,
+  PageHeader,
+  RowAction,
+  SelectMenu,
+  Switch,
+  TableCard,
+} from "@/components/ui";
+import { useBusy } from "@/lib/use-busy";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { formatDateTime } from "@/lib/formatters";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -137,23 +151,7 @@ function PolicySwitch({
 }) {
   return (
     <label className="flex w-fit cursor-pointer items-center gap-3 max-[259px]:gap-1">
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-labelledby={`${id}-label`}
-        onClick={() => onChange(!checked)}
-        // The before: box widens the hit area to thumb size without growing the switch.
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors before:absolute before:-inset-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-          checked ? "bg-accent" : "bg-border"
-        }`}
-      >
-        <span
-          className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-            checked ? "translate-x-5" : "translate-x-0.5"
-          }`}
-        />
-      </button>
+      <Switch checked={checked} onChange={onChange} aria-labelledby={`${id}-label`} />
       <span id={`${id}-label`} className="min-w-0 text-sm font-medium text-ink">
         {label}
       </span>
@@ -168,7 +166,7 @@ export default function PolicyPage() {
   const [draft, setDraft] = useState<PolicyState>(emptyPolicy);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, run] = useBusy();
   const [instructors, setInstructors] = useState<StaffRow[]>([]);
   // Declared leave conflicts are a set, so they are held apart from the numeric
   // policy state and compared as a set — order carries no meaning.
@@ -284,10 +282,8 @@ export default function PolicyPage() {
       ? "Attendance must open a whole number of minutes between 0 and 1440 before the start."
       : null;
 
-  async function handleSave(e: React.FormEvent) {
-    e.preventDefault();
+  async function save() {
     if (!api || capError || checkInError || ptWindowError) return;
-    setSaving(true);
     try {
       const globalDelta: Record<string, unknown> = diffGlobal(policy, draft);
       if (conflictsChanged) globalDelta.leave_conflicts = conflicts;
@@ -317,26 +313,21 @@ export default function PolicyPage() {
             `Save failed (HTTP ${err.status}).`)
           : "Save failed.";
       toast.error(reason);
-    } finally {
-      setSaving(false);
     }
   }
 
-  if (loading) {
+  if (loading || error) {
     return (
-      <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading policy…
+      <div>
+        <PageHeader title="Global policy" />
+        {loading ? (
+          <ContentLoading label="Loading the policy" />
+        ) : (
+          <TableCard>
+            <LoadFailure what="the policy" onRetry={load} />
+          </TableCard>
+        )}
       </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <LoadFailure
-        what="the cancellation policy"
-        onRetry={load}
-        className="rounded-xl border border-border bg-card"
-      />
     );
   }
 
@@ -347,9 +338,15 @@ export default function PolicyPage() {
   return (
     <div>
       {unsaved.dialog}
-      <PageHeader title="Global Policy" />
+      <PageHeader title="Global policy" />
 
-      <form onSubmit={handleSave} className="space-y-6">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(save);
+        }}
+        className="space-y-6"
+      >
         <FormSection title="Cancellation cap">
           <PolicySwitch
             id="cap-enabled"
@@ -389,7 +386,7 @@ export default function PolicyPage() {
           </FieldGrid>
         </FormSection>
 
-        <FormSection title="Cross-Location Add-On">
+        <FormSection title="Cross-location add-on">
           <FieldGrid>
             <div className="space-y-1.5">
               <Label htmlFor="xloc-rate">Rate per month (SGD)</Label>
@@ -407,20 +404,13 @@ export default function PolicyPage() {
           </FieldGrid>
         </FormSection>
 
-        <FormSection title="Part Payment">
-          <label className="flex min-h-10 w-fit cursor-pointer items-center gap-3 sm:min-h-0">
-            <input
-              type="checkbox"
-              checked={draft.partPaymentEnabled}
-              onChange={(e) =>
-                setDraft({ ...draft, partPaymentEnabled: e.target.checked })
-              }
-              className="h-4 w-4 shrink-0 rounded border-border accent-accent"
-            />
-            <span className="min-w-0 text-sm font-medium text-ink">
-              Let customers split a purchase across two cards
-            </span>
-          </label>
+        <FormSection title="Part payment">
+          <PolicySwitch
+            id="part-payment"
+            label="Let customers split a purchase across two cards"
+            checked={draft.partPaymentEnabled}
+            onChange={(partPaymentEnabled) => setDraft({ ...draft, partPaymentEnabled })}
+          />
         </FormSection>
 
         <FormSection title="Free cancellation">
@@ -562,26 +552,23 @@ export default function PolicyPage() {
           {conflicts.length === 0 ? (
             <p className="text-xs text-muted">No pairs yet.</p>
           ) : (
-            <ul className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-border bg-paper p-2">
+            <ul className="max-h-64 divide-y divide-border overflow-y-auto rounded-lg border border-border">
                 {conflicts.map((p) => {
                   const pair = `${nameOf(p.instructor_a_id)} and ${nameOf(p.instructor_b_id)}`;
                   return (
                     <li
                       key={pairKey(p)}
-                      className="flex items-center justify-between gap-2 rounded px-2 py-1.5 text-sm text-ink"
+                      className="flex items-center justify-between gap-2 py-1.5 pl-3 pr-1 text-sm text-ink"
                     >
                       <span className="min-w-0 break-words">{pair}</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
+                      <RowAction
                         aria-label={`Remove the conflict between ${pair}`}
                         onClick={() =>
                           setConflicts(conflicts.filter((c) => pairKey(c) !== pairKey(p)))
                         }
                       >
-                        <X className="h-4 w-4" />
-                      </Button>
+                        Remove
+                      </RowAction>
                     </li>
                   );
                 })}
@@ -630,7 +617,7 @@ export default function PolicyPage() {
                   setPickB("");
                 }}
               >
-                <Plus className="h-4 w-4" /> Add
+                Add pair
               </Button>
             </div>
           )}
@@ -657,15 +644,7 @@ export default function PolicyPage() {
             type="submit"
             disabled={!dirty || saving || capError !== null || checkInError !== null || ptWindowError !== null}
           >
-            {saving ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" /> Saving…
-              </>
-            ) : (
-              <>
-                <Save className="h-4 w-4" /> Save policy
-              </>
-            )}
+            {saving ? "Saving…" : "Save policy"}
           </Button>
         </FormActions>
       </form>

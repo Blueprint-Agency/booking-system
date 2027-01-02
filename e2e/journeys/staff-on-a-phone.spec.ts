@@ -128,21 +128,39 @@ function pressHeight(pill: Locator): Promise<number> {
   })
 }
 
-test('ADM-31 a filter pill is drawn small and answers a touch 44px high, on a phone and on a tablet', async ({ page, request }) => {
-  // An Instructor's pages, which draw the same pills: an Admin's calls are limited, and the test below makes many.
+test('ADM-31 a filter pill is drawn small and answers a touch 44px high, and the period control and its menu are 44px, on a phone and on a tablet', async ({ page, request }) => {
+  // An Instructor's pages, which draw the same controls: an Admin's calls are limited, and the test below makes many.
   await holdAdminSession(page, await staffHeaders(request, 'instructor'))
-  for (const [path, name] of [
-    ['payroll', 'This year'],
-    [`schedule/class/${studio().classes.attendance.id}?tab=attendance`, /^Booked/],
-  ] as const) {
-    await page.goto(`${studio().urls.portal}/instructor/${path}`)
-    const pill = page.locator('button[aria-pressed]').filter({ hasText: name }).first()
-    await expect(pill).toBeVisible()
-    await expect(page.locator('.page-loader')).toHaveAttribute('data-state', 'idle')
-    for (const width of [390, 820]) {
-      await page.setViewportSize({ width, height: 844 })
-      expect((await pill.boundingBox())!.height, `${path} at ${width}`).toBeLessThan(40)
-      expect(await pressHeight(pill), `${path} at ${width}`).toBeGreaterThanOrEqual(43)
+  await page.goto(`${studio().urls.portal}/instructor/schedule/class/${studio().classes.attendance.id}?tab=attendance`)
+  const pill = page.locator('button[aria-pressed]').filter({ hasText: /^Booked/ }).first()
+  await expect(pill).toBeVisible()
+  await expect(page.locator('.page-loader')).toHaveAttribute('data-state', 'idle')
+  for (const width of [390, 820]) {
+    await page.setViewportSize({ width, height: 844 })
+    expect((await pill.boundingBox())!.height, `the pill at ${width}`).toBeLessThan(40)
+    expect(await pressHeight(pill), `the pill at ${width}`).toBeGreaterThanOrEqual(43)
+  }
+
+  await page.goto(`${studio().urls.portal}/instructor/payroll`)
+  const period = page.getByRole('button', { name: /^Period: / })
+  await expect(period).toBeVisible()
+  await expect(page.locator('.page-loader')).toHaveAttribute('data-state', 'idle')
+  await period.tap()
+  const menu = page.getByRole('dialog', { name: 'Period' })
+  // Every period the menu offers, by name, and dates of one's own.
+  await expect(menu.getByRole('button')).toHaveText([
+    'This month', 'Last month', 'Today', 'This week', 'Last 7 days', 'Last 14 days', 'Last 30 days', 'This year', 'All time',
+    'Show these dates',
+  ])
+  for (const width of [390, 820]) {
+    await page.setViewportSize({ width, height: 844 })
+    for (const control of [
+      page.getByRole('button', { name: 'Month before' }),
+      period,
+      ...(await menu.getByRole('button').all()),
+    ]) {
+      const name = (await control.getAttribute('aria-label')) ?? (await control.textContent())
+      expect(await pressHeight(control), `${name} at ${width}`).toBeGreaterThanOrEqual(43)
     }
   }
 })
@@ -314,9 +332,17 @@ test('FIN-115 on a phone a transaction still says its type and where it was, and
 
   await page.goto(`${urls.portal}/admin/finance?tab=transactions`)
   await expect(
-    page.getByRole('tabpanel').getByRole('button', { name: catalogue.workshopName }).getByText(`Workshop · ${site.locationName}`),
-  ).toBeVisible()
+    page.getByRole('tabpanel').getByRole('row').filter({ hasText: catalogue.workshopName }).getByText(new RegExp(`Workshop$|${site.locationName}$`)).filter({ visible: true }),
+  ).toHaveCount(2)
 
   await page.goto(`${urls.portal}/admin/receipts`)
-  await expect(page.getByRole('link', { name: /^R-/ }).filter({ hasText: members.holder.email }).first()).toBeVisible()
+  const receipt = page
+    .getByRole('row')
+    .filter({ has: page.getByRole('link', { name: /^R-/ }) })
+    .filter({ hasText: members.holder.email })
+    .first()
+  await expect(receipt.getByText(members.holder.email)).toBeVisible()
+  // All of the row opens it, not only its number.
+  await receipt.getByText(members.holder.email).tap({ force: true })
+  await page.waitForURL(/\/admin\/receipts\/[0-9a-f-]+$/)
 })

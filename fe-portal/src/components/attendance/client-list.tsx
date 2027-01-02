@@ -12,11 +12,11 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type Rea
 import { ArrowDown, ArrowUp, ChevronDown, Search } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { ChangePackageDialog } from "@/components/attendance/change-package";
+import { FilterPill } from "@/components/attendance/filter-pill";
 import { Pager } from "@/components/attendance/pager";
 import { StatusDialog, StatusMenu, type PendingChange } from "@/components/attendance/status-menu";
 import { WaitlistRows } from "@/components/attendance/waitlist-rows";
 import { AddMember } from "@/components/schedule/add-member";
-import { FilterChip } from "@/components/ui";
 import {
   changeRefusal,
   changeStatus,
@@ -264,9 +264,9 @@ export function ClientList({
               )}
             >
               {filterPills(table, waiting.length, filter).map((f) => (
-                <FilterChip key={f.value} pressed={f.value === filter} count={f.count} data-filter={f.value} onClick={() => choose(f.value)}>
+                <FilterPill key={f.value} pressed={f.value === filter} count={f.count} data-filter={f.value} onClick={() => choose(f.value)}>
                   {f.label}
-                </FilterChip>
+                </FilterPill>
               ))}
             </div>
           )}
@@ -309,6 +309,7 @@ export function ClientList({
         <WaitlistRows
           role={role}
           classId={session.id}
+          startsAt={session.starts_at}
           read={waitlist}
           waiting={waiting.join()}
           canAct={canWorkWaitlist}

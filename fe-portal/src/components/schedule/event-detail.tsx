@@ -1,11 +1,11 @@
 "use client";
-// The frame every timetable entry's page is drawn in — a class, a private
-// session, a workshop, a corporate session — on the Admin's Schedule and the
-// Instructor's alike, so the two show one page with different actions on it.
+// What every timetable entry's page is made of — a class, a private session, a
+// workshop, a corporate session — on the Admin's Schedule and the Instructor's
+// alike, so the two show one page with different actions on it.
 
-import { Loader2 } from "lucide-react";
-import { BackLink, Badge, PageTitle } from "@/components/ui";
+import { ContentLoading, PageHeader, TableCard } from "@/components/ui";
 import type { ClassDifficulty } from "@/lib/schedule";
+import { STATUS } from "@/lib/status";
 import type { EventState } from "@/types";
 
 /** Where the page's back link goes: the timetable it was opened from. */
@@ -14,55 +14,15 @@ export interface DetailBack {
   label: string;
 }
 
-const DIFFICULTY_LABEL: Record<ClassDifficulty, string> = {
+export const DIFFICULTY_LABEL: Record<ClassDifficulty, string> = {
   general: "All levels",
   beginner: "Beginner",
   intermediate: "Intermediate",
   advanced: "Advanced",
 };
 
-export function DifficultyBadge({ difficulty }: { difficulty: ClassDifficulty }) {
-  return (
-    <Badge tone={difficulty === "general" ? "neutral" : "accent"}>{DIFFICULTY_LABEL[difficulty]}</Badge>
-  );
-}
-
-export function DetailFrame({ back, children }: { back: DetailBack; children: React.ReactNode }) {
-  return (
-    <div>
-      <BackLink href={back.href}>{back.label}</BackLink>
-      {children}
-    </div>
-  );
-}
-
-export function DetailHeader({
-  badge,
-  state,
-  title,
-  meta,
-  action,
-}: {
-  badge: React.ReactNode;
-  state: EventState;
-  title: string;
-  meta: string[];
-  action?: React.ReactNode;
-}) {
-  return (
-    <header className="mb-5 border-b border-border pb-5 sm:mb-6 sm:pb-6">
-      {/* Wraps so a workshop's two actions drop under the badges on a phone
-          instead of pushing the row off-screen. */}
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        {badge}
-        <StateBadge state={state} />
-        {action && <div className="ml-auto">{action}</div>}
-      </div>
-      <PageTitle>{title}</PageTitle>
-      {meta.length > 0 && <p className="mt-1 text-xs text-muted md:text-sm">{meta.join(" · ")}</p>}
-    </header>
-  );
-}
+/** The Status a Details card reads. That it is cancelled is a tag beside the page's name as well. */
+export const stateLabel = (state: EventState): string => STATUS[state].label;
 
 /** The Details card: a grid of read-only label/value pairs, and what can be done to the whole session. */
 export function DetailSection({
@@ -76,11 +36,11 @@ export function DetailSection({
   children: React.ReactNode;
 }) {
   return (
-    <section className="mb-6 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-5">
+    <section className="mb-6 rounded-xl border border-border bg-card p-4 sm:p-5">
       {(title || action) && (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           {title && <h2 className="text-base font-semibold text-ink">{title}</h2>}
-          {action}
+          {action && <div className="-mr-3 ml-auto">{action}</div>}
         </div>
       )}
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-3 2xl:grid-cols-4">{children}</dl>
@@ -88,57 +48,36 @@ export function DetailSection({
   );
 }
 
-// Read-only label/value pair for the Details section. Pass `children` for a
-// non-text value (e.g. a Badge); otherwise pass `value`.
-export function DetailField({
-  label,
-  value,
-  sub,
-  children,
-}: {
-  label: string;
-  value?: string;
-  sub?: string;
-  children?: React.ReactNode;
-}) {
+/** One label/value pair of a Details card. */
+export function DetailField({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs text-muted">{label}</dt>
-      <dd className="mt-0.5 text-sm text-ink">{children ?? value}</dd>
-      {sub && <dd className="mt-0.5 text-xs text-muted">{sub}</dd>}
+      <dd className="mt-0.5 break-words text-sm font-medium text-ink">{value}</dd>
+      {sub && <dd className="mt-0.5 break-words text-xs text-muted">{sub}</dd>}
     </div>
   );
 }
 
-export function LoadingDetail({ back, label }: { back: DetailBack; label: string }) {
+/** `title` is what the page is about before its own name is known: "Class". */
+export function LoadingDetail({ back, title }: { back: DetailBack; title: string }) {
   return (
-    <DetailFrame back={back}>
-      <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading {label}…
-      </div>
-    </DetailFrame>
+    <div>
+      <PageHeader back={back} title={title} />
+      <ContentLoading label={`Loading the ${title.toLowerCase()}`} />
+    </div>
   );
 }
 
-export function ErrorDetail({ back, kind, message }: { back: DetailBack; kind: string; message: string }) {
+export function ErrorDetail({ back, title, message }: { back: DetailBack; title: string; message: string }) {
   return (
-    <DetailFrame back={back}>
-      <header className="mb-5 border-b border-border pb-5 sm:mb-6 sm:pb-6">
-        <div className="mb-2 flex items-center gap-2">
-          <Badge tone="neutral">{kind}</Badge>
-        </div>
-        <PageTitle>Couldn’t load detail</PageTitle>
-      </header>
-      <div className="rounded-xl border border-error/30 bg-error/5 p-6 text-center text-sm text-error">
-        {message}
-      </div>
-    </DetailFrame>
+    <div>
+      <PageHeader back={back} title={title} />
+      <TableCard>
+        <p role="alert" className="px-6 py-10 text-center text-sm text-ink">
+          {message}
+        </p>
+      </TableCard>
+    </div>
   );
-}
-
-export function StateBadge({ state }: { state: EventState }) {
-  if (state === "scheduled") return <Badge tone="accent">Scheduled</Badge>;
-  if (state === "ongoing") return <Badge tone="warning">Ongoing</Badge>;
-  if (state === "completed") return <Badge tone="sage">Completed</Badge>;
-  return <Badge tone="error">Cancelled</Badge>;
 }

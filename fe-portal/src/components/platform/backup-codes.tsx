@@ -1,9 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Copy, Download } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui";
+import { Button, Notice } from "@/components/ui";
 
 export async function copyText(text: string, done: string): Promise<void> {
   try {
@@ -34,9 +33,7 @@ export function BackupCodes({ codes, onSaved, done }: { codes: string[]; onSaved
   const [saved, setSaved] = useState(false);
   return (
     <>
-      <p className="rounded-lg border border-warning/30 bg-warning/5 px-3 py-2 text-sm text-ink">
-        Save these now. They won’t be shown again.
-      </p>
+      <Notice tone="amber">Save these now. They won’t be shown again.</Notice>
       <p className="mt-3 text-sm text-muted">
         If you lose your phone, a backup code signs you in instead. Each one works once. Keep them somewhere other than
         that phone, such as a password manager.
@@ -50,12 +47,10 @@ export function BackupCodes({ codes, onSaved, done }: { codes: string[]; onSaved
       </ul>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button variant="secondary" size="sm" onClick={() => void copyText(codes.join("\n"), "Backup codes copied.")}>
-          <Copy className="h-4 w-4" />
-          Copy
+          Copy codes
         </Button>
         <Button variant="secondary" size="sm" onClick={() => saveAsFile(codes)}>
-          <Download className="h-4 w-4" />
-          Download
+          Download codes
         </Button>
       </div>
       <label className="mt-5 flex items-center gap-2 text-sm text-ink">

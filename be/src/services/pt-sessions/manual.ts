@@ -31,7 +31,7 @@ import { ptRequests, ptSessionClients, ptSessions } from '../../db/schema/schedu
 import { bookings, cancellations } from '../../db/schema/bookings'
 import { clients, staffUsers } from '../../db/schema/identity'
 import { clientPackages, ptPackages } from '../../db/schema/packages'
-import { actorOfSource, debitCredits, keepCredit, refundCredits, withPackageHolds, type Tx } from '../packages/ledger'
+import { isVoided, actorOfSource, debitCredits, keepCredit, refundCredits, withPackageHolds, type Tx } from '../packages/ledger'
 import { activateOnSchedule, assertPackageCoversSession, reverseActivationOnCancel, sweepExpired } from '../packages/activation'
 import { activationExpiry } from '../packages/validity'
 import { lockMemberAndEvaluateCancellation, staffCancelInTime } from '../policy/evaluate-cancellation'
@@ -81,6 +81,8 @@ interface Actor {
    * (`time_clash`) and went ahead.
    */
   allowClash?: boolean
+  /** Staff confirmed the session is in the past (./started.ts). */
+  allowPast?: boolean
 }
 
 export interface CreateManualPtSessionInput extends Actor {
@@ -156,6 +158,24 @@ async function assertMember(reader: Tx | typeof db, tenantId: string, clientId: 
 }
 
 /**
+ * Each package with whether a Refund Voided it. Asked only of one already past
+ * its end, where a past session needs to tell that from the sweep's `active`.
+ */
+async function withVoided<T extends { id: string; expiresAt: Date | null }>(
+  reader: Tx | typeof db,
+  tenantId: string,
+  rows: T[],
+  now: Date,
+): Promise<Array<T & { voided: boolean }>> {
+  const out: Array<T & { voided: boolean }> = []
+  for (const row of rows) {
+    const ended = row.expiresAt !== null && row.expiresAt <= now
+    out.push({ ...row, voided: ended && (await isVoided(reader, tenantId, row.id)) })
+  }
+  return out
+}
+
+/**
  * Which package pays for this member's seat: staff's pick, checked by the rule,
  * or else the Default payer — the first package the rule allows in
  * ./seat.ts's order, so one that ends before the session is passed over as a
@@ -177,6 +197,7 @@ async function choosePackage(
       session: { sessionType: session.sessionType, instructorId: session.instructorId, startsAt: session.startsAt },
       actorIsAdmin: actor.actorIsAdmin,
       now,
+      onSessionDay: actor.allowPast ?? false,
     })
 
   if (member.clientPackageId) {
@@ -194,7 +215,7 @@ async function choosePackage(
       // Postgres refuses FOR UPDATE on the nullable side of an outer join.
       .for('update', { of: clientPackages })
       .limit(1)
-    const [pkg] = await withPackageHolds(tx, tenantId, named)
+    const [pkg] = await withVoided(tx, tenantId, await withPackageHolds(tx, tenantId, named), now)
     if (!pkg) throw new NotFoundError('client_package_not_found')
     const verdict = judge(pkg)
     if (!verdict.ok) refuse(verdict.refusal, pkg, session.startsAt, now, await tenantTimezone(tenantId))
@@ -214,7 +235,7 @@ async function choosePackage(
     )
     .for('update', { of: clientPackages })
   const ordered = orderSeatCandidates(
-    (await withPackageHolds(tx, tenantId, held)).map(pkg => ({ pkg, purchasedAt: pkg.purchasedAt, verdict: judge(pkg) })),
+    (await withVoided(tx, tenantId, await withPackageHolds(tx, tenantId, held), now)).map(pkg => ({ pkg, purchasedAt: pkg.purchasedAt, verdict: judge(pkg) })),
     session,
   )
   const payer = ordered.find(c => c.verdict.ok)
@@ -258,6 +279,8 @@ async function seatMember(
       ),
     )
   if (seated.some(b => b.clientId === member.clientId && b.state === 'confirmed')) throw new ConflictError('already_booked')
+  // Marked a no-show, they already paid for it: undo the mark, don't charge twice.
+  if (seated.some(b => b.clientId === member.clientId && b.state === 'no_show')) throw new ConflictError('already_no_show')
   if (seated.length >= session.capacityOnline) throw new ConflictError('session_full')
 
   // One body, one session at a time — unless staff were warned and went ahead.
@@ -342,7 +365,7 @@ export async function createManualPtSession(
   if (input.endsAt <= input.startsAt) throw new BadRequestError('bad_time_range')
   // One already running can be put on the calendar — a walk-in, and the form opens
   // on the current hour. One already over is a mistyped time, with no way to undo it.
-  if (input.endsAt <= clockNow()) throw startAlreadyPast()
+  if (input.endsAt <= clockNow() && !input.allowPast) throw startAlreadyPast()
   const capacity = ptSessionCost(input.sessionType) // 1on1 → 1 seat, 2on1 → 2
   if (input.members.length === 0) throw new BadRequestError('invalid_request')
   const ids = input.members.map(m => m.clientId)
@@ -373,7 +396,8 @@ export async function createManualPtSession(
         locationId: input.locationId,
         sessionType: input.sessionType,
         coClientId: input.members[1]?.clientId ?? null,
-        status: 'scheduled',
+        // Already over, it is what the completion job would make it.
+        status: input.endsAt <= at ? 'attended' : 'scheduled',
         origin: 'portal',
         createdByStaffId: input.actorStaffId,
         expiresAt: null,
@@ -398,6 +422,8 @@ export async function createManualPtSession(
         lifecycle: 'active',
         scheduledAt: at,
         scheduledByStaffId: input.actorStaffId,
+        // Recorded after the fact: no check-in nag (bookings/check-in-nag.ts).
+        ...(input.endsAt <= at ? { checkinNagSentAt: at } : {}),
       })
       .returning({ id: ptSessions.id })
 
@@ -424,17 +450,21 @@ export async function createManualPtSession(
     for (const member of input.members) {
       await seatMember(tx, tenantId, seatSession, member, input)
     }
-    await recordSessionAssigned(
-      tenantId,
-      input.actorStaffId,
-      { kind: 'pt_session', id: session!.id },
-      { main: [input.instructorId] },
-      { tx },
-    )
+    // Nothing to tell them of one already over.
+    if (input.endsAt > at) {
+      await recordSessionAssigned(
+        tenantId,
+        input.actorStaffId,
+        { kind: 'pt_session', id: session!.id },
+        { main: [input.instructorId] },
+        { tx },
+      )
+    }
     return { ptSessionId: session!.id, ptRequestId: req!.id }
   })
-  // Staff booked them in: each member is told their session is confirmed.
-  afterCommit(() => sendPtSessionApprovedEmail(tenantId, created.ptSessionId))
+  // Staff booked them in: each member is told their session is confirmed,
+  // unless it has already started.
+  if (input.startsAt > clockNow()) afterCommit(() => sendPtSessionApprovedEmail(tenantId, created.ptSessionId))
   return created
 }
 
@@ -442,18 +472,20 @@ export async function addManualPtSessionMember(
   tenantId: string,
   input: AddManualPtSessionMemberInput,
 ): Promise<{ bookingId: string; clientPackageId: string }> {
-  const seat = await db.transaction(async tx => {
+  const { seat, started } = await db.transaction(async tx => {
     // Locked, as class booking locks the class: two adds for the last seat
     // are decided one after the other.
     const { session, req } = await lockManualSession(tx, tenantId, input.ptSessionId, input.requireOwnInstructorId)
     // Nobody can be taken off it any more, so nobody is debited onto it either.
-    assertSeatsStillOpen(session, req, [], clockNow())
+    // Staff who confirmed a past one may add to it, ended or not.
+    const now = clockNow()
+    if (!(input.allowPast && session.startsAt <= now)) assertSeatsStillOpen(session, req, [], now)
     const seated = await seatMember(tx, tenantId, session, input, input)
     await followRoster(tx, tenantId, session.id, req)
-    return seated
+    return { seat: seated, started: session.startsAt <= now }
   })
-  // The member who joined is told, and only they are.
-  afterCommit(() => sendPtSessionApprovedEmail(tenantId, input.ptSessionId, [input.clientId.toLowerCase()]))
+  // The member who joined is told, and only they are, unless it has started.
+  if (!started) afterCommit(() => sendPtSessionApprovedEmail(tenantId, input.ptSessionId, [input.clientId.toLowerCase()]))
   return seat
 }
 
@@ -658,6 +690,8 @@ async function cancelSeat(
     wasWithinCap: boolean
     actorStaffId: string | null
     now: Date
+    /** A mistake being taken back: the Activation is undone however late it is. */
+    undo?: boolean
   },
 ): Promise<{ refundOutcome: RefundOutcome; refunded: number }> {
   const { seat } = input
@@ -697,6 +731,7 @@ async function cancelSeat(
       clientPackageId: seat.clientPackageId,
       ptSessionId: input.ptSessionId,
       late: !input.wasWithinWindow,
+      takingBack: input.undo ?? false,
       actedByStaffId: input.actorStaffId,
     })
   }
@@ -760,6 +795,8 @@ export async function cancelManualSessionInTx(
     mail?: PtCancelMail
     /** The member being permanently deleted, whose email goes with them: not mailed. */
     leavingClientId?: string
+    /** An Admin taking back a session already started (cancel.ts). */
+    undo?: boolean
   },
 ): Promise<ManualCancelResult> {
   const { req, session, now } = input
@@ -825,6 +862,7 @@ export async function cancelManualSessionInTx(
       wasWithinCap: true,
       actorStaffId: input.actorStaffId,
       now,
+      ...(input.undo ? { undo: true } : {}),
     })
     refundedSessions += refunded
     // A person on staff cancelled it (NTF-10); the studio's machinery — a
@@ -1037,10 +1075,11 @@ export async function listSeatCandidates(
   const now = clockNow()
   const session = { sessionType: input.sessionType, instructorId: input.instructorId, startsAt: input.startsAt }
   const ordered = orderSeatCandidates(
-    (await withPackageHolds(db, tenantId, rows)).map(pkg => ({
+    (await withVoided(db, tenantId, await withPackageHolds(db, tenantId, rows), now)).map(pkg => ({
       pkg,
       purchasedAt: pkg.purchasedAt,
-      verdict: mayPayForSeat({ pkg, session, actorIsAdmin: input.actorIsAdmin, now }),
+      // A past start is read as the save it leads to judges it: on its own day.
+      verdict: mayPayForSeat({ pkg, session, actorIsAdmin: input.actorIsAdmin, now, onSessionDay: true }),
     })),
     session,
   )

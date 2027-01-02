@@ -11,6 +11,7 @@ import {
 } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AccessDenied } from "@/components/auth/access-denied";
+import { confirmOnThisPage } from "@/lib/confirm-store";
 import { authFailure } from "@/lib/access-refusal";
 import { ApiError, makeApi, type Api } from "@/lib/api";
 import { answeredElsewhere } from "@/lib/failed-read";
@@ -404,13 +405,14 @@ export function WorkspaceProvider({
   const archiveLocation = useCallback(
     async (id: string) => {
       if (!api) return false;
-      const loc = locations.find(l => l.id === id);
+      const name = locations.find(l => l.id === id)?.name ?? "this location";
+      const ask = confirmOnThisPage();
       // The warning is informational: a count that can't be read does not block
       // archiving, but it is said so, never taken as 0 (no one stranded).
       const agreed = await confirmArchive(
         () => api.get<{ count: number }>(`/portal/admin/locations/${id}/live-unlimited-count`),
-        loc?.name ?? "this location",
-        question => window.confirm(question),
+        name,
+        question => ask({ title: `Archive ${name}?`, body: question, action: "Archive" }),
       );
       if (!agreed) return false;
       await api.post(`/portal/admin/locations/${id}/archive`);

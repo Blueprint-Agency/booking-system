@@ -8,6 +8,7 @@ import {
   ptOffProposal,
   ptRequestSummary,
   ptScheduleProblem,
+  ptSessionOutcome,
   ptSlotLabel,
   type ApiPtRequest,
 } from "./pt-requests";
@@ -52,10 +53,13 @@ function on(now: string, check: () => void) {
 
 test("PT-110 a member's request lists its type, class type, first proposed slot and partner", () => {
   on("2031-03-01T00:00:00Z", () => {
-    assert.strictEqual(
-      ptRequestSummary(SINGAPORE, req({})),
-      "2-on-1 · Mobility · Wed 2 Apr, 09:00 +1 more · partner: needs account · with Ana",
-    );
+    assert.deepStrictEqual(ptRequestSummary(SINGAPORE, req({})), {
+      what: "2-on-1, Mobility",
+      when: "Wed 2 Apr, 09:00 and 1 more",
+      who: "Partner Kim needs an account, with Ana",
+    });
+    assert.deepStrictEqual(ptRequestSummary(SINGAPORE, req({ co_client: null, bound_instructor: null })).who, "Partner needs an account");
+    assert.deepStrictEqual(ptRequestSummary(SINGAPORE, req({ session_type: "1on1", co_client: null })).who, "With Ana");
   });
 });
 
@@ -76,7 +80,22 @@ test("PT-110 a manual session is marked Manual, with no proposed slot, class typ
       room_name: "Room 1",
     },
   });
-  assert.strictEqual(ptRequestSummary(SINGAPORE, manual), "2-on-1 · Manual · partner: Kim · Ana · Room 1");
+  on("2031-03-01T00:00:00Z", () => {
+    assert.deepStrictEqual(ptRequestSummary(SINGAPORE, manual), {
+      what: "2-on-1, manual",
+      when: "Wed 2 Apr, 9:00am",
+      who: "Partner Kim, with Ana, Room 1",
+    });
+  });
+});
+
+test("PT-110 a cancelled request says whether its session came back, and any other says nothing of it", () => {
+  const outcome = (over: Partial<ApiPtRequest>) => ptSessionOutcome(req(over));
+  assert.strictEqual(outcome({ status: "cancelled_before_scheduled" }), "Returned");
+  assert.strictEqual(outcome({ status: "cancelled_after_scheduled", refund_outcome: "session_returned" }), "Returned");
+  assert.strictEqual(outcome({ status: "cancelled_after_scheduled", refund_outcome: "forfeited" }), "Forfeited");
+  assert.strictEqual(outcome({ status: "cancelled_after_scheduled", refund_outcome: "n_a" }), null);
+  assert.strictEqual(outcome({ status: "pending" }), null);
 });
 
 test("PT-121 a time on none of the member's proposals offers a note; one of them, or a request with none, does not", () => {
@@ -138,7 +157,9 @@ test("PT-223 a proposed slot says its year when it is not the studio's current o
     const slot = { proposed_date: "2027-01-03", start_time: "10:00:00", end_time: null };
     assert.strictEqual(ptSlotLabel("Australia/Sydney", slot), "Sun 3 Jan, 10:00");
     assert.strictEqual(ptSlotLabel(SINGAPORE, slot), "Sun 3 Jan 2027, 10:00");
-    assert.match(ptRequestSummary(SINGAPORE, req({ session_type: "1on1" })), /^1-on-1 · Mobility · Wed 2 Apr 2031, 09:00/);
+    const summary = ptRequestSummary(SINGAPORE, req({ session_type: "1on1" }));
+    assert.strictEqual(summary.what, "1-on-1, Mobility");
+    assert.match(summary.when ?? "", /^Wed 2 Apr 2031, 09:00/);
   });
 });
 

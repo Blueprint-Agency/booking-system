@@ -10,7 +10,8 @@
  * starts its clock there and then. Both writers already hold the row locked
  * FOR UPDATE inside a transaction.
  */
-import { and, eq, isNotNull, lte } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, lte, or, sql } from 'drizzle-orm'
+import { bookings } from '../../db/schema/bookings'
 import { clientPackages } from '../../db/schema/packages'
 import { manualAdjustments } from '../../db/schema/ledger'
 import { isVoided, recordExpired, type Tx } from './ledger'
@@ -129,6 +130,10 @@ export async function activateOnSchedule(
  * left alone — and only once, since going back to Dormant clears the pointer.
  * Balance is the cancel's business, not this: whatever it returned stays. The
  * move is written to the ledger as a zero-delta row, like an expiry edit.
+ *
+ * An Admin taking back a session recorded by mistake (`takingBack`) reverses it
+ * however late, but not while another booking that wasn't given back still
+ * sits on the package: that one keeps the clock running.
  */
 export async function reverseActivationOnCancel(
   tx: Tx,
@@ -139,10 +144,11 @@ export async function reverseActivationOnCancel(
     ptSessionId: string
     /** Inside the PT cancellation window, by whoever cancelled. */
     late: boolean
+    takingBack?: boolean
     actedByStaffId?: string | null
   },
 ): Promise<void> {
-  if (input.late) return
+  if (input.late && !input.takingBack) return
   const [pkg] = await tx
     .select({ id: clientPackages.id })
     .from(clientPackages)
@@ -162,12 +168,31 @@ export async function reverseActivationOnCancel(
   // waiting on it is seen; callers do not gate this on a read of their own.
   if (await isVoided(tx, input.tenantId, input.clientPackageId)) return
 
+  if (input.takingBack) {
+    const [held] = await tx
+      .select({ id: bookings.id })
+      .from(bookings)
+      .where(
+        and(
+          eq(bookings.tenantId, input.tenantId),
+          eq(bookings.clientPackageId, input.clientPackageId),
+          sql`${bookings.ptSessionId} is distinct from ${input.ptSessionId}`,
+          or(inArray(bookings.state, ['confirmed', 'no_show']), eq(bookings.refundOutcome, 'forfeited')),
+        ),
+      )
+      .limit(1)
+    if (held) return
+  }
+
   await tx
     .update(clientPackages)
-    // `active` is left as the cancel's ledger movement set it. Deriving it
-    // here would revive a package a Refund Voided, which is `active = false`
-    // and nothing else, if its session were cancelled after it.
-    .set({ expiresAt: null, activatedByPtSessionId: null })
+    // Dormant again, and live if anything is left: one that had ended since was
+    // switched off. A Voided one returned above.
+    .set({
+      expiresAt: null,
+      activatedByPtSessionId: null,
+      active: sql`coalesce(${clientPackages.creditsOrSessionsRemaining}, 0) > 0`,
+    })
     .where(and(eq(clientPackages.tenantId, input.tenantId), eq(clientPackages.id, input.clientPackageId)))
 
   await tx.insert(manualAdjustments).values({

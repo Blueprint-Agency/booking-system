@@ -69,7 +69,7 @@ export function archiveWarning(count: number | null, locationName: string): stri
 export async function confirmArchive(
   readCount: () => Promise<{ count: number }>,
   locationName: string,
-  confirm: (question: string) => boolean,
+  confirm: (question: string) => boolean | Promise<boolean>,
 ): Promise<boolean> {
   const count = await readCount().then(
     (r) => r.count as number | null,

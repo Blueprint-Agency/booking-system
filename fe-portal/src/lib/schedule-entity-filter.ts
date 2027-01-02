@@ -11,9 +11,9 @@ import { ALL_ENTITIES, showEntityFilter } from "./entities";
  * `entity` carries an Entity id here; the member app's routes take a slug.
  */
 
-/** The filter's choices: All, then each Entity in the order given. */
+/** The filter's choices: All entities, then each Entity in the order given. */
 export function entityFilterOptions(entities: readonly { id: string; name: string }[]): { val: string; label: string }[] {
-  return [{ val: ALL_ENTITIES, label: "All" }, ...entities.map((e) => ({ val: e.id, label: e.name }))];
+  return [{ val: ALL_ENTITIES, label: "All entities" }, ...entities.map((e) => ({ val: e.id, label: e.name }))];
 }
 
 /**

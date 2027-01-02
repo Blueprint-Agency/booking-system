@@ -264,6 +264,26 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
     assert.deepEqual(fake.calls, [])
   })
 
+  test('PAY-134 what the payments to confirm come to is their sum, and what Finance says is waiting', async () => {
+    const waiting = async () => {
+      const page = (await call(admin.headers, 'GET', '/portal/admin/paynow/payments')).body
+      const finance = (await call(admin.headers, 'GET', '/portal/admin/finance/attention')).body.paynow
+      assert.equal(page.pending.length, finance.count)
+      assert.equal(Number(page.pending_sgd), finance.amount_sgd)
+      return Math.round(Number(page.pending_sgd) * 100)
+    }
+    const before = await waiting()
+    const ona = await member()
+    const id = await buyBundle(ona)
+    assert.equal(await waiting(), before, 'not before they say they paid')
+    await submit(ona, id)
+    const { pending } = (await call(admin.headers, 'GET', '/portal/admin/paynow/payments')).body
+    const row = pending.find((p: { id: string }) => p.id === id)
+    assert.equal((await waiting()) - before, Math.round(Number(row.amount_sgd) * 100))
+    assert.equal((await confirm(id)).status, 200)
+    assert.equal(await waiting(), before, 'nor once it is confirmed')
+  })
+
   test('PAY-90 two staff confirming at the same moment grant one package', async () => {
     const mia = await member()
     const id = await buyBundle(mia)
@@ -797,6 +817,26 @@ describe('PayNow paid to the studio over HTTP', { skip: integrationTestsEnabled 
       const stored = await purchasesOf(mia)
       assert.deepEqual(stored.map(p => p.processedByStaffId), correct ? [instructor.row.id, instructor.row.id] : [null, null])
     }
+  })
+
+  test('FIN-157 a PayNow sale confirmed, undone and confirmed again names who confirmed it each time', async () => {
+    const named = (who: Staff, name: string) => harness.db.update(schema.staffUsers).set({ name }).where(eq(schema.staffUsers.id, who.row.id))
+    const other = await fixtures.staffAt(one, fixtures.at('second-confirmer'), 'admin')
+    await named(admin, `First ${run}`)
+    await named(other, `Second ${run}`)
+    const mia = await member()
+    const id = await buyBundle(mia)
+    await submit(mia, id)
+    await confirm(id)
+    assert.equal((await undo(id)).status, 200)
+    const confirmers = async () =>
+      Promise.all(
+        (await purchasesOf(mia)).map(async p => [p.status, (await call(admin.headers, 'GET', `/portal/admin/finance/sales/purchase/${p.id}`)).body.paynow_confirmed_by]),
+      ).then(all => all.sort())
+    assert.deepEqual(await confirmers(), [['open', null], ['refunded', `First ${run}`]])
+    const again = await call(other.headers, 'POST', `/portal/admin/paynow/payments/${id}/confirm`)
+    assert.equal(again.status, 200, again.text)
+    assert.deepEqual(await confirmers(), [['paid', `Second ${run}`], ['refunded', `First ${run}`]])
   })
 
   test('PAY-110 a trial whose confirmation was undone can still be confirmed', async () => {

@@ -17,6 +17,7 @@ import {
   confirmPaynowPayment,
   listDecidedPaynowPayments,
   listPendingPaynowPayments,
+  paynowTotalSgd,
   refundPaynowPayment,
   rejectPaynowPayment,
 } from '../../../services/paynow/payments'
@@ -51,7 +52,11 @@ const app = new Hono()
   .get('/payments', async c => {
     const tid = tenantId(c)
     const [pending, decided] = await Promise.all([listPendingPaynowPayments(tid), listDecidedPaynowPayments(tid)])
-    return c.json({ pending: pending.map(paynowPaymentView), decided: decided.map(paynowPaymentView) })
+    return c.json({
+      pending: pending.map(paynowPaymentView),
+      pending_sgd: paynowTotalSgd(pending),
+      decided: decided.map(paynowPaymentView),
+    })
   })
   // The money is in the studio's account: record it and grant what was bought.
   .post('/payments/:id/confirm', zValidator('param', idParam), async c => {

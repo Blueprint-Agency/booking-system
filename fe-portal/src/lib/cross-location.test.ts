@@ -20,7 +20,7 @@ test("FIN-105 an Add-On with a price cannot be saved until staff say how it was 
     processed_by: "customer",
     reason: "Paid at the counter",
   });
-  assert.equal(addOnPayload(form({ method: "cash", processedBy: "" })), null, "FIN-117 nor until they say who processed it");
+  assert.equal(addOnPayload(form({ method: "cash", processedBy: "" })), null, "FIN-117 nor until they say who sold it");
   // One given free before is a sale once there is a price on it.
   assert.equal(addOnPayload(form({ currentPaidSgd: "0.00" })), null);
 });

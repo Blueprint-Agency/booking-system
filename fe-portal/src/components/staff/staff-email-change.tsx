@@ -1,10 +1,10 @@
 "use client";
 import { useState } from "react";
-import { RefreshCw, X } from "lucide-react";
-import { Badge, Button, DialogFooter, Input, Label } from "@/components/ui";
+import { Button, DialogFooter, Input, Label, StatusTag } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { formatRelative } from "@/lib/formatters";
 import { isPlaceholderEmail } from "@/lib/placeholder-email";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import type { PendingEmail, StaffEditableFields } from "./staff-edit-dialog";
 
@@ -55,7 +55,8 @@ export function StaffEmailChange({
   onCancel: () => void;
 }) {
   const sendLink = useSendLink(staff.id);
-  const [email, setEmail] = useState(staff.pending_email?.email ?? "");
+  const [, run] = useBusy();
+  const [email, setEmail]= useState(staff.pending_email?.email ?? "");
   const [error, setError] = useState<string | null>(null);
 
   const firstName = staff.first_name || staff.email.split("@")[0];
@@ -77,23 +78,23 @@ export function StaffEmailChange({
   }
 
   const hint = isSelf
-    ? "We'll email a confirmation link to the new address. It shows as Unverified until you click it — until then you keep signing in with your current email."
+    ? "We'll email a confirmation link to the new address. It shows as Unverified until you click it. Until then you keep signing in with your current email."
     : noEmailYet
       ? `We'll email a confirmation link to the new address. It shows as Unverified until ${firstName} clicks it.`
-      : `We'll email a confirmation link to the new address. It shows as Unverified until ${firstName} clicks it — until then they keep signing in with their current email.`;
+      : `We'll email a confirmation link to the new address. It shows as Unverified until ${firstName} clicks it. Until then they keep signing in with their current email.`;
 
   return (
     <form
       className="space-y-4"
       onSubmit={e => {
         e.preventDefault();
-        void send();
+        void run(send);
       }}
     >
       <div className="rounded-lg border border-border bg-paper px-3 py-2.5 text-sm">
         <p className="text-xs text-muted">Current email</p>
         <p className="mt-0.5 break-all text-ink">
-          {noEmailYet ? "No email — imported without one" : staff.email}
+          {noEmailYet ? "No email, imported without one" : staff.email}
         </p>
       </div>
 
@@ -157,6 +158,7 @@ export function PendingEmailNotice({
   const { api } = useWorkspace();
   const sendLink = useSendLink(staff.id);
   const [busy, setBusy] = useState<"resend" | "revoke" | null>(null);
+  const [, run] = useBusy();
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const pending = staff.pending_email;
   const noEmailYet = isPlaceholderEmail(staff.email);
@@ -192,7 +194,7 @@ export function PendingEmailNotice({
     <div className="mt-2 rounded-lg border border-border bg-paper px-3 py-2.5 text-sm">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="min-w-0 break-all font-medium text-ink">{pending.email}</span>
-        {pending.expired ? <Badge tone="error">Link expired</Badge> : <Badge tone="warning">Unverified</Badge>}
+        {pending.expired ? <StatusTag status="expired" label="Link expired" /> : <StatusTag status="unverified" />}
       </div>
       <p className="mt-1 text-xs text-muted">
         {pending.expired
@@ -209,11 +211,11 @@ export function PendingEmailNotice({
       )}
       {canManage && (
         <div className="mt-2 flex flex-wrap justify-end gap-1">
-          <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => void resend()}>
-            <RefreshCw className="h-3.5 w-3.5" /> {busy === "resend" ? "Sending…" : "Resend link"}
+          <Button type="button" size="sm" variant="ghost" className="text-accent" disabled={busy !== null} onClick={() => void run(resend)}>
+            {busy === "resend" ? "Sending…" : "Resend link"}
           </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => void revoke()}>
-            <X className="h-3.5 w-3.5" /> {busy === "revoke" ? "Revoking…" : "Revoke"}
+          <Button type="button" size="sm" variant="ghost" className="text-error hover:bg-error/10 hover:text-error" disabled={busy !== null} onClick={() => void run(revoke)}>
+            {busy === "revoke" ? "Revoking…" : "Revoke"}
           </Button>
         </div>
       )}

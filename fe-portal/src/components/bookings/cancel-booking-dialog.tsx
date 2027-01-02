@@ -5,9 +5,9 @@
 // until one is; a booking that spent nothing says so instead.
 
 import { useState } from "react";
-import { Loader2 } from "lucide-react";
-import { Button, Dialog, DialogFooter, RadioGroup } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Notice, RadioGroup } from "@/components/ui";
 import { ApiError } from "@/lib/api";
+import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 import type { StaffRole } from "@/lib/class-seats";
 import {
@@ -74,13 +74,12 @@ function Open({
 }) {
   const { api } = useWorkspace();
   const [choice, setChoice] = useState<StaffCredit | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, run] = useBusy();
   const [err, setErr] = useState<string | null>(null);
   const copy = staffCancelCopy(target.preview, target.name);
 
   async function confirm() {
-    if (!api || busy) return;
-    setBusy(true);
+    if (!api) return;
     setErr(null);
     try {
       await api.post(staffCancelPath(role, target.bookingId), staffCancelBody(target.preview, choice));
@@ -88,8 +87,6 @@ function Open({
     } catch (e) {
       setErr(staffCancelRefusal(e));
       if (e instanceof ApiError) onRefused();
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -115,7 +112,9 @@ function Open({
         <p className="mt-4 rounded-lg border border-border bg-paper px-3 py-2.5 text-sm text-ink">{copy.nothingSpent}</p>
       )}
       {err && (
-        <p className="mt-3 rounded-md border border-error/30 bg-error/5 px-3 py-2 text-xs text-error">{err}</p>
+        <Notice tone="red" className="mt-3">
+          {err}
+        </Notice>
       )}
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
@@ -125,15 +124,9 @@ function Open({
           type="button"
           variant="danger"
           disabled={busy || !staffCancelCanConfirm(target.preview, choice)}
-          onClick={confirm}
+          onClick={() => void run(confirm)}
         >
-          {busy ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" /> Cancelling…
-            </>
-          ) : (
-            copy.confirm
-          )}
+          {busy ? "Cancelling…" : copy.confirm}
         </Button>
       </DialogFooter>
     </Dialog>

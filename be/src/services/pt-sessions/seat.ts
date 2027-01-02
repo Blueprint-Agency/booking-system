@@ -20,7 +20,8 @@
  *      `package_refund_in_progress` (staff pressed Refund on its Purchase),
  *      `package_payment_disputed` (the member's bank wants its payment back),
  *      `package_expires_before_session` (it ends before the session starts,
- *      or a Dormant one would by Activating now), and for an
+ *      or a Dormant one would by Activating now; on a session already started,
+ *      a package that ran at its start may pay though it has ended since), and for an
  *      Instructor `bound_to_other_instructor` — the same binding an Admin is
  *      only warned about (./binding.ts is its scheduling twin).
  *
@@ -45,6 +46,8 @@ export interface SeatPackage {
   expiresAt: Date | null
   /** Off once spent, expired or Voided. */
   active: boolean
+  /** A Refund ended it. Read for a package past its end (`onSessionDay`). */
+  voided?: boolean
   /** Staff pressed Refund on its Purchase: it pays for nothing new (be/CONTEXT.md § Refund). */
   refundInProgress: boolean
   /** The member's bank is disputing its payment: it pays for nothing new until that is decided. */
@@ -82,15 +85,28 @@ export interface MayPayForSeatInput {
   session: SeatSession
   actorIsAdmin: boolean
   now: Date
+  /**
+   * A session already started is paid by a package that was still running at
+   * its start, even one that has ended since.
+   */
+  onSessionDay?: boolean
 }
 
 export function mayPayForSeat(input: MayPayForSeatInput): SeatResult {
   const { pkg, session, actorIsAdmin, now } = input
   if (pkg.kind !== 'pt') return { ok: false, refusal: 'not_a_pt_package' }
+  const endedSince =
+    input.onSessionDay === true &&
+    session.startsAt !== null &&
+    pkg.expiresAt !== null &&
+    pkg.expiresAt <= now &&
+    session.startsAt <= pkg.expiresAt &&
+    !pkg.voided
   // Ended at its date, whether or not the nightly sweep has flipped it off yet.
-  if (pkg.expiresAt !== null && pkg.expiresAt <= now) return { ok: false, refusal: 'package_expired' }
+  if (pkg.expiresAt !== null && pkg.expiresAt <= now && !endedSince) return { ok: false, refusal: 'package_expired' }
   if ((pkg.creditsOrSessionsRemaining ?? 0) < SEAT_COST) return { ok: false, refusal: 'insufficient_pt_credit' }
-  if (!pkg.active) return { ok: false, refusal: 'package_not_consumable' }
+  // The sweep flips an ended one off; a spent or Voided one is caught around this.
+  if (!pkg.active && !endedSince) return { ok: false, refusal: 'package_not_consumable' }
   if (pkg.refundInProgress) return { ok: false, refusal: 'package_refund_in_progress' }
   if (pkg.paymentDisputed) return { ok: false, refusal: 'package_payment_disputed' }
   const until = effectiveExpiry(pkg, now)

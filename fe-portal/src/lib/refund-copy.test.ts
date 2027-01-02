@@ -2,18 +2,24 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   isGiftRefund,
-  paymentBadge,
+  paymentStatus,
   REFUND_PROCESSING_LABEL,
   refundActionLabel,
   refundEffects,
   refundFailureMessage,
   refundIntro,
   refundIssuedMessage,
+  refundProgressStatus,
   refundProgressTag,
   refundReplyToast,
   splitPaymentLines,
   unfinishedRefundSgd,
+  type PaymentStanding,
 } from "./refund-copy";
+import { STATUS } from "./status";
+
+/** A payment's status as the page draws it. */
+const shownStatus = (p: PaymentStanding) => STATUS[paymentStatus(p)];
 
 test("RFD-13 every refund refusal has a staff-facing message and none shows an HTTP status", () => {
   const codes = [
@@ -83,6 +89,13 @@ test("a finished Refund is a success, led by the backend's own line when it send
   );
 });
 
+test("RFD-100 money the studio took itself, cash included, is for the admin to give back, and never waits for Stripe", () => {
+  assert.match(refundIntro(true), /you send the full amount back yourself, by PayNow or bank transfer, in cash or on your card machine/);
+  const reply = { complete: true, requested_count: 1, covered_payment_count: 1, by_hand: true };
+  const said = [refundIntro(true), refundReplyToast("package", reply).message].join(" ");
+  assert.doesNotMatch(said, /Stripe/);
+});
+
 test("RFD-55 taking back a gift promises no money and never waits for Stripe", () => {
   const facts = {
     kind: "package",
@@ -130,7 +143,7 @@ test("MRC-21 Merch given free is badged Gift, and taking it back promises no mon
   assert.doesNotMatch(said.join(" "), /Stripe|goes back|S\$|package|workshop/);
   assert.equal(isGiftRefund({ ...facts, amountSgd: "45.00" }), false);
   for (const status of ["succeeded", "refunded"] as const) {
-    assert.deepEqual(paymentBadge({ status, refund_processing: false, gift: true }), { label: "Gift", tone: "neutral" });
+    assert.deepEqual(shownStatus({ status, refund_processing: false, gift: true }), { label: "Gift", tone: "grey" });
   }
 });
 
@@ -224,19 +237,24 @@ test("RFD-58 refunding an Add-On or a corporate package says what else it undoes
 
 test("RFD-64 a payment's badge says it is disputed, lost to a dispute, or part refunded, and a Refund on its way comes first", () => {
   const paid = { status: "succeeded", refund_processing: false } as const;
-  assert.equal(paymentBadge(paid).label, "Paid");
-  assert.equal(paymentBadge({ ...paid, free: true }).label, "Free");
-  assert.equal(paymentBadge({ ...paid, dispute: "open" }).label, "Payment disputed");
-  assert.equal(paymentBadge({ ...paid, dispute: "open", refund_processing: true }).label, "Refund processing");
-  assert.equal(paymentBadge({ ...paid, part_refunded_sgd: "25.00" }).label, "Part refunded");
+  assert.deepEqual(shownStatus(paid), { label: "Paid", tone: "green" });
+  assert.deepEqual(shownStatus({ ...paid, free: true }), { label: "Free", tone: "grey" });
+  assert.deepEqual(shownStatus({ ...paid, dispute: "open" }), { label: "Payment disputed", tone: "amber" });
+  assert.equal(shownStatus({ ...paid, dispute: "open", refund_processing: true }).label, "Refund processing");
+  assert.deepEqual(shownStatus({ ...paid, part_refunded_sgd: "25.00" }), { label: "Part refunded", tone: "red" });
   // Lost for part of it: the payment still stands, less that part.
-  assert.equal(paymentBadge({ ...paid, dispute: "lost", part_refunded_sgd: "25.00" }).label, "Part refunded");
-  assert.equal(paymentBadge({ ...paid, status: "refunded", dispute: "lost" }).label, "Lost to dispute");
-  assert.equal(paymentBadge({ ...paid, status: "refunded", part_refunded_sgd: "25.00" }).label, "Refunded");
+  assert.equal(shownStatus({ ...paid, dispute: "lost", part_refunded_sgd: "25.00" }).label, "Part refunded");
+  assert.deepEqual(shownStatus({ ...paid, status: "refunded", dispute: "lost" }), { label: "Lost to dispute", tone: "red" });
+  assert.deepEqual(shownStatus({ ...paid, status: "refunded", part_refunded_sgd: "25.00" }), { label: "Refunded", tone: "red" });
 });
 
 test("a pending Refund has one label everywhere, and nothing in flight has none", () => {
   assert.equal(REFUND_PROCESSING_LABEL, "Refund processing");
   assert.deepEqual(refundProgressTag("processing"), { label: "Refund processing", tone: "warning" });
   assert.equal(refundProgressTag("none"), null);
+  // A page that draws the status itself says the same words.
+  for (const progress of ["processing", "incomplete"] as const) {
+    assert.equal(STATUS[refundProgressStatus(progress)!].label, refundProgressTag(progress)!.label);
+  }
+  assert.equal(refundProgressStatus("none"), null);
 });

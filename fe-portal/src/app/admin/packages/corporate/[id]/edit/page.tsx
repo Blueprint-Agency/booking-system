@@ -1,15 +1,29 @@
 "use client";
-import { LoadFailure } from "@/components/ui/load-failure";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import Link from "next/link";
-import { Loader2, Check } from "lucide-react";
-import { Button, FieldGrid, FormSection, PageHeader, Input, Label, Textarea, Badge, FormActions } from "@/components/ui";
+import {
+  Button,
+  ContentLoading,
+  FieldGrid,
+  FormActions,
+  FormSection,
+  Input,
+  Label,
+  LoadFailure,
+  Notice,
+  PageHeader,
+  StatusTag,
+  TableCard,
+  Textarea,
+} from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { EntityPicker } from "@/components/packages/entity-picker";
 import { entityRefusal } from "@/lib/entities";
+import { useBusy } from "@/lib/use-busy";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
+
+const LIST_HREF = "/admin/packages/corporate";
 
 interface ApiCorporatePackage {
   id: string;
@@ -22,6 +36,10 @@ interface ApiCorporatePackage {
   status: "active" | "archived";
   archived_at: string | null;
   created_at: string;
+}
+
+function failure(err: unknown): string {
+  return err instanceof ApiError ? entityRefusal(err, `Failed (HTTP ${err.status})`) : "Network error";
 }
 
 export default function EditCorporatePackagePage() {
@@ -40,12 +58,10 @@ export default function EditCorporatePackagePage() {
   const [description, setDescription] = useState("");
   const [priceSgd, setPriceSgd] = useState("");
 
-  const [saving, setSaving] = useState(false);
-  const [savedAt, setSavedAt] = useState<number | null>(null);
+  // One change at a time, whichever button it came from.
+  const [busy, run] = useBusy();
+  const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-
-  const [archiveBusy, setArchiveBusy] = useState(false);
-  const [deleteBusy, setDeleteBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   // A package with no Entity stored is given the first by the picker: not an edit.
@@ -55,16 +71,16 @@ export default function EditCorporatePackagePage() {
     setFirstEntityId((first) => first || picked);
   };
   // Compared as a save would send it, so a trailing space or "10" for "10.00" is not an edit.
-  const unsaved = useUnsavedChanges(
+  const dirty =
     row !== null &&
-      !loading &&
-      !loadError &&
-      (name.trim() !== row.name.trim() ||
-        description.trim() !== (row.description ?? "").trim() ||
-        priceSgd === "" ||
-        Number(priceSgd) !== Number(row.price_sgd) ||
-        entityId !== (row.entity_id || firstEntityId)),
-  );
+    !loading &&
+    !loadError &&
+    (name.trim() !== row.name.trim() ||
+      description.trim() !== (row.description ?? "").trim() ||
+      priceSgd === "" ||
+      Number(priceSgd) !== Number(row.price_sgd) ||
+      entityId !== (row.entity_id || firstEntityId));
+  const unsaved = useUnsavedChanges(dirty);
 
   const load = useCallback(async () => {
     if (!api || !id) return;
@@ -90,11 +106,10 @@ export default function EditCorporatePackagePage() {
     void load();
   }, [load]);
 
-  const onSave = async (e: FormEvent) => {
-    e.preventDefault();
+  async function save() {
     if (!api || !row) return;
     setSaveError(null);
-    setSaving(true);
+    setSaved(false);
     try {
       const res = await api.patch<{ corporatePackage: ApiCorporatePackage }>(
         `/portal/admin/corporate-packages/${row.id}`,
@@ -106,215 +121,158 @@ export default function EditCorporatePackagePage() {
         },
       );
       setRow(res.corporatePackage);
-      setSavedAt(Date.now());
+      setSaved(true);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setSaveError(entityRefusal(err, `Failed (HTTP ${err.status})`));
-      } else {
-        setSaveError("Network error");
-      }
-    } finally {
-      setSaving(false);
+      setSaveError(failure(err));
     }
-  };
+  }
 
-  const onToggleArchive = async () => {
+  async function toggleArchive() {
     if (!api || !row) return;
     setActionError(null);
-    setArchiveBusy(true);
     try {
-      const path =
-        row.status === "archived"
-          ? `/portal/admin/corporate-packages/${row.id}/unarchive`
-          : `/portal/admin/corporate-packages/${row.id}/archive`;
-      const res = await api.post<{ corporatePackage: ApiCorporatePackage }>(path);
+      // The API has no `/archive` for these: a package is archived by its status.
+      const res = await api.patch<{ corporatePackage: ApiCorporatePackage }>(
+        `/portal/admin/corporate-packages/${row.id}`,
+        { status: row.status === "archived" ? "active" : "archived" },
+      );
       setRow(res.corporatePackage);
     } catch (err) {
-      if (err instanceof ApiError) {
-        // `entity_archived`: it cannot come back on sale in an Entity that has been archived.
-        setActionError(entityRefusal(err, `Failed (HTTP ${err.status})`));
-      } else {
-        setActionError("Network error");
-      }
-    } finally {
-      setArchiveBusy(false);
+      setActionError(failure(err));
     }
-  };
+  }
 
-  const onDelete = async () => {
+  async function remove() {
     if (!api || !row) return;
-    if (
-      !window.confirm(
-        "Delete this corporate package? It will be removed from the UI and cannot be restored.",
-      )
-    ) {
-      return;
-    }
     setActionError(null);
-    setDeleteBusy(true);
     try {
       await api.del(`/portal/admin/corporate-packages/${row.id}`);
       unsaved.saved();
-      router.push("/admin/packages/corporate");
+      router.push(`${LIST_HREF}?view=archived`);
     } catch (err) {
-      if (err instanceof ApiError) {
-        const body = err.body as { error?: string; message?: string } | null;
-        setActionError(body?.message ?? body?.error ?? `Failed (HTTP ${err.status})`);
-      } else {
-        setActionError("Network error");
-      }
-      setDeleteBusy(false);
+      setActionError(
+        err instanceof ApiError
+          ? entityRefusal(err, (err.body as { error?: string } | null)?.error ?? `Failed (HTTP ${err.status})`)
+          : "Network error",
+      );
     }
-  };
-
-  if (loading) {
-    return (
-      <div className="flex h-32 items-center justify-center gap-2 text-sm text-muted">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-      </div>
-    );
   }
 
-  if (loadError || !row) {
-    return (
-      <LoadFailure
-        what="the corporate package"
-        detail={loadError ?? undefined}
-        onRetry={load}
-        className="rounded-xl border border-border bg-card"
-      />
-    );
-  }
-
-  const isArchived = row.status === "archived";
+  const archived = row?.status === "archived";
+  const ready = !!row && !loading && !loadError;
 
   return (
-    <div className="space-y-6">
+    <div>
       <PageHeader
         title="Edit corporate package"
+        // To the tab it is on.
+        back={{ href: archived ? `${LIST_HREF}?view=archived` : LIST_HREF, label: "Corporate packages" }}
+        tag={ready && archived && <StatusTag status="archived" />}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            {isArchived ? (
-              <Badge tone="neutral">Archived</Badge>
-            ) : (
-              <Badge tone="sage">Active</Badge>
-            )}
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={onToggleArchive}
-              disabled={archiveBusy}
-            >
-              {archiveBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {isArchived ? "Unarchive" : "Archive"}
-            </Button>
-            <Link href="/admin/packages/corporate">
-              <Button variant="ghost" size="sm">
-                Back
+          ready && (
+            <>
+              {archived && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="text-error"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(remove, {
+                      title: `Delete ${row.name}?`,
+                      body: "It will be removed from the portal and can’t be restored.",
+                      action: "Delete package",
+                    })
+                  }
+                >
+                  Delete package
+                </Button>
+              )}
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => void run(toggleArchive)}>
+                {archived ? "Restore package" : "Archive package"}
               </Button>
-            </Link>
-          </div>
+            </>
+          )
         }
       />
 
-      {actionError && (
-        <div className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error">
-          {actionError}
-        </div>
-      )}
+      {loading ? (
+        <ContentLoading label="Loading the corporate package" />
+      ) : !ready ? (
+        <TableCard>
+          <LoadFailure what="the corporate package" detail={loadError ?? undefined} onRetry={load} />
+        </TableCard>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(save);
+          }}
+          className="space-y-6"
+        >
+          {actionError && <Notice tone="red">{actionError}</Notice>}
 
-      <form onSubmit={onSave} className="space-y-6">
-        <FormSection title="Package">
-          <FieldGrid>
-            <EntityPicker
-              value={entityId}
-              onChange={pickEntity}
-              saved={row.entity_id ? { id: row.entity_id, name: row.entity?.name ?? null } : null}
-              previewPath={`/portal/admin/corporate-packages/${row.id}/entity-preview`}
-              onReady={setEntityReady}
-            />
-
-            <div className="space-y-1.5">
-              <Label htmlFor="cp-name">Name</Label>
-              <Input
-                id="cp-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={200}
-                required
+          <FormSection title="Package">
+            <FieldGrid>
+              <EntityPicker
+                value={entityId}
+                onChange={pickEntity}
+                saved={row.entity_id ? { id: row.entity_id, name: row.entity?.name ?? null } : null}
+                previewPath={`/portal/admin/corporate-packages/${row.id}/entity-preview`}
+                onReady={setEntityReady}
               />
-            </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="cp-price">Price (SGD)</Label>
-              <Input
-                id="cp-price"
-                type="number"
-                step="0.01"
-                min="0"
-                value={priceSgd}
-                onChange={(e) => setPriceSgd(e.target.value)}
-                required
-              />
-            </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="cp-name">Name</Label>
+                <Input
+                  id="cp-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={200}
+                  required
+                />
+              </div>
 
-            <div className="col-span-full space-y-1.5">
-              <Label htmlFor="cp-description">Description</Label>
-              <Textarea
-                id="cp-description"
-                rows={4}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </div>
-          </FieldGrid>
-        </FormSection>
+              <div className="space-y-1.5">
+                <Label htmlFor="cp-price">Price (SGD)</Label>
+                <Input
+                  id="cp-price"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={priceSgd}
+                  onChange={(e) => setPriceSgd(e.target.value)}
+                  required
+                />
+              </div>
 
-        {saveError && (
-          <div className="rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm text-error">
-            {saveError}
-          </div>
-        )}
+              <div className="col-span-full space-y-1.5">
+                <Label htmlFor="cp-description">Description</Label>
+                <Textarea
+                  id="cp-description"
+                  rows={4}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
+            </FieldGrid>
+          </FormSection>
 
-        <FormActions className="items-center justify-between">
-          <div className="text-xs text-muted">
-            {savedAt && !saving && (
-              <span className="inline-flex items-center gap-1 text-sage">
-                <Check className="h-3.5 w-3.5" /> Saved
+          {saveError && <Notice tone="red">{saveError}</Notice>}
+
+          <FormActions className="items-center">
+            {saved && !busy && !dirty && (
+              <span role="status" className="mr-2 text-sm text-sage">
+                Saved
               </span>
             )}
-          </div>
-          <Button type="submit" disabled={saving || !name.trim() || !priceSgd || !entityReady}>
-            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-            Save
-          </Button>
-        </FormActions>
-      </form>
-      {unsaved.dialog}
-
-      {isArchived && (
-        <div className="rounded-xl border border-error/30 bg-error/5 p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Delete package</h2>
-              <p className="mt-1 text-xs text-muted">
-                It cannot be restored.
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="danger"
-              size="sm"
-              onClick={onDelete}
-              disabled={deleteBusy}
-            >
-              {deleteBusy && <Loader2 className="h-4 w-4 animate-spin" />}
-              Delete
+            <Button type="submit" disabled={busy || !name.trim() || !priceSgd || !entityReady}>
+              Save package
             </Button>
-          </div>
-        </div>
+          </FormActions>
+        </form>
       )}
+      {unsaved.dialog}
     </div>
   );
 }

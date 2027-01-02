@@ -368,13 +368,18 @@ one switch in the super portal (`admin.portal.reservetoday.app`, or `admin.porta
 staging), at the top of the Studios page, with an editable message (be/CONTEXT.md § Maintenance
 mode):
 
-1. **Before merging**, turn it on in that environment's super portal. Within a few seconds every
-   studio's member app and portal show the message and nothing else; every tenant-facing API call
-   answers `503 maintenance`.
-2. Merge. Let the backend deploy (`deploy-be.yml`) and the Vercel builds finish.
-3. **Once the backend deploy has finished** — the smoke test passed and `booking-be` is healthy on
-   the new sha — turn it off. Open member apps and portals re-check about every 30 seconds and come
-   back by themselves.
+1. Merge, with maintenance **off**, and watch the run. Production keeps serving the old version
+   through every test, about six minutes, and a failed test never closes a studio.
+2. **When the run's `deploy` job starts**, turn it on in that environment's super portal: every test
+   has passed by then, and building the image (about 40 seconds) comes before anything changes.
+   Within a few seconds every studio's member app and portal show the message and nothing else;
+   every tenant-facing API call answers `503 maintenance`.
+3. **Once the new version is live**, turn it off: the smoke test passed, `booking-be` is healthy on
+   the new sha, and both Vercel deployments have succeeded. On production Vercel holds the websites
+   until `production-ready` is green, so they follow the backend by seconds. Look at the live site
+   first. Open member apps and portals re-check about every 30 seconds and come back by themselves.
+
+That is three to four minutes closed. A release that changes only the websites needs none.
 
 While it is on, the super portal and its sign-in, `/health` and `/api/v1/healthz`, the Stripe and
 Resend webhooks (payments taken before the switch still land) and the cron jobs keep running. There
@@ -699,7 +704,7 @@ The URL is the studio's own because its account signs with its own secret and th
 
 **Replacing a key** creates and stores the new endpoint first, then deletes the old one, so there is never a window with no working endpoint. **Removing credentials** ("Stop online payments") deletes the studio's endpoint on its account. Both deletions are best effort: if Stripe cannot be reached the credentials change still happens, and the log line `payment webhook endpoint not deleted` names the `accountId` and `webhookEndpointId` to delete by hand in the studio's Stripe dashboard. A save that fails after the endpoint was created deletes it again, so a retry never leaves two.
 
-**A restricted key** must have the **Webhook Endpoints: Write** permission; without it the form says so, `400 provider_key_lacks_webhook_permission`, and nothing is created or stored. A standard secret key always can. Saved keys still can't be viewed, only replaced. There is no shared endpoint any more — `/api/v1/webhooks/stripe` went with the platform account (#293).
+**A restricted key** must have the **Webhook Endpoints: Write** permission; without it the form says so, `400 provider_key_lacks_webhook_permission`, and nothing is created or stored. A standard secret key always can. To record what Stripe charged for each payment (`captureStripeFees`) it also needs three read permissions, named in [Stripe's permissions reference](https://docs.stripe.com/keys/permissions-reference): `payment_intent_read`, `charge_read` and `balance_read` (the one that covers `/v1/balance_transactions`); write access to the first two includes reading. Saving does not check these. Without them payments work as before, no fee is recorded, and the log line `Stripe refused the studio's key: its payment fees cannot be read` names the `accountId`. After the permission is added in Stripe, the fees start to fill in within a day; saving the credentials here again asks for them within 15 minutes. Saved keys still can't be viewed, only replaced. There is no shared endpoint any more — `/api/v1/webhooks/stripe` went with the platform account (#293).
 
 **Rolling out #293 (the platform account stops being used).** Before the deploy: confirm production has no payments recorded against the platform account (`stripe_payments.provider_account_id IS NULL` — the platform's live account was never activated, so there should be none; staging's are test payments and may be abandoned), and enter each selling studio's own credentials **first** — the moment it ships, a studio without them stops taking online payments. After the deploy: delete `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` and `STRIPE_STATEMENT_DESCRIPTOR_PREFIX` from both GitHub Environments, and delete the platform account's webhook endpoints in the Stripe dashboard. A payment still recorded against the platform account is refused a Refund in the app (`payment_on_platform_account`) and has to be refunded from the Stripe dashboard.
 

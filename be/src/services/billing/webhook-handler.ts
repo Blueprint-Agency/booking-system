@@ -93,7 +93,7 @@ type PaymentSource =
   | { provider: 'paynow' }
   | { provider: 'manual'; method: ManualMethod | null }
 
-type ManualMethod = 'card' | 'paynow' | 'cash'
+type ManualMethod = 'card' | 'paynow' | 'cash' | 'bank_transfer'
 
 /** A checkout whose money is in: a paid Stripe session, a PayNow Payment staff confirmed, or a sale staff added. */
 export interface PaidCheckout {

@@ -1,50 +1,69 @@
 "use client";
 import { useState } from "react";
-import { Archive, ArrowDown, ArrowUp, Pencil, Plus } from "lucide-react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { toast } from "sonner";
-import { Button, PageHeader, EmptyState, Dialog, DialogFooter, Input, Label } from "@/components/ui";
-import { LoadFailure } from "@/components/ui/load-failure";
-import { useBusy } from "@/lib/use-busy";
+import {
+  ActionsHead,
+  Button,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
+  Dialog,
+  DialogFooter,
+  EmptyState,
+  Input,
+  Label,
+  LoadFailure,
+  NARROW,
+  PageHeader,
+  RowAction,
+  RowActions,
+  TableCard,
+  TableHead,
+  TableRow,
+  WIDE,
+} from "@/components/ui";
+import { useBusy, useRowBusy } from "@/lib/use-busy";
+import { useList } from "@/lib/use-list";
 import { useWorkspace } from "@/lib/workspace-context";
-import { useEntities } from "@/lib/use-entities";
 import {
   entityFromApi,
   entityRefusal,
   moveInOrder,
   postEntity,
+  readEntities,
   slugFromName,
   usageSentence,
   type ApiEntity,
   type Entity,
 } from "@/lib/entities";
+import { cn } from "@/lib/utils";
 
-const LAST_ENTITY = "A studio needs at least one entity.";
+const COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_15rem]";
 
 type DialogState = { kind: "create" } | { kind: "edit"; entity: Entity } | null;
 
 export default function EntitiesPage() {
   const { api } = useWorkspace();
-  // A failed read is said to have failed: never an empty list, which would read as "no entities".
-  const { entities: read, status, reload: retry } = useEntities();
-  // The list a reorder answered with, shown until the next read replaces it.
-  const [reordered, setReordered] = useState<Entity[] | null>(null);
-  const [busy, setBusy] = useState(false);
+  const {
+    data: entities,
+    failed,
+    reload,
+    setData: setEntities,
+  } = useList("entities", (api) => readEntities(api), { scope: "entities" });
+  const [moving, runMove] = useBusy();
+  const { isBusy: archiving, run } = useRowBusy();
   const [dialog, setDialog] = useState<DialogState>(null);
-
-  const loading = status === "loading";
-  const failed = status === "failed";
-  const entities: Entity[] = reordered ?? read;
-
-  function reload() {
-    setReordered(null);
-    retry();
-  }
+  const only = entities?.length === 1;
+  // An order names every entity, so none is sent while another order, or an archive, is on its way.
+  const orderHeld = moving || !!entities?.some((e) => archiving(e.id));
 
   async function handleSave(input: { id: string | null; name: string; slug: string }) {
     if (!api) return;
     try {
       if (input.id) {
-        const was = entities.find((e) => e.id === input.id);
+        const was = entities?.find((e) => e.id === input.id);
         await api.patch(`/portal/admin/entities/${input.id}`, {
           ...(input.name !== was?.name ? { name: input.name } : {}),
           ...(input.slug !== was?.slug ? { slug: input.slug } : {}),
@@ -53,7 +72,7 @@ export default function EntitiesPage() {
         await postEntity(api, { name: input.name, ...(input.slug ? { slug: input.slug } : {}) });
       }
       setDialog(null);
-      reload();
+      await reload();
       toast.success("Entity saved.");
     } catch (err) {
       toast.error(entityRefusal(err, "Save failed."));
@@ -61,39 +80,41 @@ export default function EntitiesPage() {
   }
 
   async function move(index: number, direction: "up" | "down") {
-    if (!api || busy) return;
+    if (!api || !entities) return;
     const ids = moveInOrder(
       entities.map((e) => e.id),
       index,
       direction,
     );
-    setBusy(true);
     try {
       const data = await api.put<{ entities: ApiEntity[] }>("/portal/admin/entities/order", { ids });
-      setReordered(data.entities.map(entityFromApi));
+      setEntities(data.entities.map(entityFromApi));
     } catch (err) {
       toast.error(entityRefusal(err, "Couldn't change the order."));
-      reload();
-    } finally {
-      setBusy(false);
+      await reload();
     }
   }
 
-  async function archive(entity: Entity) {
-    if (!api) return;
+  function archive(entity: Entity) {
     const holding = usageSentence(entity.inUse);
     if (holding) {
       toast.error(`Still in use by ${holding}. Move them to another entity first.`);
       return;
     }
-    if (!window.confirm(`Archive ${entity.name}? Members will no longer see it.`)) return;
-    try {
-      await api.post(`/portal/admin/entities/${entity.id}/archive`);
-      reload();
-      toast.success("Entity archived.");
-    } catch (err) {
-      toast.error(entityRefusal(err, "Archive failed."));
-    }
+    void run(
+      entity.id,
+      async () => {
+        if (!api) return;
+        try {
+          await api.post(`/portal/admin/entities/${entity.id}/archive`);
+          await reload();
+          toast.success("Entity archived.");
+        } catch (err) {
+          toast.error(entityRefusal(err, "Archive failed."));
+        }
+      },
+      { title: `Archive ${entity.name}?`, body: "Members will no longer see it.", action: "Archive" },
+    );
   }
 
   return (
@@ -101,75 +122,84 @@ export default function EntitiesPage() {
       <PageHeader
         title="Entities"
         actions={
-          <Button onClick={() => setDialog({ kind: "create" })} disabled={loading || failed}>
-            <Plus className="h-4 w-4" /> Add entity
+          <Button onClick={() => setDialog({ kind: "create" })} disabled={!entities}>
+            Add entity
           </Button>
         }
       />
 
-      {loading ? (
-        <ul className="mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          {Array.from({ length: 2 }).map((_, i) => (
-            <li key={i} className="flex items-center gap-3 px-4 py-3">
-              <div className="h-4 w-32 animate-pulse rounded bg-paper" />
-            </li>
-          ))}
-        </ul>
-      ) : failed ? (
-        <LoadFailure what="the entities" onRetry={reload} className="mt-6 rounded-xl border border-border bg-card" />
+      {failed && entities && (
+        <LoadFailure
+          what="the entities"
+          variant="inline"
+          detail="Showing what loaded earlier."
+          onRetry={reload}
+          className="mb-4"
+        />
+      )}
+      {!entities ? (
+        failed ? (
+          <TableCard>
+            <LoadFailure what="the entities" onRetry={reload} />
+          </TableCard>
+        ) : (
+          <ContentLoading label="Loading the entities" />
+        )
       ) : entities.length === 0 ? (
-        <EmptyState title="No entities" />
+        <EmptyState title="No entities yet." />
       ) : (
-        <ul className="mt-6 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          {entities.map((entity, index) => (
-            <li
-              key={entity.id}
-              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 hover:bg-paper"
-            >
-              {/* The four actions drop under the name before they break it. */}
-              <div className="min-w-0 flex-1 basis-32">
-                <div className="break-words text-sm font-medium text-ink">{entity.name}</div>
-                <div className="mt-0.5 text-xs text-muted">/{entity.slug}</div>
-                {/* Why Archive is off: its tooltip, where nothing hovers. */}
-                {entities.length === 1 && (
-                  <div className="mt-0.5 hidden text-xs text-muted pointer-coarse:block">{LAST_ENTITY}</div>
-                )}
-              </div>
-              <div className="ml-auto flex shrink-0 flex-wrap justify-end gap-1">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Move ${entity.name} up`}
-                  disabled={busy || index === 0}
-                  onClick={() => void move(index, "up")}
-                >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Move ${entity.name} down`}
-                  disabled={busy || index === entities.length - 1}
-                  onClick={() => void move(index, "down")}
-                >
-                  <ArrowDown className="h-3.5 w-3.5" />
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setDialog({ kind: "edit", entity })}>
-                  <Pencil className="h-3.5 w-3.5" /> Edit
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={entities.length === 1}
-                  title={entities.length === 1 ? LAST_ENTITY : undefined}
-                  onClick={() => void archive(entity)}
-                >
-                  <Archive className="h-3.5 w-3.5" /> Archive
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
+        <TableCard>
+          <DataTable label="Entities">
+            <TableHead columns={COLUMNS}>
+              <ColumnHead>Entity</ColumnHead>
+              <ColumnHead>Address</ColumnHead>
+              <ActionsHead />
+            </TableHead>
+            {entities.map((entity, index) => (
+              <TableRow key={entity.id} columns={COLUMNS}>
+                <Cell className="col-span-2 @[640px]:col-span-1">
+                  <p className="font-semibold">{entity.name}</p>
+                  <p className={cn(NARROW, "text-xs text-muted")}>/{entity.slug}</p>
+                  {only && (
+                    <p id="last-entity" className="text-xs text-muted">
+                      A studio needs at least one entity.
+                    </p>
+                  )}
+                </Cell>
+                <Cell className={cn(WIDE, "text-muted")}>/{entity.slug}</Cell>
+                <RowActions>
+                  <RowAction
+                    className="w-11 px-0 md:w-8"
+                    aria-label={`Move ${entity.name} up`}
+                    disabled={orderHeld || index === 0}
+                    onClick={() => void runMove(() => move(index, "up"))}
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </RowAction>
+                  <RowAction
+                    className="w-11 px-0 md:w-8"
+                    aria-label={`Move ${entity.name} down`}
+                    disabled={orderHeld || index === entities.length - 1}
+                    onClick={() => void runMove(() => move(index, "down"))}
+                  >
+                    <ArrowDown className="h-4 w-4" />
+                  </RowAction>
+                  <RowAction onClick={() => setDialog({ kind: "edit", entity })} aria-label={`Edit ${entity.name}`}>
+                    Edit
+                  </RowAction>
+                  <RowAction
+                    disabled={only}
+                    aria-label={`Archive ${entity.name}`}
+                    aria-describedby={only ? "last-entity" : undefined}
+                    onClick={() => archive(entity)}
+                  >
+                    Archive
+                  </RowAction>
+                </RowActions>
+              </TableRow>
+            ))}
+          </DataTable>
+        </TableCard>
       )}
 
       {dialog && (
@@ -240,7 +270,7 @@ function EntityDialog({
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button type="submit" disabled={busy}>{entity ? "Save" : "Create"}</Button>
+          <Button type="submit" disabled={busy}>{entity ? "Save" : "Add"}</Button>
         </DialogFooter>
       </form>
     </Dialog>

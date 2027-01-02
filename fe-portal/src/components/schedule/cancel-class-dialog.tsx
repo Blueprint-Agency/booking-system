@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button, Dialog, DialogFooter, Label, Textarea } from "@/components/ui";
+import { Button, Dialog, DialogFooter, Label, Notice, Textarea } from "@/components/ui";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
 import type { StaffRole } from "@/lib/class-seats";
@@ -86,7 +86,7 @@ export function CancelClassDialog({
       busy={busy}
       description={
         target
-          ? `${target.label} · ${formatDate(timezone, target.startsAt, "EEE d MMM")} ${formatTime(timezone, target.startsAt)}`
+          ? `${target.label}, ${formatDate(timezone, target.startsAt, "EEE d MMM")}, ${formatTime(timezone, target.startsAt)}`
           : undefined
       }
     >
@@ -110,16 +110,16 @@ export function CancelClassDialog({
         </div>
       )}
       {checkedIn !== null && (
-        <div role="alert" className="mt-4 space-y-1 rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-ink">
+        <Notice tone="amber" role="alert" className="mt-4">
           {checkedInCancelLines(role, checkedIn).map((line) => (
             <p key={line}>{line}</p>
           ))}
-        </div>
+        </Notice>
       )}
       {error && (
-        <div role="alert" className="mt-3 rounded-lg border border-error/30 bg-error/5 p-3 text-xs text-error">
+        <Notice tone="red" className="mt-3">
           {error}
-        </div>
+        </Notice>
       )}
       <DialogFooter>
         <Button variant="secondary" onClick={close} disabled={busy}>

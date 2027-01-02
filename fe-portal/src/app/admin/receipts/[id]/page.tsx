@@ -1,8 +1,7 @@
 "use client";
 import { use, useEffect, useState } from "react";
-import { Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { BackLink, Button } from "@/components/ui";
+import { Button, ContentLoading, Notice, PageHeader } from "@/components/ui";
 import { ReceiptDocument } from "@/components/receipts/receipt-document";
 import { ReceiptStatusBadge } from "@/components/receipts/receipt-status-badge";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -59,47 +58,43 @@ export default function AdminReceiptPage({ params }: { params: Promise<{ id: str
 
   return (
     <div>
-      <BackLink href="/admin/receipts">Receipts</BackLink>
+      <PageHeader
+        back={{ href: "/admin/receipts", label: "Receipts" }}
+        title={receipt ? `Receipt ${receipt.number}` : "Receipt"}
+        tag={receipt && <ReceiptStatusBadge status={receipt.status} />}
+        // What the studio's staff need beside the member's own view of it.
+        facts={
+          receipt &&
+          [receiptKindLabel(receipt.kind), !receipt.buyer.name && !receipt.buyer.email && "a member since permanently deleted"]
+            .filter(Boolean)
+            .join(", ")
+        }
+        actions={
+          receipt && (
+            <Button variant="secondary" disabled={downloading} onClick={() => void downloadPdf(receipt)}>
+              {downloading ? "Preparing PDF…" : "Download PDF"}
+            </Button>
+          )
+        }
+      />
 
-      {!receipt && !failure && (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading receipt…
-        </div>
-      )}
+      {!receipt && !failure && <ContentLoading label="Loading the receipt" />}
 
       {failure && (
-        <div role="alert" className="rounded-lg border border-error/30 bg-error/5 p-3 text-sm text-error">
+        <Notice tone="red">
           {failure === "missing"
             ? "There is no such receipt at this studio."
             : "The receipt could not be loaded. Refresh in a moment."}
-        </div>
+        </Notice>
       )}
 
       {receipt && (
-        <>
-          <h1 className="sr-only">Receipt {receipt.number}</h1>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            {/* What the studio's staff need beside the member's own view of it. */}
-            <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
-              <ReceiptStatusBadge status={receipt.status} />
-              <span>{receiptKindLabel(receipt.kind)}</span>
-              {!receipt.buyer.name && !receipt.buyer.email && <span>· A member since permanently deleted</span>}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" disabled={downloading} onClick={() => void downloadPdf(receipt)}>
-                <Download className="h-4 w-4" aria-hidden />
-                {downloading ? "Preparing PDF…" : "Download PDF"}
-              </Button>
-            </div>
+        // The paper keeps its own width, in the middle of the page.
+        <div className="flex justify-center">
+          <div className="w-full max-w-2xl">
+            <ReceiptDocument html={receipt.html} title={`Receipt ${receipt.number}`} />
           </div>
-
-          {/* The paper keeps its own width, in the middle of the page. */}
-          <div className="flex justify-center">
-            <div className="w-full max-w-2xl">
-              <ReceiptDocument html={receipt.html} title={`Receipt ${receipt.number}`} />
-            </div>
-          </div>
-        </>
+        </div>
       )}
     </div>
   );

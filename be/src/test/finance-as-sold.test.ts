@@ -437,7 +437,8 @@ describe('Finance keeps what was sold', { skip: integrationTestsEnabled ? false 
     assert.equal(row.status, 'refunded')
     assert.deepEqual(await figures(first), [0, 0, 0])
     const ever = await ledger({ from: first.from, to: new Date(Date.now() + DAY).toISOString() })
-    assert.deepEqual(ever.rows.filter(r => r.id === row.id), [], 'on no day')
+    const its = ever.rows.filter(r => r.id === row.id) as unknown as { kind: string; paid_sgd: number | null; stripe_fees_missing: number }[]
+    assert.deepEqual(its.map(r => [r.kind, r.paid_sgd, r.stripe_fees_missing]), [['fee', null, 1]], 'on no day, save for what Stripe charged, not recorded yet')
   })
 
   const bell = async (paymentId: string) =>

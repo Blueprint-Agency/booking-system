@@ -25,11 +25,6 @@ const SYSTEMS: Array<[RegExp, string]> = [
   [/\bLinux\b/, "Linux"],
 ];
 
-/** Whether the session is on a phone or tablet, for its icon. */
-export function isHandheld(userAgent: string | null | undefined): boolean {
-  return Boolean(userAgent && /iPhone|iPad|Android|Mobile/.test(userAgent));
-}
-
 const first =(list: Array<[RegExp, string]>, ua: string) => list.find(([pattern]) => pattern.test(ua))?.[1];
 
 export function describeDevice(userAgent: string | null | undefined): string {

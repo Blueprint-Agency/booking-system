@@ -11,6 +11,7 @@
  */
 import { refusalCode } from "./access-refusal";
 import { REFUND_REFUSALS as WHERE_THE_MONEY_IS } from "./refund-refusals";
+import type { StatusKey } from "./status";
 
 export const ALREADY_REFUNDED = "This purchase has already been refunded.";
 
@@ -119,7 +120,7 @@ export const refundActionLabel = (p: { paid_elsewhere?: boolean; gift?: boolean 
 export function refundIntro(byHand: boolean, gift = false): string {
   if (gift) return "Nothing was paid for this, so there is no money to give back.";
   return byHand
-    ? "This was paid to you directly, so you send the full amount back yourself, by PayNow or on your card machine. Refunding here records it and undoes what they bought."
+    ? "This was paid to you directly, so you send the full amount back yourself, by PayNow or bank transfer, in cash or on your card machine. Refunding here records it and undoes what they bought."
     : "This is everything you still hold for it. It lands once Stripe confirms.";
 }
 
@@ -145,7 +146,7 @@ export const REFUND_PROCESSING_LABEL = "Refund processing";
 /**
  * The badge for a Refund in flight, or null when none is. `incomplete` is one
  * Refund of the whole that Stripe stopped part-way — not a Part Refund, which is
- * only ever made in Stripe (`paymentBadge`).
+ * only ever made in Stripe (`paymentStatus`).
  */
 export function refundProgressTag(
   progress: RefundProgress,
@@ -155,7 +156,12 @@ export function refundProgressTag(
   return null;
 }
 
-/** A payment as its badge reads it. */
+/** The same, as its `StatusTag`. */
+export function refundProgressStatus(progress: RefundProgress): StatusKey | null {
+  return progress === "processing" ? "refundProcessing" : progress === "incomplete" ? "refundIncomplete" : null;
+}
+
+/** A payment as its status reads it. */
 export interface PaymentStanding {
   status: "pending" | "succeeded" | "refunded" | "failed";
   refund_processing: boolean;
@@ -168,32 +174,29 @@ export interface PaymentStanding {
   free?: boolean;
 }
 
-const PAYMENT_STATUS: Record<PaymentStanding["status"], { label: string; tone: "sage" | "warning" | "error" | "neutral" }> = {
-  succeeded: { label: "Paid", tone: "sage" },
-  pending: { label: "Pending", tone: "warning" },
-  refunded: { label: "Refunded", tone: "neutral" },
-  failed: { label: "Failed", tone: "error" },
+const PAYMENT_STATUS: Record<PaymentStanding["status"], StatusKey> = {
+  succeeded: "paid",
+  pending: "pending",
+  refunded: "refunded",
+  failed: "failed",
 };
 
 /**
- * The badge on one payment. It is still "succeeded" until Stripe's confirmation
+ * The status of one payment. It is still "succeeded" until Stripe's confirmation
  * lands, and "Paid" beside a Refund just issued reads as though it failed. A
  * payment the bank took back is "refunded" to the backend, and staff who never
  * refunded it need to know why it says so.
  */
-export function paymentBadge(p: PaymentStanding): { label: string; tone: "sage" | "warning" | "error" | "neutral" } {
+export function paymentStatus(p: PaymentStanding): StatusKey {
   // Nothing was paid, so neither "Paid" nor "Refunded": the row dates it once taken back.
-  if (p.gift) return { label: "Gift", tone: "neutral" };
-  if (p.free) return { label: "Free", tone: "neutral" };
-  if (p.refund_processing) return { label: REFUND_PROCESSING_LABEL, tone: "warning" };
-  if (p.dispute === "open") return { label: PAYMENT_DISPUTED_LABEL, tone: "warning" };
-  if (p.dispute === "lost" && p.status === "refunded") return { label: "Lost to dispute", tone: "error" };
-  if (p.part_refunded_sgd && p.status === "succeeded") return { label: "Part refunded", tone: "neutral" };
+  if (p.gift) return "gift";
+  if (p.free) return "free";
+  if (p.refund_processing) return "refundProcessing";
+  if (p.dispute === "open") return "disputed";
+  if (p.dispute === "lost" && p.status === "refunded") return "disputeLost";
+  if (p.part_refunded_sgd && p.status === "succeeded") return "partRefunded";
   return PAYMENT_STATUS[p.status];
 }
-
-/** The badge a payment, and the package it bought, wears while the member's bank wants it back. */
-export const PAYMENT_DISPUTED_LABEL = "Payment disputed";
 
 /**
  * A purchase settled in more than one payment gets one refund per payment on

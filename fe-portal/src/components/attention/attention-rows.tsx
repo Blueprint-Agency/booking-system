@@ -84,10 +84,9 @@ export function ToDoRow({
       <span className="block break-words text-sm font-semibold text-ink">{item.title}</span>
       {item.detail && <Detail>{item.detail}</Detail>}
       {(location || item.shows_age) && (
-        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-          {location && (
-            <span className="rounded-full bg-paper px-2 py-0.5 text-label ring-1 ring-inset ring-border">{location.name}</span>
-          )}
+        <span className="mt-0.5 block break-words text-xs text-muted">
+          {location?.name}
+          {location && item.shows_age && ", "}
           {item.shows_age && <Age iso={item.occurred_at} />}
         </span>
       )}

@@ -66,7 +66,16 @@ export type E2eStudio = {
   staff: {
     /** One password for both staff accounts, made for this run only. */
     password: string
+    /** The first of `admins`: whose work the studio's fixtures are written as. */
     admin: { email: string; name: string; role: 'admin' }
+    /**
+     * Every admin a journey may act as. One person may make 300 calls a minute
+     * (middleware/rate-limit.ts), which all the journeys together pass, so each
+     * journey file is given one of these (e2e/src/studio.ts).
+     */
+    admins: Array<{ email: string; name: string; role: 'admin' }>
+    /** An admin no journey acts as, so a clean-up is never refused for a journey's calls. */
+    spareAdmin: { email: string; name: string; role: 'admin' }
     instructor: { email: string; name: string; role: 'instructor' }
   }
   catalogue: {
@@ -180,6 +189,12 @@ export type E2eStudio = {
 }
 
 const HOUR = 60 * 60 * 1000
+
+/**
+ * How many admins a journey may act as: one each for every file in
+ * `e2e/journeys`, with room for more (e2e/src/studio.ts refuses to share one).
+ */
+const JOURNEY_ADMINS = 36
 
 /** The e2e studio's IANA zone (`tenants.timezone`). Whole-hour offsets all year, so "on the hour" in UTC is on the hour here. */
 const E2E_STUDIO_TIMEZONE = 'Australia/Sydney'
@@ -308,8 +323,8 @@ export async function createE2eStudio({
     .returning()
 
   const password = randomBytes(18).toString('base64url')
-  const staffMember = async (who: 'admin' | 'instructor', displayName: string) => {
-    const email = addressFor(slug, who)
+  const staffMember = async <R extends 'admin' | 'instructor'>(who: R, displayName: string, address: string = who) => {
+    const email = addressFor(slug, address)
     const authUserId = await ensureAuthUser(db, 'staff', { tenantId: tenant.id, email, name: displayName })
     await setFirstStaffPassword(db, authUserId, password)
     const [first, last] = displayName.split(' ')
@@ -330,6 +345,13 @@ export async function createE2eStudio({
     return { id: row!.id, email, name: displayName, role: who }
   }
   const admin = await staffMember('admin', 'E2E Owner')
+  const admins = [admin]
+  // Numbered to the same width, so no name contains another and a journey that reads one reads only it.
+  for (let n = 2; n <= JOURNEY_ADMINS; n++) {
+    const number = String(n).padStart(2, '0')
+    admins.push(await staffMember('admin', `E2E Admin${number}`, `admin${number}`))
+  }
+  const spareAdmin = await staffMember('admin', 'E2E Spare', 'spare-admin')
   const instructor = await staffMember('instructor', 'E2E Teacher')
   await db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: instructor.id })
 
@@ -699,6 +721,8 @@ export async function createE2eStudio({
     staff: {
       password,
       admin: { email: admin.email, name: admin.name, role: 'admin' },
+      admins: admins.map(({ email, name }) => ({ email, name, role: 'admin' as const })),
+      spareAdmin: { email: spareAdmin.email, name: spareAdmin.name, role: 'admin' },
       instructor: { email: instructor.email, name: instructor.name, role: 'instructor' },
     },
     catalogue,

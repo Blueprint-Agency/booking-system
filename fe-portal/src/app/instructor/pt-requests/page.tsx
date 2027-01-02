@@ -1,16 +1,41 @@
 "use client";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { useRequestDeepLink } from "@/components/attention/deep-links";
-import { useAttention } from "@/components/attention/attention-provider";
-import { CalendarCheck, Loader2 } from "lucide-react";
+import { Fragment, Suspense, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Badge, Button, EmptyState, LoadFailure, PageHeader, Pagination, usePaged } from "@/components/ui";
+import { useAttention } from "@/components/attention/attention-provider";
+import {
+  ActionsHead,
+  Cell,
+  ColumnHead,
+  ContentLoading,
+  DataTable,
+  EmptyState,
+  Facts,
+  LoadFailure,
+  NARROW,
+  PageHeader,
+  Pagination,
+  PRESSED,
+  RowAction,
+  RowActions,
+  RowDetails,
+  RowToggle,
+  TableCard,
+  TableHead,
+  TableRow,
+  usePaged,
+  WIDE,
+} from "@/components/ui";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
-import { formatRelative } from "@/lib/formatters";
-import { type PtProposedSlot, ptClassTypeName, ptSlotLabel } from "@/lib/pt-requests";
+import { RequestText } from "@/components/pt-requests/request-text";
 import { ScheduleFromRequestDialog } from "@/components/pt-requests/schedule-from-request-dialog";
+import { requestDetailsId, requestRowId, useOpenedRequest } from "@/components/pt-requests/use-opened-request";
+import { withWantedFirst } from "@/lib/attention";
+import { formatDateTime, formatRelative } from "@/lib/formatters";
+import { sessionTypeLabel } from "@/lib/pt-manual";
+import { type PtProposedSlot, ptClassTypeName, ptPartnerDisplay, ptRequestSummary, ptSlotLabel } from "@/lib/pt-requests";
+import { useList } from "@/lib/use-list";
+import { cn } from "@/lib/utils";
 
 interface InstructorPtRequest {
   id: string;
@@ -32,6 +57,9 @@ interface InstructorPtRequest {
   slots: PtProposedSlot[];
 }
 
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.1fr)_6rem_5.5rem] @[900px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_9rem_6rem]";
+
 // `useSearchParams` (the bell's `?request=` link) needs a Suspense boundary.
 export default function InstructorPtRequestsPage() {
   return (
@@ -43,119 +71,155 @@ export default function InstructorPtRequestsPage() {
 
 /**
  * The pending PT requests this instructor may take, drawn as the Admin's PT
- * Requests page is, but for every location at once: each row says which, so none
+ * requests page is, but for every location at once: each row says which, so none
  * waits unseen at a location they weren't looking at. Scheduling one opens the
  * same dialog the Admin's does, and the session is theirs to run.
  */
 function InstructorPtRequestsView() {
-  const { api, accessibleLocations, loading: wsLoading } = useWorkspace();
+  const { accessibleLocations, loading: wsLoading } = useWorkspace();
   const timezone = useStudioZone();
   // The bell's count follows what this page resolves, without waiting for the next poll.
   const { refresh: refreshAttention } = useAttention();
-  const [requests, setRequests] = useState<InstructorPtRequest[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<LoadError | null>(null);
-  const [schedId, setSchedId] = useState<string | null>(null);
+  const [scheduling, setScheduling] = useState<InstructorPtRequest | null>(null);
 
-  const load = useCallback(async () => {
-    if (!api) return;
-    setLoading(true);
-    setError(null);
-    try {
+  const { data, failed, loading, reload } = useList(
+    "instructor-pt-requests",
+    async (api) => {
       const res = await api.get<{ pt_requests: InstructorPtRequest[] }>("/portal/instructor/pt-requests");
-      setRequests(res.pt_requests ?? []);
-    } catch (err) {
-      // A `401` or maintenance is answered by the sign-in and the maintenance screen.
-      if (!answeredElsewhere(err)) setError(loadError(err));
-      setRequests([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
+      return res.pt_requests ?? [];
+    },
+    { scope: "instructor-pt-requests" },
+  );
+  const requests = wsLoading ? null : data;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { openId, toggle, close, linkedId, linkNo } = useOpenedRequest({
+    items: requests ?? [],
+    loading: loading || wsLoading,
+    ready: !wsLoading,
+    prepare: async (_id, opening) => {
+      if (!opening) await reload();
+    },
+  });
 
   const newestFirst = useMemo(
-    () => [...requests].sort((a, b) => b.created_at.localeCompare(a.created_at)),
-    [requests],
+    () => withWantedFirst([...(requests ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at)), linkedId),
+    [requests, linkedId],
   );
-  const { visible, pagination } = usePaged(newestFirst, "");
+  const { visible, pagination } = usePaged(newestFirst, linkNo);
   const namesLocation = accessibleLocations.length > 1;
-  const scheduling = requests.find((r) => r.id === schedId) ?? null;
-
-  // A link from the bell (`?request=`) opens that request's scheduling dialog.
-  useRequestDeepLink(requests, loading, (r) => setSchedId(r.id));
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="PT Requests"      />
+    <div>
+      <PageHeader title="PT requests" />
 
-      {/* A queue that failed to load is never drawn as "No pending requests". */}
-      {error ? (
-        <div className="rounded-xl border border-border bg-card shadow-soft">
-          <LoadFailure what="the PT requests" detail={error.detail} onRetry={load} />
-        </div>
-      ) : loading || wsLoading ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border bg-card py-16 text-sm text-muted shadow-soft">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading…
-        </div>
-      ) : newestFirst.length === 0 ? (
-        <EmptyState
-          title="No pending requests"
+      {failed && requests && (
+        <LoadFailure
+          what="the PT requests"
+          variant="inline"
+          detail={failed.detail ?? "Showing what loaded earlier."}
+          onRetry={reload}
+          className="mb-4"
         />
+      )}
+      {!requests ? (
+        failed ? (
+          <TableCard>
+            <LoadFailure what="the PT requests" detail={failed.detail} onRetry={reload} />
+          </TableCard>
+        ) : (
+          <ContentLoading label="Loading the PT requests" />
+        )
+      ) : newestFirst.length === 0 ? (
+        <EmptyState title="No pending requests." />
       ) : (
-        <div className="overflow-hidden rounded-xl border border-border bg-card shadow-soft">
-          <ul className="divide-y divide-border">
-            {visible.map((r) => (
-              <li key={r.id} id={`pt-request-${r.id}`} className="px-4 py-3">
-                {/* Stacked on a phone: the details get the full width and the
-                    age + Schedule sit in a row beneath. */}
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="break-words font-medium text-ink">{r.client.name}</span>
-                      {r.bound_instructor && <Badge tone="accent">Your member</Badge>}
-                    </div>
-                    <div className="break-words text-xs text-muted">
-                      {namesLocation && `${r.location.name} · `}
-                      {r.session_type === "2on1" ? "2-on-1" : "1-on-1"} · {ptClassTypeName(r.class_type)}
-                      {r.co_client
-                        ? ` · partner: ${r.co_client.name ?? r.co_client.email ?? "needs account"}`
-                        : ""}
-                    </div>
-                    {r.message && <p className="mt-1 break-words text-xs text-ink/80">“{r.message}”</p>}
-                    {r.slots.length > 0 && (
-                      <div className="mt-1 break-words text-xs text-muted">
-                        Prefers: {r.slots.map((s) => ptSlotLabel(timezone, s)).join("; ")}
+        <TableCard>
+          <DataTable label="PT requests">
+            <TableHead columns={COLUMNS}>
+              <ColumnHead>Customer</ColumnHead>
+              <ColumnHead>Request</ColumnHead>
+              <ColumnHead>Proposed slot</ColumnHead>
+              <ColumnHead>Received</ColumnHead>
+              <ActionsHead />
+            </TableHead>
+            {visible.map((r) => {
+              // Everyone here is theirs to take, so "with you" would say nothing.
+              const { what, when, who } = ptRequestSummary(timezone, {
+                ...r,
+                origin: "member",
+                bound_instructor: null,
+                session: null,
+              });
+              const details = [who, namesLocation && r.location.name].filter(Boolean).join(", ");
+              const open = openId === r.id;
+              return (
+                <Fragment key={r.id}>
+                  <TableRow
+                    id={requestRowId(r.id)}
+                    columns={COLUMNS}
+                    className={cn(PRESSED, "scroll-mt-20", open && "bg-paper")}
+                  >
+                    <Cell>
+                      <RowToggle open={open} onToggle={() => toggle(r.id)} controls={requestDetailsId(r.id)}>
+                        {r.client.name}
+                      </RowToggle>
+                      <div className="pl-[22px] text-xs text-muted">
+                        {r.bound_instructor && <p>Your member</p>}
+                        <div className={NARROW}>
+                          <p>{what}</p>
+                          {details && <p>{details}</p>}
+                          {when && <p>{when}</p>}
+                        </div>
                       </div>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center justify-between gap-2 sm:flex-col sm:items-end">
-                    <span className="text-xs text-muted">{formatRelative(r.created_at)}</span>
-                    <Button size="sm" onClick={() => setSchedId(r.id)}>
-                      <CalendarCheck className="h-3.5 w-3.5" /> Schedule
-                    </Button>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+                    </Cell>
+                    <Cell className={WIDE}>
+                      {what}
+                      {details && <p className="text-xs text-muted">{details}</p>}
+                    </Cell>
+                    <Cell className={WIDE}>{when ?? "–"}</Cell>
+                    <Cell className="text-xs text-muted @[640px]:text-sm">{formatRelative(r.created_at)}</Cell>
+                    <RowActions>
+                      <RowAction onClick={() => setScheduling(r)} aria-label={`Schedule ${r.client.name}`}>
+                        Schedule
+                      </RowAction>
+                    </RowActions>
+                  </TableRow>
+                  {open && (
+                    <RowDetails id={requestDetailsId(r.id)}>
+                      <Facts
+                        items={[
+                          ["Format", sessionTypeLabel(r.session_type)],
+                          ["Preferred class type", ptClassTypeName(r.class_type)],
+                          ["Proposed slots", r.slots.map((s) => ptSlotLabel(timezone, s)).join("\n") || "–"],
+                          ["Location", r.location.name],
+                          [
+                            "Partner",
+                            r.session_type === "2on1" &&
+                              `${ptPartnerDisplay(r)}${r.co_client?.clientId ? "" : "\nNeeds an account"}`,
+                          ],
+                          ["Submitted", formatDateTime(timezone, r.created_at)],
+                        ]}
+                      />
+                      <RequestText label="Message">{r.message}</RequestText>
+                    </RowDetails>
+                  )}
+                </Fragment>
+              );
+            })}
+          </DataTable>
           <Pagination {...pagination} noun="requests" />
-        </div>
+        </TableCard>
       )}
 
       {scheduling && (
         <ScheduleFromRequestDialog
           role="instructor"
           request={scheduling}
-          onClose={() => setSchedId(null)}
+          onClose={() => setScheduling(null)}
           onScheduled={() => {
-            setSchedId(null);
-            toast.success("Session scheduled — assigned to you");
-            void load();
+            setScheduling(null);
+            close();
+            toast.success("Session scheduled, assigned to you.");
+            void reload();
             refreshAttention();
           }}
         />

@@ -4,9 +4,10 @@
  * computed (be/src/services/finance/totals.ts).
  */
 import type { DateRange } from "./date-range";
-import type { FinanceInstructorTotal, FinanceRow } from "./finance";
-import { formatPlainDay, formatSgd } from "./formatters";
+import { FINANCE_TYPE_LABEL, type FinanceRow } from "./finance";
+import { formatPlainDay, formatSgd, formatTime } from "./formatters";
 import { localDay } from "./local-day";
+import { sellerName } from "./processed-by";
 import { startOfMonth } from "./studio-time";
 
 /** A row's own key: a session paying several people lists them all under one id. */
@@ -14,69 +15,84 @@ export const rowKey = (r: Pick<FinanceRow, "kind" | "id" | "instructor_id">) =>
   `${r.kind}:${r.id}:${r.instructor_id ?? ""}`;
 
 /** Money with a real minus sign, as a statement prints it. */
-export const signedSgd = (amount: number) => `${amount < 0 ? "−" : ""}${formatSgd(Math.abs(amount))}`;
+export const signedSgd = (amount: number) => `${amount < 0 ? "−" : ""}${formatSgd(Math.abs(amount), { cents: true })}`;
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-export interface InstructorGroup {
-  id: string;
-  name: string;
-  rows: FinanceRow[];
-  sessions: number;
-  manual: number;
-  /** Sessions with no amount yet. */
-  toSet: number;
-  /** What they are owed, from the backend; nothing priced yet is nothing owed. */
-  totalSgd: number;
+/** When a row happened, on the studio's clock: its day, with the year when it is not `today`'s, and its time where it has one. */
+export function whenOf(timezone: string, row: Pick<FinanceRow, "occurred_at" | "pay_kind">, today: string): { day: string; time: string | null } {
+  const day = localDay(timezone, row.occurred_at);
+  return {
+    day: formatPlainDay(day, day.slice(0, 4) === today.slice(0, 4) ? "d MMM" : "d MMM yyyy"),
+    // Extra pay belongs to a day, and to no time of it.
+    time: row.pay_kind === "manual" ? null : formatTime(timezone, row.occurred_at),
+  };
+}
+
+/** The Type of a row. A workshop is a ticket sold and an instructor paid; an entry below zero takes pay back. */
+export function typeOf(row: Pick<FinanceRow, "type" | "pay_kind" | "pay_sgd" | "session_type">): string {
+  if (row.pay_kind === "workshop") return "Workshop pay";
+  if (row.pay_kind === "manual" && (row.pay_sgd ?? 0) < 0) return "Deduction";
+  const label = FINANCE_TYPE_LABEL[row.type];
+  // 1-on-1 and 2-on-1 cost the studio different amounts, so the type says which.
+  return row.type === "pt_session" && row.session_type ? `${label}, ${row.session_type === "2on1" ? "2-on-1" : "1-on-1"}` : label;
+}
+
+/** Who a row is down to: whoever sold it, and on instructor pay the instructor. */
+export const staffOf = (row: Pick<FinanceRow, "processed_by" | "instructor_name">): string | null =>
+  row.processed_by ? sellerName(row.processed_by) : row.instructor_name;
+
+/** What they did. Extra pay and a deduction are for no teaching. */
+export const staffRole = (row: Pick<FinanceRow, "pay_kind">): "Sold by" | "Taught by" | "Instructor" =>
+  row.pay_kind === null ? "Sold by" : row.pay_kind === "manual" ? "Instructor" : "Taught by";
+
+/** The two in one line: "Sold by Jo", "Taught by Anya". A self-purchase says it alone. */
+export function staffLine(row: Pick<FinanceRow, "processed_by" | "instructor_name" | "pay_kind">): string | null {
+  const name = staffOf(row);
+  return name && row.processed_by?.by !== "customer" ? `${staffRole(row)} ${name}` : name;
 }
 
 /**
- * Pay rows by whom they pay: anyone with an amount missing first, most first,
- * then by name. With `order` (the ids as they stood), people keep their places
- * and only newcomers are sorted in at the end, so pricing somebody's last
- * session does not move them out from under the cursor.
+ * The rows as they stand after a change among them, each where it was, so an
+ * amount typed in one never moves the next out from under the cursor. `keep` are
+ * those to go on showing though the filter would drop them now: to be seen, and
+ * undone.
  */
-export function byInstructor(
-  rows: readonly FinanceRow[],
-  totals: readonly FinanceInstructorTotal[],
-  order: readonly string[] = [],
-): InstructorGroup[] {
-  const owed = new Map(totals.map((t) => [t.instructor_id, t.total_sgd]));
-  const groups = new Map<string, InstructorGroup>();
-  for (const r of rows) {
-    const id = r.instructor_id ?? "";
-    const g = groups.get(id) ?? {
-      id,
-      name: r.instructor_name ?? "Unknown",
-      rows: [],
-      sessions: 0,
-      manual: 0,
-      toSet: 0,
-      totalSgd: owed.get(id) ?? 0,
-    };
-    g.rows.push(r);
-    if (r.pay_kind === "manual") g.manual += 1;
-    else g.sessions += 1;
-    if (r.unpriced) g.toSet += 1;
-    groups.set(id, g);
-  }
-  const place = new Map(order.map((id, i) => [id, i]));
-  const placeOf = (g: InstructorGroup) => place.get(g.id) ?? order.length;
-  return [...groups.values()].sort(
-    (a, b) => placeOf(a) - placeOf(b) || b.toSet - a.toSet || a.name.localeCompare(b.name),
-  );
+export function inPlace(shown: readonly FinanceRow[], now: readonly FinanceRow[], keep: ReadonlySet<string>): FinanceRow[] {
+  const fresh = new Map(now.map((r) => [rowKey(r), r]));
+  const stayed = shown.flatMap((r) => {
+    const key = rowKey(r);
+    const is = fresh.get(key) ?? (keep.has(key) ? r : null);
+    fresh.delete(key);
+    return is ? [is] : [];
+  });
+  return [...stayed, ...fresh.values()];
 }
 
-/** Rows under the studio's day each happened on, in the order they came. */
-export function byDay(timezone: string, rows: readonly FinanceRow[]): { day: string; rows: FinanceRow[] }[] {
-  const days: { day: string; rows: FinanceRow[] }[] = [];
-  for (const r of rows) {
-    const day = localDay(timezone, r.occurred_at);
-    const last = days.at(-1);
-    if (last?.day === day) last.rows.push(r);
-    else days.push({ day, rows: [r] });
-  }
-  return days;
+/** "Through Stripe", "Not through Stripe", or how much of each; null where nothing was paid. */
+export function paidThroughText(row: Pick<FinanceRow, "paid_through">): string | null {
+  const cents = (side: "stripe" | "not_stripe") =>
+    (row.paid_through ?? []).reduce((sum, s) => (s.through === side ? sum + Math.round(s.amount_sgd * 100) : sum), 0);
+  const stripe = cents("stripe");
+  const own = cents("not_stripe");
+  if (!stripe && !own) return null;
+  if (!own) return "Through Stripe";
+  if (!stripe) return "Not through Stripe";
+  return `${signedSgd(stripe / 100)} through Stripe, ${signedSgd(own / 100)} not`;
+}
+
+const WHERE = { in_app: "In the app", outside: "Outside the app", both: "In the app and outside" } as const;
+/** Where the customer paid: "In the app". Null where nothing was paid, or nobody said. The CSV says the same. */
+export const paidWhere = (row: Pick<FinanceRow, "paid_where">): string | null => (row.paid_where ? WHERE[row.paid_where] : null);
+
+/** What a row was paid with: "Visa ··4242", or "Not recorded" where money was taken and nobody wrote down how. */
+export const paidWith = (row: Pick<FinanceRow, "method_label" | "paid_through">): string | null =>
+  row.method_label ?? ((row.paid_through?.length ?? 0) > 0 ? "Not recorded" : null);
+
+/** The two in one line: "PayNow, in the app". */
+export function paidLine(row: Pick<FinanceRow, "method_label" | "paid_through" | "paid_where">): string | null {
+  const where = paidWhere(row);
+  return [paidWith(row), where && where[0]!.toLowerCase() + where.slice(1)].filter(Boolean).join(", ") || null;
 }
 
 /** What a row was for, under the name of who it is with. A Refund says what it gave back, when known. */
@@ -97,32 +113,6 @@ export function amountOf(row: FinanceRow): number | null {
  */
 export const cameBack = (row: FinanceRow) => row.kind === "refund" && (row.paid_sgd ?? 0) > 0;
 
-/** Why a payment's or a refund's panel has nothing to press. Null on pay, which is edited in Finance. */
-export const readOnlyNote = (row: FinanceRow): string | null =>
-  row.pay_kind !== null
-    ? null
-    : `Payments and refunds can't be edited here. They show what was paid online or recorded by your staff.${
-        row.kind === "refund" || !row.processed_by ? "" : " Only who processed a sale can be changed."
-      }`;
-
-/** The statement's Refunds line. The total is below zero in a month more came back than went. */
-export const refundsLine = (refundsSgd: number) => ({
-  amount: -refundsSgd,
-  hint: refundsSgd < 0 ? "More came back to you than you returned" : "On the day the money went back",
-});
-
-/** "1 to 30 Dec", "28 Nov to 4 Dec", "14 Dec"; with the year when it is not `today`'s. Null for All time. */
-export function spanOf(range: DateRange, today: string): string | null {
-  if (!range) return null;
-  const { from, to } = range;
-  const sameYear = from.slice(0, 4) === to.slice(0, 4);
-  const thisYear = sameYear && to.slice(0, 4) === today.slice(0, 4);
-  const end = formatPlainDay(to, thisYear ? "d MMM" : "d MMM yyyy");
-  if (from === to) return end;
-  const start = formatPlainDay(from, from.slice(0, 7) === to.slice(0, 7) ? "d" : sameYear ? "d MMM" : "d MMM yyyy");
-  return `${start} to ${end}`;
-}
-
 /**
  * What an admin is told before changing pay in a month that is over: the
  * month's figures move. Null when the period is all this month's or later.
@@ -138,10 +128,10 @@ export function pastMonthNotice(range: DateRange, today: string): string | null 
   return `This period reaches into past months. Changing an amount changes the figures of the month it is in. ${recorded}`;
 }
 
-/** What to say once a manual entry is saved, when it is not on the screen to be seen. */
+/** What to say once extra pay or a deduction is saved, when it is not on the screen to be seen. */
 export function manualEntryAdded(day: string, range: DateRange, today: string): string {
   const date = formatPlainDay(day, day.slice(0, 4) === today.slice(0, 4) ? "d MMMM" : "d MMMM yyyy");
-  if (day > today) return `Pay entry saved. It is dated ahead, so it appears in Finance on ${date}.`;
-  if (range && (day < range.from || day > range.to)) return `Pay entry saved under ${date}, outside the period shown.`;
-  return "Pay entry added";
+  if (day > today) return `Saved. It is dated ahead, so it appears in Finance on ${date}.`;
+  if (range && (day < range.from || day > range.to)) return `Saved under ${date}, outside the period shown.`;
+  return "Added";
 }
