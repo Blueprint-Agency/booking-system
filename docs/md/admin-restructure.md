@@ -692,23 +692,27 @@ Both admin and instructor can perform check-in (instructor scoped to own session
 - **Who has a row under All**: everyone who holds a place, and after them each member whose latest booking is a Late cancel. One row a member: with a live booking and an older cancelled one on the class, the live one is the row. Everything else is under **Cancelled**, which a cancelled class opens on. An older late cancel listed there can still have its credit returned.
 - **Waitlist** is the line in order, each with when they joined, what would pay and what adding them spends, and **Add to class** and **Remove** for staff who may Manage rosters, before or after the class starts; once it has, the list says when it started and adding emails nobody (spec-waitlist §10).
 
-**Status** is a dropdown, its word in green for Attended, red for No-show, amber for Late cancel and ink for Booked, with no icon for any of them. It lists the status it is now, ticked, and only what the booking may become, each with what it does to the credit under it. One service decides it for every page (`be/src/services/bookings/status.ts`); the portal only words it.
+**Status** is a dropdown, its word in green for Attended, red for No-show, amber for Late cancel and ink for Booked, with no icon for any of them. On a class it lists all five, the one it is now ticked, and **any may be changed to any other, at any time** (the owner's decision, January 2027), each with what it does to the credit under it. One service decides it for every page (`be/src/services/bookings/status.ts`); the portal only words it.
 
-| From | To | When | Asked first | Credit |
+| From | To | Asked first | Credit | Place |
 |---|---|---|---|---|
-| Booked | Attended | from when attendance opens, no later limit | no | as it is |
-| Booked | No-show | once the class has started | yes | stays used |
-| Booked | Late cancel | any time | yes | stays used; the place is freed |
-| Booked | Cancelled | any time | yes | returned; the place is freed |
-| Attended ↔ No-show | | as above | to No-show | as it is |
-| Attended, No-show | Booked | any time (undo) | no | as it is |
-| Attended, No-show | Late cancel, Cancelled | any time | yes | as from Booked; the mark is taken back in the same step |
-| Late cancel | Cancelled | any time | yes | returned; the place is not taken again |
-| Cancelled, Late cancel | Booked | never: use Add member | | |
+| Booked, Attended, No-show | each other | to No-show always; to Attended before the class starts | as it is | kept |
+| Booked, Attended, No-show | Late cancel | yes | stays used | freed |
+| Booked, Attended, No-show | Cancelled | yes | returned | freed |
+| Late cancel | Cancelled | yes | returned | none taken |
+| Late cancel | Booked, Attended, No-show | yes | stays used, and is not taken twice | taken again |
+| Cancelled | Booked, Attended, No-show | yes | taken again from the package that paid | taken again |
+| Cancelled | Late cancel | yes | taken again, and stays used | none taken |
 
-- **Late cancel and Cancelled are a staff cancel** (§12), keeping or returning the credit: for an Admin, and for an Instructor with Manage rosters on a class they lead. Attendance needs no permission. An Instructor changes only the sessions they lead.
-- **Late cancel to Cancelled** returns the credit once, to the package that paid. It is refused, and says why, where the package has ended (extend it first), was refunded, or is not recorded. An Unlimited Plan spent nothing, so only the status changes. The member's own cancel stays on their record and still counts toward their cap; the profile's late cancels count goes down by one. No email is sent.
-- **A private session** offers Booked, Attended and No-show; it is cancelled from its own page. **A ClassPass booking** offers no Late cancel, having spent no credit here. **A workshop** has no Status.
+- **One question, before anything that moves a credit, frees or takes a place, or marks a No-show.** It says who cancelled the booking where it was the member or the system, what becomes of the place and what becomes of the credit. If that is no longer so when it is confirmed, nothing is saved and it is asked again as things are now. The other changes are one click.
+- **A credit that can't be taken again never stops the change.** The package has ended, was refunded, has too few credits left, is on hold (being refunded, or its payment disputed) or is not recorded: the question says no credit will be taken and why, and the booking then spends nothing, so no later cancel returns a credit nobody took. Brought back again once the package can pay, it is charged then. A balance never goes below zero. A package set back to Not started starts again, as for any booking.
+- **Nor does one that can't be returned.** It goes back to a package that has ended, where it can't be used unless the package is extended; to one refunded, or not recorded, nothing goes back. The question says which.
+- **A place taken again** is a free Online place, else a Buffer one. On a **full class** the question says it goes over: an Admin may go ahead (an Overbook seat), an Instructor is told to ask one. Nobody on the waitlist is moved, and the member's own place in its line is spent. If the member has **another booking on the class** already, no second is made: the question names it, and **Show that booking** finds it. If they are booked elsewhere at the same time and the class has not started, staff are warned and may go on, as with Add member.
+- **The member's figures follow the status**: a booking brought back is off their Cancelled list, their late cancels and their cancellation limit, its code and QR are the ones they had, and its class is a visit, a no-show or upcoming like any other. Between Late cancel and Cancelled the cancel stays whose it was, and still counts toward their limit if it was theirs.
+- **Email**: before the class starts, a change to Late cancel or Cancelled tells the member the studio cancelled, and bringing a booking back sends them a booking confirmation. Once it has started nothing is sent either way. Nor is anything between Late cancel and Cancelled.
+- **Late cancel and Cancelled are a staff cancel** (§12). They, and bringing a booking back, are for an Admin, and for an Instructor with Manage rosters on a class they lead; anyone else is not shown them. Attendance needs no permission. An Instructor changes only the sessions they lead.
+- **A private session** offers Booked, Attended and No-show, at any time; it is cancelled from its own page and not brought back from here. **A ClassPass booking** offers no Late cancel, having spent no credit here; one staff took off can be brought back, and one ClassPass itself cancelled can't. **A class that was cancelled** offers nothing but the return of a Late cancel's credit. **A workshop** has no Status.
+- **A No-show marked before the start** holds its place and its booking. If the class or session is then cancelled the credit comes back as anyone's does, and if it is moved to a later time the mark goes, as an early Attended does.
 - Two staff at once: the second finds it done, or, having chosen something else, is told what it was changed to and nothing moves.
 
 **Another day.** Any day opens on the Attendance page, to put a past one's attendance right or look at one to come: every change of status works there as on the day. A scan is taken on its session's own day alone.

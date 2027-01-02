@@ -36,6 +36,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '../../shared/erro
 import { assertRoomInLocation } from './room-conflicts'
 import { assertHasCapacity } from './classes'
 import { cancelClassInTx } from '../bookings/cancel-class'
+import { SEAT_HOLDING_STATES } from '../bookings/seats'
 import { eventSubjects, findClash, lockOccupancy, type SubjectClash } from './occupancy'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors, exec, replaceRoster, type Tx } from './roster'
@@ -425,7 +426,7 @@ export async function endSeries(
             bookings.classId,
             future.map(c => c.id),
           ),
-          eq(bookings.state, 'confirmed'),
+          inArray(bookings.state, SEAT_HOLDING_STATES),
         ),
       )
       .groupBy(bookings.classId)

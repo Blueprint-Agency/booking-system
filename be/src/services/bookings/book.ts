@@ -25,7 +25,7 @@ import { classPackages, clientPackages } from '../../db/schema/packages'
 import { classTypes, locations } from '../../db/schema/catalog'
 import type { BookingSeat } from '../../db/enums'
 import { generateBookingCodes } from './qr'
-import { countSeats, seatFor, type SeatRole } from './seats'
+import { countSeats, SEAT_HOLDING_STATES, seatFor, type SeatRole } from './seats'
 import type { Tx } from '../schedule/roster'
 import { debitCredits, withPackageHolds } from '../packages/ledger'
 import { activatePackage, sweepExpired } from '../packages/activation'
@@ -156,13 +156,11 @@ async function bookIntoClass(
     // A Booking ban stops the member, not the studio booking them.
     else await assertMemberMayBook(tx, tenantId, clientId, now)
 
-    // 2. Already booked? (one confirmed booking per client per class)
-    if (await holdsSeat(tx, tenantId, clientId, classId)) throw new ConflictError('already_booked')
-    // A no-show is paid for and keeps its seat. Someone who came after all is
-    // that booking undone, not a second one.
-    if (input.role !== 'member' && (await holdsSeat(tx, tenantId, clientId, classId, 'no_show'))) {
-      throw new ConflictError('already_no_show')
-    }
+    // 2. Already booked? (one booking holding a seat per client per class.) A
+    // no-show is paid for and keeps its seat: someone who came after all is that
+    // booking undone, not a second one.
+    const held = await holdsSeat(tx, tenantId, clientId, classId)
+    if (held) throw new ConflictError(held === 'no_show' && input.role !== 'member' ? 'already_no_show' : 'already_booked')
 
     // 3. Which seat — counted under the class lock, decided by the seat rules.
     const counts = await countSeats(tx, tenantId, classId)
@@ -459,27 +457,29 @@ export async function lockClass(tx: Tx, tenantId: string, classId: string): Prom
   return cls
 }
 
-/** Whether the member already holds a confirmed booking on the class — one per member per class — or, asked, a no-show. */
+/**
+ * The state of the booking the member already holds on the class, one per member
+ * per class, or null. A no-show is one, before the class starts too: staff may
+ * mark it at any time.
+ */
 export async function holdsSeat(
   tx: Tx,
   tenantId: string,
   clientId: string,
   classId: string,
-  state: 'confirmed' | 'no_show' = 'confirmed',
-): Promise<boolean> {
-  const [row] = await tx
-    .select({ id: bookings.id })
+): Promise<(typeof SEAT_HOLDING_STATES)[number] | null> {
+  const rows = await tx
+    .select({ state: bookings.state })
     .from(bookings)
     .where(
       and(
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
         eq(bookings.classId, classId),
-        eq(bookings.state, state),
+        inArray(bookings.state, SEAT_HOLDING_STATES),
       ),
     )
-    .limit(1)
-  return !!row
+  return SEAT_HOLDING_STATES.find(s => rows.some(r => r.state === s)) ?? null
 }
 
 type CandidateKind = CandidatePackage['kind']

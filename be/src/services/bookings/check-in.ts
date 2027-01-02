@@ -34,6 +34,7 @@ import { attendanceTable, readRosterBookings, type AttendanceTable, type RosterB
 import { checkInOpensAt, checkInWindow } from './check-in-window'
 import { rosterPackage, rosterPackageColumns, rosterPackageJoins, type RosterPackage } from './roster-member'
 import { recordScanRefusal } from './scan-refusal'
+import { SEAT_HOLDING_STATES } from './seats'
 import { BY_SYSTEM, byStaff, recordStatusChange } from './status-history'
 import { readRoster } from '../schedule/roster'
 import { listForClasses } from '../waitlist/line'
@@ -284,6 +285,12 @@ export interface MarkAttendanceInput {
   attended: boolean
   /** Who is acting. Defaults to `admin` (the original caller). */
   source?: CheckInSource
+  /**
+   * Staff chose Attended on the attendance table, which takes it at any time and
+   * asks first when it is early (`./change-status.ts`). Left out, a tick waits for
+   * the Check-in Window.
+   */
+  anyTime?: boolean
 }
 
 export async function markAttendance(
@@ -301,7 +308,7 @@ export async function markAttendance(
       // The tick opens with the window and never closes: cleaning up a roster
       // after the class is what it is for. Taking a mark back waits for
       // neither: on a session still to come it can only be a mistake.
-      await refuseOutsideWindow(tx, tenantId, ses, false)
+      if (!input.anyTime) await refuseOutsideWindow(tx, tenantId, ses, false)
       await writeCheckIn(tx, tenantId, bk.id, staffId, 'manual')
       return { checkInState: 'attended' }
     }
@@ -329,8 +336,9 @@ export async function markAttendance(
 /**
  * An upcoming session moved, inside the mover's transaction: when its check-in
  * is not open yet at the new time, the members already checked in for the old
- * one are booked and undecided again. They have not come to a session that has
- * not happened, and an attended booking can't be cancelled. Who had been checked
+ * one, or marked a No-show, are booked and undecided again. They have neither
+ * come to nor missed a session that has not happened, and a marked booking can't
+ * be cancelled. Who had been checked
  * in goes to the audit log, since the `check_ins` rows do not stay.
  */
 export async function resetEarlyCheckIns(
@@ -344,18 +352,20 @@ export async function resetEarlyCheckIns(
   // Every seat is locked, not only the marked ones: a check-in in flight for the
   // old time is waited for and taken back, and a later one finds the new time.
   const seats = await tx
-    .select({ id: bookings.id, checkInState: bookings.checkInState })
+    .select({ id: bookings.id, state: bookings.state, checkInState: bookings.checkInState })
     .from(bookings)
     .where(
       and(
         eq(bookings.tenantId, tenantId),
         eq(session.kind === 'class' ? bookings.classId : bookings.ptSessionId, session.id),
-        eq(bookings.state, 'confirmed'),
+        inArray(bookings.state, SEAT_HOLDING_STATES),
       ),
     )
     .orderBy(bookings.id)
     .for('update')
-  const marked = seats.filter(s => s.checkInState === 'attended').map(s => s.id)
+  const attended = seats.filter(s => s.checkInState === 'attended').map(s => s.id)
+  const missed = seats.filter(s => s.state === 'no_show').map(s => s.id)
+  const marked = [...attended, ...missed]
   if (marked.length === 0) return
 
   // The move took the marks back, not anybody by hand; whoever moved it is named.
@@ -373,7 +383,7 @@ export async function resetEarlyCheckIns(
   const takenOf = new Map(taken.map(c => [c.bookingId, c]))
   await tx
     .update(bookings)
-    .set({ checkInState: 'pending' })
+    .set({ checkInState: 'pending', state: 'confirmed', refundOutcome: 'n_a' })
     .where(and(eq(bookings.tenantId, tenantId), inArray(bookings.id, marked)))
   await tx.insert(auditLog).values({
     tenantId,
@@ -385,7 +395,8 @@ export async function resetEarlyCheckIns(
     payload: {
       from: session.from.toISOString(),
       to: session.to.toISOString(),
-      check_ins: marked.map(id => ({
+      ...(missed.length ? { no_shows: missed } : {}),
+      check_ins: attended.map(id => ({
         booking_id: id,
         checked_in_at: takenOf.get(id)?.checkedInAt.toISOString() ?? null,
         checked_in_by_staff_id: takenOf.get(id)?.checkedInByStaffId ?? null,
@@ -600,6 +611,8 @@ export async function listCheckInDay(
       roomName: rooms.name,
       instructorId: staffUsers.id,
       instructorName: staffUsers.name,
+      capacityOnline: classes.capacityOnline,
+      capacityBuffer: classes.capacityBuffer,
     })
     .from(classes)
     .leftJoin(classTypes, eq(classTypes.id, classes.classTypeId))
@@ -645,8 +658,13 @@ export async function listCheckInDay(
     )
 
   const listed = [
-    ...classRows.map(r => ({ kind: 'class' as const, ...r, name: r.name ?? 'Class' })),
-    ...ptRows.map(r => ({ kind: 'pt' as const, ...r, name: PT_SESSION_NAME })),
+    ...classRows.map(({ capacityOnline, capacityBuffer, ...r }) => ({
+      kind: 'class' as const,
+      ...r,
+      name: r.name ?? 'Class',
+      capacities: { capacityOnline, capacityBuffer },
+    })),
+    ...ptRows.map(r => ({ kind: 'pt' as const, ...r, name: PT_SESSION_NAME, capacities: null })),
   ]
   const booked = await readRosterBookings(
     tenantId,
@@ -654,8 +672,8 @@ export async function listCheckInDay(
       kind: s.kind,
       id: s.id,
       startsAt: s.startsAt,
-      attendanceOpensAt: checkInOpensAt(s.startsAt, minutes),
       active: true,
+      capacities: s.capacities,
     })),
     { now, timezone, mayCancel: input.managesRosters ?? !mine, withContact: !mine },
   )

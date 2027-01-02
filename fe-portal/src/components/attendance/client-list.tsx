@@ -18,6 +18,7 @@ import { StatusDialog, StatusMenu, type PendingChange } from "@/components/atten
 import { WaitlistRows } from "@/components/attendance/waitlist-rows";
 import { AddMember } from "@/components/schedule/add-member";
 import {
+  askAgain,
   changeRefusal,
   changeStatus,
   filterPills,
@@ -42,6 +43,7 @@ import {
 import type { StaffRole } from "@/lib/class-seats";
 import type { ClassWaitlist } from "@/lib/class-waitlist";
 import { expirationDate, packageLine, paymentType, remainingText, telHref } from "@/lib/roster-package";
+import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -108,6 +110,7 @@ export function ClientList({
   const { api } = useWorkspace();
   const isClass = session.kind === "class";
   const unit: Unit = isClass ? "credit" : "session";
+  const timezone = useStudioZone();
 
   const [filter, setFilter] = useState<AttendanceFilter>(
     // A cancelled class opens on who was booked.
@@ -186,12 +189,15 @@ export function ClientList({
     if (error && !error.inDialog) show(section.current?.querySelector("[data-testid=attendance-error]"));
   }, [error]);
 
+  // A change refused because something had just changed is asked again as the list now has it.
+  const asked = pending && error?.inDialog ? askAgain(pending, byId.get(pending.row.booking_id)) : pending;
+
   async function save({ row, choice }: PendingChange) {
     if (!api || savingId) return;
     setSavingId(row.booking_id);
     setError(null);
     try {
-      const res = await changeStatus(api, role, row, choice.to);
+      const res = await withClashConfirm("class", timezone, (extra) => changeStatus(api, role, row, choice, extra));
       setSaved({ id: row.booking_id });
       setPending(null);
       setAnnounced(`${row.name} is now ${STATUS_LABEL[res.status]}.`);
@@ -199,7 +205,9 @@ export function ClientList({
     } catch (e) {
       const inDialog = choice.confirm;
       if (!inDialog) setSaved({ id: row.booking_id });
-      setError({ id: row.booking_id, text: inDialog ? changeRefusal(e) : `${row.name}: ${changeRefusal(e)}`, inDialog });
+      const clash = timeClashOf(e);
+      const text = clash ? timeClashRefusal(clash, timezone) : changeRefusal(e);
+      setError({ id: row.booking_id, text: inDialog ? text : `${row.name}: ${text}`, inDialog });
       onStale();
     } finally {
       setSavingId(null);
@@ -364,11 +372,22 @@ export function ClientList({
       )}
 
       <StatusDialog
-        pending={pending}
+        pending={asked}
+        role={role}
         unit={unit}
         busy={savingId !== null}
         error={error?.inDialog ? error.text : null}
-        onConfirm={() => pending && void save(pending)}
+        onConfirm={() => {
+          if (!asked) return;
+          setPending(asked);
+          void save(asked);
+        }}
+        onShow={(code) => {
+          setPending(null);
+          setError(null);
+          choose("all");
+          setQuery(code);
+        }}
         onClose={() => {
           setPending(null);
           setError(null);

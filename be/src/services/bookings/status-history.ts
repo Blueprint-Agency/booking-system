@@ -104,6 +104,54 @@ export async function recordStatusChange(
       and ${bookingStatusSql('b', 'x')} <> ${to}`)
 }
 
+/**
+ * A cancelled class booking is about to be brought back, and its `cancellations`
+ * row to go. One cancelled before this table existed has no line of its own
+ * here, so who cancelled it, and when, are written down first. Not an import's,
+ * whose dates are stand-ins (`isImported`).
+ */
+export async function rememberCancellation(tx: Tx, tenantId: string, bookingId: string): Promise<void> {
+  const [row] = await tx
+    .select({
+      status: bookingStatusSql('bookings', 'cancellations'),
+      source: cancellations.source,
+      staffId: cancellations.cancelledByStaffId,
+      at: cancellations.cancelledAt,
+      bookedAt: bookings.bookedAt,
+      cancelledAt: bookings.cancelledAt,
+      startsAt: classes.startsAt,
+    })
+    .from(bookings)
+    .innerJoin(cancellations, and(eq(cancellations.tenantId, bookings.tenantId), eq(cancellations.bookingId, bookings.id)))
+    .innerJoin(classes, and(eq(classes.tenantId, bookings.tenantId), eq(classes.id, bookings.classId)))
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
+    .limit(1)
+  if (!row || isImported(row)) return
+  const [known] = await tx
+    .select({ id: bookingStatusChanges.id })
+    .from(bookingStatusChanges)
+    .where(
+      and(
+        eq(bookingStatusChanges.tenantId, tenantId),
+        eq(bookingStatusChanges.bookingId, bookingId),
+        inArray(bookingStatusChanges.toStatus, ['late_cancel', 'cancelled']),
+      ),
+    )
+    .limit(1)
+  if (known) return
+  const by = byCancelSource(row.source, row.staffId)
+  await tx.insert(bookingStatusChanges).values({
+    tenantId,
+    bookingId,
+    fromStatus: 'booked',
+    toStatus: row.status,
+    method: by.method,
+    actor: by.actor,
+    actedByStaffId: by.staffId,
+    createdAt: row.at,
+  })
+}
+
 /* ── Reading ───────────────────────────────────────────────────────── */
 
 /** One line of a booking's history. Each part is null where nothing recorded it. */
@@ -302,7 +350,8 @@ export async function bookingHistory(
   if (first?.from !== null) {
     const before = changeFromEvidence(first?.from ?? bk.status, evidence)
     if (before) changes.unshift(before)
-    const debit = ledger.find(m => m.cause === 'booked')
+    // Not a credit taken again when staff brought the booking back: that is not who booked it.
+    const debit = ledger.find(m => m.cause === 'booked' && (!first?.at || m.at <= first.at))
     const booked: ChangeMaker | null =
       bk.bookingSource === 'classpass' || bk.promotedBy === 'system'
         ? BY_SYSTEM

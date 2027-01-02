@@ -50,8 +50,23 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     visits: number
     contact?: { phone: string | null; email: string | null }
     status: string
+    options: {
+      to: string
+      credit: string
+      credits: number
+      no_credit: string | null
+      starts_package: boolean
+      frees_place: boolean
+      takes_place: boolean
+      full: boolean
+      other_booking: { booking_id: string; code: string; status: string } | null
+      package_ended: boolean
+      early: boolean
+      confirm: boolean
+    }[]
+    /** What a portal from before `options` reads. */
     choices: { to: string; credit: string; credits: number; frees_place: boolean; package_ended: boolean; confirm: boolean }[]
-    blocked: { to: string; reason: string; at: string | null }[]
+    blocked: never[]
     change: { from: string | null; to: string; method: string | null; by: string | null; staff_name: string | null; at: string | null } | null
     attended_at: string | null
     cancellation: { outcome: string; who_line: string; outcome_line: string } | null
@@ -245,12 +260,13 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
       body: JSON.stringify(body),
     })
 
-  const change = (as: Staff, bookingId: string, from: string, to: string, role: Role = 'admin') =>
-    post(role, as, `/bookings/${bookingId}/status`, { from, to })
+  type Told = { credit?: string; overbook?: boolean; allow_clash?: boolean }
+  const change = (as: Staff, bookingId: string, from: string, to: string, role: Role = 'admin', told: Told = {}) =>
+    post(role, as, `/bookings/${bookingId}/status`, { from, to, ...told })
 
   /** Changes it, and hands back the session's table the answer carries. */
-  const changed = async (as: Staff, bookingId: string, from: string, to: string, role: Role = 'admin') => {
-    const body = await expectStatus(await change(as, bookingId, from, to, role), 200)
+  const changed = async (as: Staff, bookingId: string, from: string, to: string, role: Role = 'admin', told: Told = {}) => {
+    const body = await expectStatus(await change(as, bookingId, from, to, role, told), 200)
     assert.equal(body.status, to)
     return body.attendance as Table
   }
@@ -287,7 +303,12 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.ok(row, `the table has booking ${bookingId}`)
     return row
   }
-  const offered = (r: Row) => r.choices.map(c => c.to)
+  const offered = (r: Row) => r.options.map(c => c.to)
+  const optionOf = (r: Row, to: string) => {
+    const option = r.options.find(c => c.to === to)
+    assert.ok(option, `${to} is offered`)
+    return option
+  }
 
   /* ── state ──────────────────────────────────────────────────────────── */
 
@@ -350,6 +371,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     await harness.db.execute(sql`DELETE FROM class_types WHERE name = ${CLASS_TYPE_NAME}`)
     await harness.db.execute(sql`DELETE FROM instructors WHERE staff_user_id IN (${staff})`)
     await harness.db.execute(sql`DELETE FROM staff_users WHERE email LIKE ${ours}`)
+    await harness.db.execute(sql`DELETE FROM classpass_inbound_emails WHERE from_address LIKE ${ours}`)
     await harness.db.execute(sql`DELETE FROM email_log WHERE recipient_email LIKE ${ours}`)
     await harness.db.execute(sql`DELETE FROM client_auth_users WHERE email LIKE ${ours}`)
     await harness.db.execute(sql`DELETE FROM staff_auth_users WHERE email LIKE ${ours}`)
@@ -402,25 +424,40 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     })
   }
 
-  test('CHK-81 Attended waits for attendance to open and No-show for the start, and the table offers neither before', async () => {
+  test('CHK-81 Attended and No-show are taken at any time, days before a class or a private session and long after, and each says when it is early', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
-    const classId = await addClass(one, shifted(t0, 3 * HOUR))
-    const { bookingId } = await booked(one, classId)
+    const startsAt = shifted(t0, 3 * DAY + 4 * HOUR)
+    const classId = await addClass(one, startsAt)
+    const { who, bookingId, packageId } = await booked(one, classId)
+    const ptSessionId = await addPtSession(one, startsAt)
+    const pt = await seat(one, await member(one), { ptSessionId }, { creditsOrSessionsUsed: 1 })
 
     const early = rowOf(await classPage(one, classId), bookingId)
-    assert.deepEqual(offered(early), ['late_cancel', 'cancelled'])
-    assert.deepEqual(early.blocked.map(b => [b.to, b.reason]), [['attended', 'attendance_not_open']])
-    await expectStatus(await change(one.admin, bookingId, 'booked', 'attended'), 422, 'check_in_not_open')
-    await expectStatus(await change(one.admin, bookingId, 'booked', 'no_show'), 422, 'session_not_started')
+    assert.deepEqual(offered(early), ['attended', 'no_show', 'late_cancel', 'cancelled'])
+    assert.deepEqual(early.options.map(c => [c.to, c.early, c.confirm]).slice(0, 2), [['attended', true, true], ['no_show', true, true]])
+    for (const [id, on] of [[bookingId, () => classPage(one, classId)], [pt, async () => (await get('admin', one.admin, `/schedule/pt/${ptSessionId}`)).attendance as Table]] as const) {
+      await changed(one.admin, id, 'booked', 'attended')
+      assert.equal((await checkInsOf(id)).length, 1)
+      await changed(one.instructor, id, 'attended', 'no_show', 'instructor')
+      assert.equal((await checkInsOf(id)).length, 0)
+      assert.equal(rowOf(await on(), id).status, 'no_show')
+    }
+    assert.equal(await balanceOf(packageId), 4)
 
-    // Open, and not started: attended is offered, a no-show still is not.
-    harness.clock.set(shifted(t0, 3 * HOUR - MINUTE))
-    assert.deepEqual(offered(rowOf(await classPage(one, classId), bookingId)), ['attended', 'late_cancel', 'cancelled'])
-    await expectStatus(await change(one.admin, bookingId, 'booked', 'no_show'), 422, 'session_not_started')
-    await changed(one.admin, bookingId, 'booked', 'attended')
-    await expectStatus(await change(one.admin, bookingId, 'attended', 'no_show'), 422, 'session_not_started')
-    assert.equal((await checkInsOf(bookingId)).length, 1, 'a refused change takes nothing back')
+    // A No-show a class still to come: the member keeps the one booking, sees it, and can't make another.
+    const mine = await expectStatus(await harness.app.request('/api/v1/me/bookings/upcoming', { headers: who.headers }), 200)
+    assert.deepEqual((mine.bookings as any[]).map(b => [b.booking_id, b.check_in_state]), [[bookingId, 'no_show']])
+    await expectStatus(
+      await harness.app.request('/api/v1/me/bookings/class', {
+        method: 'POST',
+        headers: { ...who.headers, ...json },
+        body: JSON.stringify({ class_id: classId }),
+      }),
+      409,
+      'already_booked',
+    )
+    await changed(one.admin, bookingId, 'no_show', 'booked')
 
     // No later limit: a roster is put right days after.
     harness.clock.set(shifted(t0, 9 * DAY))
@@ -455,9 +492,17 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
         )
       ).map(m => m.cause)
     assert.deepEqual(await standing(), ['kept'])
-    assert.deepEqual(rowOf(late, bookingId).choices, [
-      { to: 'cancelled', credit: 'returned', credits: 2, frees_place: false, package_ended: false, confirm: true },
-    ])
+    const older = { to: 'cancelled', credit: 'returned', credits: 2, frees_place: false, package_ended: false, confirm: true }
+    assert.deepEqual(rowOf(late, bookingId).choices, [older], 'all a portal from before can word')
+    assert.deepEqual(optionOf(rowOf(late, bookingId), 'cancelled'), {
+      ...older,
+      no_credit: null,
+      starts_package: false,
+      takes_place: false,
+      full: false,
+      other_booking: null,
+      early: false,
+    })
 
     const returned = await changed(one.admin, bookingId, 'late_cancel', 'cancelled')
     assert.deepEqual([returned.rows.length, returned.cancelled.map(r => r.booking_id)], [0, [bookingId]])
@@ -467,7 +512,8 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.deepEqual(await movementsOf(bookingId), ['booked -2', 'kept 0', 'returned 2'])
     assert.deepEqual(await standing(), [], 'the package is unused again')
     assert.equal(await lateCancelCount(who), 0, 'a returned one is no longer counted')
-    assert.deepEqual(rowOf(returned, bookingId).choices, [], 'a cancelled booking changes to nothing')
+    assert.deepEqual(offered(rowOf(returned, bookingId)), ['booked', 'attended', 'no_show', 'late_cancel'])
+    assert.deepEqual(rowOf(returned, bookingId).choices, [], 'a portal from before is offered none of them')
 
     // Once: asked again, whatever the page still shows, nothing more comes back.
     await changed(one.admin, bookingId, 'late_cancel', 'cancelled')
@@ -508,7 +554,19 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.deepEqual([record?.source, record?.wasWithinWindow, record?.lateCancel], ['client', false, false], 'who cancelled, and when, stand')
   })
 
-  test('CXL-97 a Late cancel whose credit can’t go back stays one, and says why: the package ended, was refunded, or is not recorded', async () => {
+  /** The package's sale refunded in full, as a Refund leaves it. */
+  async function voidPackage(packageId: string) {
+    const [holder] = await harness.db.select().from(schema.clientPackages).where(eq(schema.clientPackages.id, packageId))
+    const [sale] = await harness.db
+      .insert(schema.purchases)
+      .values({ tenantId: one.id, clientId: holder!.clientId, kind: 'class_package', totalSgd: '100.00', status: 'refunded' })
+      .returning({ id: schema.purchases.id })
+    await harness.db.update(schema.clientPackages).set({ purchaseId: sale!.id, active: false }).where(eq(schema.clientPackages.id, packageId))
+  }
+  const setPackage = (packageId: string, over: Held) =>
+    harness.db.update(schema.clientPackages).set(over).where(eq(schema.clientPackages.id, packageId))
+
+  test('CXL-97 a Late cancel whose credit can’t go back becomes Cancelled all the same, and says what becomes of it: the package ended, was refunded, or is not recorded', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const classId = await addClass(one, shifted(t0, 2 * DAY))
@@ -519,43 +577,33 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
       await changed(one.admin, bookingId, 'booked', 'late_cancel')
       return { bookingId, packageId }
     }
-    const reasonFor = async (bookingId: string) => {
-      const row = rowOf(await classPage(one, classId), bookingId)
-      assert.deepEqual(row.choices, [], 'not offered')
-      return row.blocked.map(b => `${b.to} ${b.reason}`)
+    const told = async (bookingId: string) => {
+      const c = optionOf(rowOf(await classPage(one, classId), bookingId), 'cancelled')
+      return [c.credit, c.no_credit, c.package_ended]
     }
 
     const ended = await lateOn()
-    await harness.db
-      .update(schema.clientPackages)
-      .set({ expiresAt: shifted(t0, -MINUTE), active: false })
-      .where(eq(schema.clientPackages.id, ended.packageId))
-    assert.deepEqual(await reasonFor(ended.bookingId), ['cancelled package_ended'])
-    const refused = await expectStatus(await change(one.admin, ended.bookingId, 'late_cancel', 'cancelled'), 409, 'package_expired')
-    assert.match(refused.message, /has ended/)
+    await setPackage(ended.packageId, { expiresAt: shifted(t0, -MINUTE), active: false })
+    assert.deepEqual(await told(ended.bookingId), ['returned', null, true])
 
     const refunded = await lateOn()
-    const [holder] = await harness.db.select().from(schema.clientPackages).where(eq(schema.clientPackages.id, refunded.packageId))
-    const [sale] = await harness.db
-      .insert(schema.purchases)
-      .values({ tenantId: one.id, clientId: holder!.clientId, kind: 'class_package', totalSgd: '100.00', status: 'refunded' })
-      .returning({ id: schema.purchases.id })
-    await harness.db
-      .update(schema.clientPackages)
-      .set({ purchaseId: sale!.id, active: false })
-      .where(eq(schema.clientPackages.id, refunded.packageId))
-    assert.deepEqual(await reasonFor(refunded.bookingId), ['cancelled package_refunded'])
-    await expectStatus(await change(one.admin, refunded.bookingId, 'late_cancel', 'cancelled'), 409, 'package_voided')
+    await voidPackage(refunded.packageId)
+    assert.deepEqual(await told(refunded.bookingId), ['none', 'package_refunded', false])
 
     const unnamed = await lateOn()
     await harness.db.update(schema.bookings).set({ clientPackageId: null }).where(eq(schema.bookings.id, unnamed.bookingId))
-    assert.deepEqual(await reasonFor(unnamed.bookingId), ['cancelled no_package'])
-    await expectStatus(await change(one.admin, unnamed.bookingId, 'late_cancel', 'cancelled'), 409, 'credit_not_returnable')
+    assert.deepEqual(await told(unnamed.bookingId), ['none', 'no_package', false])
 
-    for (const { bookingId, packageId } of [ended, refunded, unnamed]) {
+    for (const { bookingId } of [ended, refunded, unnamed]) {
+      await changed(one.admin, bookingId, 'late_cancel', 'cancelled')
+      assert.deepEqual((await lines(bookingId))[0], 'late_cancel > cancelled · manual · Mei Front')
+    }
+    assert.equal(await balanceOf(ended.packageId), 5, 'on the ended package, for whoever extends it')
+    assert.equal((await bookingRow(ended.bookingId)).refundOutcome, 'credit_returned')
+    for (const { bookingId, packageId } of [refunded, unnamed]) {
       assert.equal(await balanceOf(packageId), 4, 'nothing came back')
-      assert.equal((await bookingRow(bookingId)).refundOutcome, 'forfeited')
-      assert.deepEqual((await lines(bookingId))[0], 'booked > late_cancel · manual · Mei Front', 'a refusal is no change')
+      assert.equal((await bookingRow(bookingId)).refundOutcome, 'n_a')
+      assert.deepEqual(await movementsOf(bookingId), ['booked -1', 'kept 0'])
     }
   })
 
@@ -570,8 +618,10 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     }
     const byStaff = await on()
     assert.deepEqual(
-      rowOf(await classPage(one, classId), byStaff.bookingId).choices.map(c => [c.to, c.credit]),
+      rowOf(await classPage(one, classId), byStaff.bookingId).options.map(c => [c.to, c.credit]),
       [
+        ['attended', 'none'],
+        ['no_show', 'none'],
         ['late_cancel', 'none'],
         ['cancelled', 'none'],
       ],
@@ -695,28 +745,534 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     assert.deepEqual(await lines(scanned.bookingId), ['booked > attended · qr · Mei Front', 'booked · client_app · client'])
   })
 
-  /* ── What is never offered ──────────────────────────────────────────── */
+  /* ── A cancelled booking brought back ───────────────────────────────── */
 
-  test('CHK-82 a cancelled booking never comes back, a ClassPass booking has no Late cancel, a private session no cancel, a workshop no Status', async () => {
+  const leave = (b: { bookingId: string; who: Member }) =>
+    harness.app.request(`/api/v1/me/bookings/${b.bookingId}`, { method: 'DELETE', headers: b.who.headers })
+  const mailTo = async (who: Member) =>
+    (
+      await harness.db
+        .select({ slug: schema.emailLog.templateSlug, body: schema.emailLog.bodyRendered })
+        .from(schema.emailLog)
+        .where(eq(schema.emailLog.recipientEmail, who.email))
+        .orderBy(schema.emailLog.queuedAt)
+    )
+  const attending = async (classId: string) => (await get('admin', one.admin, `/schedule/classes/${classId}`)).attending as number
+  const waitingOn = async (classId: string) =>
+    (
+      await harness.db
+        .select({ clientId: schema.waitlistEntries.clientId, status: schema.waitlistEntries.status })
+        .from(schema.waitlistEntries)
+        .where(eq(schema.waitlistEntries.classId, classId))
+    ).map(e => [e.clientId, e.status])
+  const wait = (who: Member, classId: string) =>
+    harness.db.insert(schema.waitlistEntries).values({ tenantId: one.id, clientId: who.clientId, classId })
+
+  test('CXL-107 round and round the statuses: a returned credit is taken again once, a kept one never twice, and the balance, the place, the counts and both histories follow each step', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const classId = await addClass(one, shifted(t0, 2 * DAY), { creditCost: 2 })
+    const { who, bookingId, packageId } = await booked(one, classId)
+    harness.clock.set(shifted(t0, 2 * DAY + MINUTE))
+
+    /** To, then: the balance, whether the place is held, the profile's late cancels, and Visits. */
+    const steps: [string, number, number, number, number][] = [
+      ['attended', 3, 1, 0, 1],
+      ['cancelled', 5, 0, 0, 0],
+      ['attended', 3, 1, 0, 1],
+      ['cancelled', 5, 0, 0, 0],
+      ['late_cancel', 3, 0, 1, 0],
+      ['cancelled', 5, 0, 0, 0],
+      ['no_show', 3, 1, 0, 0],
+      ['late_cancel', 3, 0, 1, 0],
+      ['booked', 3, 1, 0, 0],
+      ['late_cancel', 3, 0, 1, 0],
+      ['attended', 3, 1, 0, 1],
+      ['late_cancel', 3, 0, 1, 0],
+      ['cancelled', 5, 0, 0, 0],
+      ['booked', 3, 1, 0, 0],
+    ]
+    let from = 'booked'
+    const walked: string[] = ['booked · client_app · client']
+    for (const [to, balance, places, lates, visits] of steps) {
+      const row = rowOf(await classPage(one, classId), bookingId)
+      const table = await changed(one.admin, bookingId, from, to, 'admin', { credit: optionOf(row, to).credit })
+      const step = `${from} to ${to}`
+      assert.equal(await balanceOf(packageId), balance, step)
+      assert.equal(await attending(classId), places, step)
+      assert.equal(await lateCancelCount(who), lates, step)
+      assert.equal(rowOf(table, bookingId).visits, visits, step)
+      assert.equal((await cancellationOf(bookingId)) !== undefined, places === 0, `${step}: only a cancelled booking has a cancellation`)
+      assert.equal((await checkInsOf(bookingId)).length, to === 'attended' ? 1 : 0, step)
+      walked.unshift(`${from} > ${to} · manual · Mei Front`)
+      from = to
+    }
+    assert.deepEqual(await lines(bookingId), walked)
+    assert.deepEqual(await movementsOf(bookingId), [
+      'booked -2',
+      'returned 2',
+      'booked -2',
+      'returned 2',
+      'booked -2',
+      'kept 0',
+      'returned 2',
+      'booked -2',
+      'no_show 0',
+      'kept 0',
+      'kept 0',
+      'kept 0',
+      'returned 2',
+      'booked -2',
+    ])
+    // What the member and the profile read: every movement, and a forfeit only where one stood until it was returned.
+    const shown = (await get('admin', one.admin, `/clients/${who.clientId}/packages/${packageId}/credit-history`)).movements
+    assert.deepEqual(
+      (shown as any[]).map(m => `${m.cause} ${m.delta} ${m.balance_after}`).reverse(),
+      [
+        'booked -2 3',
+        'returned 2 5',
+        'booked -2 3',
+        'returned 2 5',
+        'booked -2 3',
+        'kept 0 3',
+        'returned 2 5',
+        'booked -2 3',
+        'kept 0 3',
+        'returned 2 5',
+        'booked -2 3',
+      ],
+    )
+  })
+
+  test('CXL-108 a member’s own late cancel brought back before the class: it is off their cancelled list and their limit, they are written to, and their QR marks them', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const startsAt = shifted(t0, 2 * DAY)
     const classId = await addClass(one, startsAt)
-    const gone = await booked(one, classId)
+    const b = await booked(one, classId)
+    harness.clock.set(shifted(startsAt, -20 * MINUTE))
+    await expectStatus(await leave(b), 200)
+    // The desk turns their QR away.
+    await expectStatus(await post('admin', one.admin, '/check-in/scan', { qr_token: b.qrToken }), 409, 'booking_cancelled')
+
+    const row = rowOf(await classPage(one, classId), b.bookingId)
+    assert.equal(row.cancellation?.who_line, 'Member')
+    assert.deepEqual([optionOf(row, 'booked').credit, optionOf(row, 'booked').takes_place], ['kept', true])
+    await changed(one.instructor, b.bookingId, 'late_cancel', 'booked', 'instructor', { credit: 'kept' })
+
+    assert.equal(await balanceOf(b.packageId), 4, 'the credit it kept is the one it is booked with')
+    assert.equal(await cancellationOf(b.bookingId), undefined, 'nothing is left to count toward their limit')
+    const mine = async (list: string) =>
+      ((await expectStatus(await harness.app.request(`/api/v1/me/bookings/${list}`, { headers: b.who.headers }), 200)).bookings as any[]).map(
+        x => [x.booking_id, x.qr_token, x.code],
+      )
+    assert.deepEqual(await mine('cancelled'), [])
+    assert.deepEqual(await mine('upcoming'), [[b.bookingId, b.qrToken, b.code]])
+    assert.equal((await mailTo(b.who)).at(-1)?.slug, 'class_booking_confirmed')
+    const history = (await expectStatus(
+      await harness.app.request(`/api/v1/me/packages/${b.packageId}/credit-history`, { headers: b.who.headers }),
+      200,
+    )).movements as any[]
+    assert.deepEqual(history.map(m => `${m.cause} ${m.delta}`), ['booked -1'], 'no credit was forfeited after all')
+
+    const scan = await harness.app.request(`/api/v1/me/bookings/${b.bookingId}/attendance?since=${new Date(0).toISOString()}`, { headers: b.who.headers })
+    assert.deepEqual((await expectStatus(scan, 200)).refused, null, 'the refusal is over')
+    await expectStatus(await post('admin', one.admin, '/check-in/scan', { qr_token: b.qrToken }), 200)
+    assert.equal(rowOf(await classPage(one, classId), b.bookingId).status, 'attended')
+  })
+
+  test('CXL-109 a booking whose credit can’t be taken again comes back all the same, spending nothing, and no later cancel returns what was not taken', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const classId = await addClass(one, shifted(t0, 2 * DAY))
+    const gone = async () => {
+      const b = await booked(one, classId)
+      await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+      assert.equal(await balanceOf(b.packageId), 5)
+      return b
+    }
+    const cases: { why: string; spoil: (b: { bookingId: string; packageId: string }) => Promise<unknown>; balance: number }[] = [
+      { why: 'package_ended', spoil: b => setPackage(b.packageId, { expiresAt: shifted(t0, -MINUTE), active: false }), balance: 5 },
+      { why: 'package_empty', spoil: b => setPackage(b.packageId, { creditsOrSessionsRemaining: 0, active: false }), balance: 0 },
+      { why: 'package_refunded', spoil: b => voidPackage(b.packageId), balance: 5 },
+      {
+        why: 'no_package',
+        spoil: b => harness.db.update(schema.bookings).set({ clientPackageId: null }).where(eq(schema.bookings.id, b.bookingId)),
+        balance: 5,
+      },
+    ]
+    for (const { why, spoil, balance } of cases) {
+      const b = await gone()
+      await spoil(b)
+      const told = optionOf(rowOf(await classPage(one, classId), b.bookingId), 'attended')
+      assert.deepEqual([told.credit, told.credits, told.no_credit], ['none', 0, why])
+      for (const to of ['attended', 'cancelled', 'late_cancel', 'booked', 'cancelled']) {
+        const { status } = rowOf(await classPage(one, classId), b.bookingId)
+        await changed(one.admin, b.bookingId, status, to)
+        assert.equal(await balanceOf(b.packageId), balance, `${why}, ${status} to ${to}`)
+        assert.equal((await bookingRow(b.bookingId)).creditsOrSessionsUsed, 0)
+      }
+      assert.deepEqual(await movementsOf(b.bookingId), ['booked -1', 'returned 1'], why)
+    }
+
+    // Topped up since, the package pays for it the next time it comes back.
+    const later = await gone()
+    await setPackage(later.packageId, { creditsOrSessionsRemaining: 0, active: false })
+    await changed(one.admin, later.bookingId, 'cancelled', 'booked')
+    await changed(one.admin, later.bookingId, 'booked', 'cancelled')
+    await setPackage(later.packageId, { creditsOrSessionsRemaining: 3, active: true })
+    await changed(one.admin, later.bookingId, 'cancelled', 'booked', 'admin', { credit: 'taken' })
+    assert.equal(await balanceOf(later.packageId), 2)
+    await changed(one.admin, later.bookingId, 'booked', 'cancelled')
+    assert.equal(await balanceOf(later.packageId), 3)
+  })
+
+  test('CXL-110 an Unlimited booking comes back spending nothing, and a package staff had set back to not started starts again', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const classId = await addClass(one, shifted(t0, 2 * DAY))
+    for (const over of [{ kind: 'unlimited' }, {}] as Held[]) {
+      const who = await member(one)
+      const packageId = await give(one, who, over)
+      const { bookingId } = await book(who, classId)
+      await changed(one.admin, bookingId, 'booked', 'cancelled')
+      const was = await balanceOf(packageId)
+      await setPackage(packageId, { expiresAt: null })
+      assert.equal(optionOf(rowOf(await classPage(one, classId), bookingId), 'booked').starts_package, true)
+      await changed(one.admin, bookingId, 'cancelled', 'booked')
+      const [pkg] = await harness.db.select().from(schema.clientPackages).where(eq(schema.clientPackages.id, packageId))
+      assert.ok(pkg!.expiresAt && pkg!.expiresAt > t0, 'its clock runs')
+      assert.equal(pkg!.creditsOrSessionsRemaining, was === null ? null : was - 1)
+    }
+  })
+
+  test('CXL-111 pressed twice, or by two staff at once, a booking comes back once and its credit is taken once; one told of a credit no longer there is asked again', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const classId = await addClass(one, shifted(t0, 2 * DAY))
+    const heldClass = sql`SELECT id FROM classes WHERE id = ${classId}`
+    const b = await booked(one, classId)
+    await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+
+    const both = await inFlightTogether(harness.db, heldClass, [
+      () => change(one.admin, b.bookingId, 'cancelled', 'attended', 'admin', { credit: 'taken' }),
+      () => change(one.instructor, b.bookingId, 'cancelled', 'attended', 'instructor', { credit: 'taken' }),
+    ])
+    assert.deepEqual(both.map(r => r.status), [200, 200], 'the second finds it done')
+    assert.equal(await balanceOf(b.packageId), 4)
+    assert.deepEqual(await movementsOf(b.bookingId), ['booked -1', 'returned 1', 'booked -1'])
+
+    const [away, back] = await inFlightTogether(harness.db, heldClass, [
+      () => change(one.admin, b.bookingId, 'attended', 'cancelled'),
+      () => change(one.instructor, b.bookingId, 'attended', 'late_cancel', 'instructor'),
+    ])
+    await expectStatus(away!, 200)
+    await expectStatus(back!, 409, 'status_changed')
+    assert.equal(await balanceOf(b.packageId), 5)
+
+    // Two bookings of one member, and one credit left for them.
+    const second = await book(b.who, await addClass(one, shifted(t0, 3 * DAY + 6 * HOUR)))
+    await changed(one.admin, second.bookingId, 'booked', 'cancelled')
+    await setPackage(b.packageId, { creditsOrSessionsRemaining: 1 })
+    const [first, last] = await inFlightTogether(harness.db, sql`SELECT id FROM client_packages WHERE id = ${b.packageId}`, [
+      () => change(one.admin, b.bookingId, 'cancelled', 'booked', 'admin', { credit: 'taken' }),
+      () => change(one.admin, second.bookingId, 'cancelled', 'booked', 'admin', { credit: 'taken' }),
+    ])
+    await expectStatus(first!, 200)
+    await expectStatus(last!, 409, 'status_effect_changed')
+    assert.equal(await balanceOf(b.packageId), 0)
+    assert.equal((await bookingRow(second.bookingId)).state, 'cancelled', 'nothing was saved')
+    await changed(one.admin, second.bookingId, 'cancelled', 'booked', 'admin', { credit: 'none' })
+    assert.equal(await balanceOf(b.packageId), 0, 'never below zero')
+  })
+
+  test('CXL-112 on a full class an Admin who was told goes over, an Instructor is sent to one, and nobody waiting is moved', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const classId = await addClass(one, shifted(t0, 4 * DAY), { capacityOnline: 1, capacityWaitlist: 5 })
+    const b = await booked(one, classId)
+    await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+    await booked(one, classId)
+    const waiter = await member(one)
+    await give(one, waiter)
+    await wait(waiter, classId)
+    // They had joined the line for it themselves.
+    await wait(b.who, classId)
+
+    const told = optionOf(rowOf(await classPage(one, classId), b.bookingId), 'booked')
+    assert.deepEqual([told.full, told.takes_place], [true, true])
+    assert.equal(optionOf(rowOf(await classPage(one, classId), b.bookingId), 'late_cancel').full, false, 'it takes no place')
+    const asked = await expectStatus(
+      await change(one.instructor, b.bookingId, 'cancelled', 'booked', 'instructor', { overbook: true }),
+      409,
+      'class_full',
+    )
+    assert.match(asked.message, /Ask an admin/)
+    await expectStatus(await change(one.admin, b.bookingId, 'cancelled', 'booked'), 409, 'class_full')
+    assert.equal(await balanceOf(b.packageId), 5, 'a refusal moves nothing')
+
+    await changed(one.admin, b.bookingId, 'cancelled', 'booked', 'admin', { credit: 'taken', overbook: true })
+    assert.equal((await bookingRow(b.bookingId)).seat, 'overbook')
+    assert.equal(await attending(classId), 2)
+    assert.deepEqual(
+      (await waitingOn(classId)).sort(),
+      [
+        [waiter.clientId, 'waiting'],
+        [b.who.clientId, 'removed'],
+      ].sort(),
+      'the other still waits, and their own place in line is spent',
+    )
+    // Gone again: an overbooked place is nobody's to be promoted into.
+    await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+    assert.deepEqual((await waitingOn(classId)).filter(([, s]) => s === 'waiting'), [[waiter.clientId, 'waiting']])
+  })
+
+  test('CXL-113 a booking brought back as its place is promoted into, or as the member is booked again, never makes two; the first stands and the other is told of it', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const line = async () => {
+      const classId = await addClass(one, shifted(t0, (seq % 20) * DAY + 5 * DAY), { capacityOnline: 1, capacityWaitlist: 5 })
+      const gone = await booked(one, classId)
+      await changed(one.admin, gone.bookingId, 'booked', 'cancelled')
+      const holder = await booked(one, classId)
+      await wait(gone.who, classId)
+      return { classId, gone, holder, lock: sql`SELECT id FROM classes WHERE id = ${classId}` }
+    }
+    const live = async (classId: string, who: Member) =>
+      (await classPage(one, classId)).rows.filter(r => r.client_id === who.clientId && r.status !== 'late_cancel')
+
+    // Their place in line is promoted first.
+    const a = await line()
+    const [freed, late] = await inFlightTogether(harness.db, a.lock, [
+      () => change(one.admin, a.holder.bookingId, 'booked', 'cancelled'),
+      () => change(one.admin, a.gone.bookingId, 'cancelled', 'booked', 'admin', { overbook: true }),
+    ])
+    await expectStatus(freed!, 200)
+    const [promoted, ...more] = await live(a.classId, a.gone.who)
+    assert.equal(more.length, 0)
+    const refused = await expectStatus(late!, 409, 'already_booked')
+    assert.equal(refused.booking_id, promoted!.booking_id)
+    const told = optionOf(rowOf(await classPage(one, a.classId), a.gone.bookingId), 'attended')
+    assert.equal(told.other_booking?.booking_id, promoted!.booking_id)
+    assert.equal(told.other_booking?.status, 'booked')
+    assert.equal(await balanceOf(a.gone.packageId), 4, 'paid for once')
+
+    // Brought back first: they are out of the line, so the freed place is not theirs twice.
+    const b = await line()
+    const [back, then] = await inFlightTogether(harness.db, b.lock, [
+      () => change(one.admin, b.gone.bookingId, 'cancelled', 'booked', 'admin', { overbook: true }),
+      () => change(one.admin, b.holder.bookingId, 'booked', 'cancelled'),
+    ])
+    await expectStatus(back!, 200)
+    await expectStatus(then!, 200)
+    assert.deepEqual((await live(b.classId, b.gone.who)).map(r => r.booking_id), [b.gone.bookingId])
+    assert.equal(await balanceOf(b.gone.packageId), 4)
+
+    // The member booking it again themselves, against staff bringing it back.
+    const classId = await addClass(one, shifted(t0, 30 * DAY))
+    const again = await booked(one, classId)
+    await changed(one.admin, again.bookingId, 'booked', 'cancelled')
+    const [brought, rebooked] = await inFlightTogether(harness.db, sql`SELECT id FROM classes WHERE id = ${classId}`, [
+      () => change(one.admin, again.bookingId, 'cancelled', 'booked'),
+      () =>
+        harness.app.request('/api/v1/me/bookings/class', {
+          method: 'POST',
+          headers: { ...again.who.headers, ...json },
+          body: JSON.stringify({ class_id: classId }),
+        }),
+    ])
+    await expectStatus(brought!, 200)
+    await expectStatus(rebooked!, 409, 'already_booked')
+    assert.equal(await balanceOf(again.packageId), 4)
+  })
+
+  test('CXL-114 brought back on one class as a cancel on another promotes the same member: neither waits for the other for ever, and each credit moves once', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const back = await booked(one, await addClass(one, shifted(t0, 6 * DAY)))
+    await changed(one.admin, back.bookingId, 'booked', 'cancelled')
+    const full = await addClass(one, shifted(t0, 8 * DAY), { capacityOnline: 1, capacityWaitlist: 5 })
+    const holder = await booked(one, full)
+    await wait(back.who, full)
+    const calls = [
+      () => change(one.admin, back.bookingId, 'cancelled', 'booked', 'admin', { credit: 'taken' }),
+      () => change(one.admin, holder.bookingId, 'booked', 'cancelled'),
+    ]
+    const done = await inFlightTogether(harness.db, sql`SELECT id FROM client_packages WHERE id = ${back.packageId}`, calls, {
+      holdPastDeadlockTimeout: true,
+    })
+    assert.deepEqual(done.map(r => r.status), [200, 200])
+    assert.equal(await balanceOf(back.packageId), 3, 'one for each class')
+    assert.equal(await balanceOf(holder.packageId), 5)
+  })
+
+  test('CXL-115 a member booked at the same time since is asked about before their class, and not once it has started', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const startsAt = shifted(t0, 2 * DAY)
+    const classId = await addClass(one, startsAt)
+    const b = await booked(one, classId)
+    await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+    const other = await book(b.who, await addClass(one, shifted(startsAt, 30 * MINUTE)))
+    const clash = await expectStatus(await change(one.admin, b.bookingId, 'cancelled', 'booked'), 409, 'time_clash')
+    assert.equal(clash.clash.booking_id, other.bookingId)
+    assert.equal(await balanceOf(b.packageId), 4)
+    await changed(one.admin, b.bookingId, 'cancelled', 'booked', 'admin', { allow_clash: true })
+    await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+    harness.clock.set(shifted(startsAt, MINUTE))
+    await changed(one.admin, b.bookingId, 'cancelled', 'attended')
+  })
+
+  test('CXL-116 a ClassPass booking staff took off can be brought back, and one ClassPass cancelled, before or after that, can’t', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const classId = await addClass(one, shifted(t0, 2 * DAY))
+    const reserved = async () => {
+      const who = await member(one)
+      const classpassReservationId = `cp-${run}-${++seq}`
+      return { who, id: await seat(one, who, { classId }, { source: 'classpass', classpassReservationId }), classpassReservationId }
+    }
+    const ours = await reserved()
+    await changed(one.admin, ours.id, 'booked', 'cancelled')
+    assert.deepEqual(offered(rowOf(await classPage(one, classId), ours.id)), ['booked', 'attended', 'no_show'])
+    await changed(one.admin, ours.id, 'cancelled', 'booked')
+    assert.match((await mailTo(ours.who)).at(-1)!.body, /through ClassPass, so no credits were used here/)
+    assert.deepEqual(await movementsOf(ours.id), [])
+
+    const { withTenant } = await import('../db')
+    const { placeClassPassCancellation } = await import('../services/classpass/import-cancellation')
+    const theirs = await reserved()
+    await withTenant(one.id, () => placeClassPassCancellation(one.id, theirs.classpassReservationId))
+    // Staff took it off first; ClassPass's email then found nothing left to cancel.
+    const both = await reserved()
+    await changed(one.admin, both.id, 'booked', 'cancelled')
+    await harness.db.insert(schema.classpassInboundEmails).values({
+      tenantId: one.id,
+      receivedAt: shifted(t0, MINUTE),
+      messageId: `<${both.classpassReservationId}@${DOMAIN}>`,
+      fromAddress: `classpass@${DOMAIN}`,
+      subject: 'Cancelled',
+      kind: 'cancellation',
+      outcome: 'noop',
+      bookingId: both.id,
+    })
+    for (const { id } of [theirs, both]) {
+      assert.deepEqual(offered(rowOf(await classPage(one, classId), id)), [])
+      const refused = await expectStatus(await change(one.admin, id, 'cancelled', 'booked'), 409, 'status_change_not_allowed')
+      assert.match(refused.message, /ClassPass cancelled/)
+    }
+  })
+
+  test('CXL-117 a cancel from before the history is written down before its record goes, and an imported one names nobody', async () => {
+    // The real clock: the record's own times are the database's.
+    harness.clock.reset()
+    const startsAt = shifted(new Date(), 2 * DAY)
+    const classId = await addClass(one, startsAt)
+    const b = await booked(one, classId)
+    await expectStatus(await leave(b), 200)
+    await harness.db.delete(schema.bookingStatusChanges).where(eq(schema.bookingStatusChanges.bookingId, b.bookingId))
+    await changed(one.admin, b.bookingId, 'cancelled', 'booked')
+    assert.deepEqual(await lines(b.bookingId), [
+      'cancelled > booked · manual · Mei Front',
+      'booked > cancelled · client_app · client',
+      'booked · client_app · client',
+    ])
+
+    const past = shifted(new Date(), -2 * DAY)
+    const imported = await seat(one, await member(one), { classId: await addClass(one, past) }, {
+      bookedAt: past,
+      cancelledAt: past,
+      state: 'cancelled',
+      checkInState: 'n_a',
+      refundOutcome: 'n_a',
+      creditsOrSessionsUsed: 1,
+    })
+    await changed(one.admin, imported, 'cancelled', 'late_cancel')
+    await changed(one.admin, imported, 'late_cancel', 'attended')
+    assert.deepEqual(await lines(imported), [
+      'late_cancel > attended · manual · Mei Front',
+      'cancelled > late_cancel · manual · Mei Front',
+      'booked > cancelled · - · -',
+      'booked · - · -',
+    ])
+  })
+
+  test('NTF-91 before the class each staff cancel and each bringing back is one email to the member; once it has started there is none', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const startsAt = shifted(t0, 2 * DAY)
+    const b = await booked(one, await addClass(one, startsAt))
+    const slugs = async () => (await mailTo(b.who)).map(m => m.slug)
+    const before = (await slugs()).length
+    await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+    await changed(one.admin, b.bookingId, 'cancelled', 'late_cancel')
+    await changed(one.admin, b.bookingId, 'late_cancel', 'attended')
+    await changed(one.admin, b.bookingId, 'attended', 'booked')
+    assert.deepEqual((await slugs()).slice(before), ['booking_cancelled_by_studio', 'class_booking_confirmed'])
+    assert.match((await mailTo(b.who)).at(-1)!.body, /This booking used 1 credit/)
+
+    harness.clock.set(shifted(startsAt, MINUTE))
+    await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+    await changed(one.admin, b.bookingId, 'cancelled', 'attended')
+    assert.equal((await slugs()).length, before + 2)
+  })
+
+  test('CHK-110 a No-show marked before the class is a booking like another if the class is cancelled or moved: the credit comes back, or the mark goes', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const calledOff = await addClass(one, shifted(t0, 2 * DAY))
+    const a = await booked(one, calledOff)
+    await changed(one.admin, a.bookingId, 'booked', 'no_show')
+    await expectStatus(await post('admin', one.admin, `/schedule/classes/${calledOff}/cancel`, {}), 200)
+    assert.equal(await balanceOf(a.packageId), 5)
+    assert.equal(rowOf(await classPage(one, calledOff), a.bookingId).status, 'cancelled')
+
+    const startsAt = shifted(t0, 3 * DAY + 8 * HOUR)
+    const classId = await addClass(one, startsAt)
+    const b = await booked(one, classId)
+    await changed(one.admin, b.bookingId, 'booked', 'no_show')
+    const moved = shifted(startsAt, DAY)
+    await expectStatus(
+      await harness.app.request(`/api/v1/portal/admin/schedule/classes/${classId}`, {
+        method: 'PATCH',
+        headers: { ...one.admin.headers, ...json },
+        body: JSON.stringify({ starts_at: moved.toISOString(), ends_at: shifted(moved, HOUR).toISOString() }),
+      }),
+      200,
+    )
+    const after = await bookingRow(b.bookingId)
+    assert.deepEqual([after.state, after.checkInState, after.refundOutcome], ['confirmed', 'pending', 'n_a'])
+    assert.ok(after.classMovedAt, 'and they may cancel it free, as anyone on a moved class may')
+    assert.deepEqual((await lines(b.bookingId))[0], 'no_show > booked · system · Mei Front')
+    assert.equal((await mailTo(b.who)).at(-1)?.slug, 'class_changed')
+  })
+
+  /* ── What is never offered ──────────────────────────────────────────── */
+
+  test('CHK-82 a cancelled class’s bookings stay as they are, a ClassPass booking has no Late cancel, a private session no cancel, a workshop no Status', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const startsAt = shifted(t0, 2 * DAY)
+    const classId = await addClass(one, startsAt)
+    const calledOff = await addClass(one, shifted(startsAt, 3 * HOUR))
+    const gone = await booked(one, calledOff)
     await changed(one.admin, gone.bookingId, 'booked', 'cancelled')
-    const late = await booked(one, classId)
+    const late = await booked(one, calledOff)
     await changed(one.admin, late.bookingId, 'booked', 'late_cancel')
+    await expectStatus(await post('admin', one.admin, `/schedule/classes/${calledOff}/cancel`, {}), 200)
     const classPass = await seat(one, await member(one), { classId }, { source: 'classpass', classpassReservationId: `cp-${run}` })
     const ptSessionId = await addPtSession(one, startsAt)
     const pt = await seat(one, await member(one), { ptSessionId }, { creditsOrSessionsUsed: 1 })
     harness.clock.set(shifted(startsAt, MINUTE))
 
+    const off = await classPage(one, calledOff)
+    assert.deepEqual(offered(rowOf(off, gone.bookingId)), [])
+    assert.deepEqual(offered(rowOf(off, late.bookingId)), ['cancelled'], 'its credit can still be returned')
     for (const to of ['booked', 'attended', 'no_show', 'late_cancel']) {
-      const refused = await expectStatus(await change(one.admin, gone.bookingId, 'cancelled', to), 409, 'status_change_not_allowed')
-      assert.match(refused.message, /Add member/)
+      await expectStatus(await change(one.admin, gone.bookingId, 'cancelled', to), 409, 'session_cancelled')
     }
     for (const to of ['booked', 'attended', 'no_show']) {
-      await expectStatus(await change(one.admin, late.bookingId, 'late_cancel', to), 409, 'status_change_not_allowed')
+      await expectStatus(await change(one.admin, late.bookingId, 'late_cancel', to), 409, 'session_cancelled')
     }
 
     assert.deepEqual(offered(rowOf(await classPage(one, classId), classPass)), ['attended', 'no_show', 'cancelled'])
@@ -760,6 +1316,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const classId = await addClass(one, shifted(t0, 2 * DAY))
+    const classId2 = await addClass(one, shifted(t0, 4 * DAY))
     const { bookingId } = await booked(one, classId)
     harness.clock.set(shifted(t0, 2 * DAY + MINUTE))
 
@@ -784,6 +1341,13 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
       for (const to of ['late_cancel', 'cancelled']) {
         const refused = await expectStatus(await change(one.instructor, bookingId, 'booked', to, 'instructor'), 403, 'forbidden_permission')
         assert.equal(refused.required, 'manage_rosters')
+      }
+      // Nor is a cancelled booking theirs to bring back.
+      const gone = await booked(one, classId2)
+      await changed(one.admin, gone.bookingId, 'booked', 'cancelled')
+      assert.deepEqual(offered(rowOf(await classPage(one, classId2, 'instructor'), gone.bookingId)), [])
+      for (const to of ['booked', 'attended', 'no_show', 'late_cancel']) {
+        await expectStatus(await change(one.instructor, gone.bookingId, 'cancelled', to, 'instructor'), 403, 'forbidden_permission')
       }
       // Attendance is not behind the switch.
       await changed(one.instructor, bookingId, 'booked', 'attended', 'instructor')
@@ -1061,7 +1625,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     const page = (await get('admin', one.admin, `/schedule/pt/${ptSessionId}`)).attendance as Table
     assert.deepEqual(page, await desk(one, ptSessionId))
     assert.deepEqual(rowOf(page, bookingId).contact, { phone: PHONE, email: who.email })
-    assert.deepEqual(offered(rowOf(page, bookingId)), ['attended'])
+    assert.deepEqual(offered(rowOf(page, bookingId)), ['attended', 'no_show'])
 
     const theirs = await get('instructor', one.instructor, `/sessions/pt/${ptSessionId}/roster`)
     assert.deepEqual(theirs.attendance, await desk(one, ptSessionId, 'instructor'))

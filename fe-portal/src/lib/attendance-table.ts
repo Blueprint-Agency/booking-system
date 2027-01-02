@@ -21,20 +21,36 @@ import type { SelectMenuOption } from "./select-menu";
 export type BookingStatus = "booked" | "attended" | "no_show" | "late_cancel" | "cancelled";
 export type ChangeMethod = "qr" | "code" | "manual" | "client_app" | "system";
 
-/** Something a booking may be changed to now, and what that does. */
+/** Why a credit that would be taken or returned can't be. */
+export type NoCreditReason = "no_package" | "package_refunded" | "package_ended" | "package_empty" | "package_on_hold";
+
+/** Something a booking may be changed to, and what that does. */
 export interface StatusChoice {
   to: BookingStatus;
-  /** What becomes of what the booking spent; `none` when it spent nothing. */
-  credit: "kept" | "returned" | "none";
+  /** What becomes of what the booking spent: `taken` again where a cancel had returned it, `none` when nothing moves. */
+  credit: "kept" | "returned" | "taken" | "none";
   credits: number;
   frees_place: boolean;
   /** The credit goes back to a package already over, where it can't be used. */
   package_ended: boolean;
   /** Asked about before it is saved. */
   confirm: boolean;
+  // The rest is absent from an older backend, which never brings a booking back.
+  /** With `credit` `none`: why, where something would have moved. */
+  no_credit?: NoCreditReason | null;
+  /** It starts the clock of a package not started yet. */
+  starts_package?: boolean;
+  /** A place on the class is taken again. */
+  takes_place?: boolean;
+  /** ... and none is free. */
+  full?: boolean;
+  /** ... and the member is on the class already, by this booking. */
+  other_booking?: { booking_id: string; code: string; status: BookingStatus } | null;
+  /** Attended or a No-show, before the class starts. */
+  early?: boolean;
 }
 
-/** A change staff would look for that can't be made now, and why. */
+/** From an older backend: a change staff would look for that it can't make yet, and why. */
 export interface BlockedChoice {
   to: BookingStatus;
   reason: "attendance_not_open" | "no_package" | "package_refunded" | "package_ended";
@@ -67,6 +83,8 @@ export interface AttendanceRow {
   /** On a 2-on-1, the member whose package paid for this seat too. */
   covered_by: string | null;
   status: BookingStatus;
+  /** What it may be changed to. Absent from an older backend, whose `choices` and `blocked` say it. */
+  options?: StatusChoice[];
   choices: StatusChoice[];
   blocked: BlockedChoice[];
   /** How it came to its status; null while it is only booked. */
@@ -113,30 +131,53 @@ export type Unit = "credit" | "session";
 const counted = (n: number, unit: Unit) => (n === 1 ? unit : `${unit}s`);
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** What a booking may be changed to, from either backend. */
+export const choicesOf = (row: Pick<AttendanceRow, "options" | "choices">): StatusChoice[] => row.options ?? row.choices;
+
+/** Why no credit moves, after "No credit taken: " or the like. */
+function noCreditReason(reason: NoCreditReason, pkg: string, unit: Unit): string {
+  switch (reason) {
+    case "no_package":
+      return "no package is recorded";
+    case "package_refunded":
+      return `${pkg} was refunded`;
+    case "package_ended":
+      return `${pkg} has ended`;
+    case "package_empty":
+      return `${pkg} doesn't have enough ${unit}s left`;
+    case "package_on_hold":
+      return `${pkg} is being refunded, or its payment is disputed`;
+  }
+}
+
 /** What a choice does with the credit, under its name in the menu. The question that follows says the rest. */
 export function choiceDetail(c: StatusChoice, unit: Unit): string | undefined {
   // Coming is what the credit was spent on, and an undo moves nothing: nothing is said.
-  if (c.to === "attended" || c.to === "booked") return undefined;
+  if (!c.takes_place && (c.to === "attended" || c.to === "booked")) return undefined;
+  if (c.other_booking) return "Already on this class";
+  if (c.no_credit) return `No ${unit} ${c.to === "cancelled" ? "returned" : "taken"}: ${noCreditReason(c.no_credit, "the package", unit)}`;
   if (c.credit === "none") return `No ${unit} spent`;
   const credit = c.credits === 1 ? upper(unit) : `${c.credits} ${counted(c.credits, unit)}`;
   if (c.credit === "kept") return `${credit} used`;
+  if (c.credit === "taken") return `${credit} taken again`;
   return `${credit} returned${c.package_ended ? ", but the package has ended" : ""}`;
 }
 
 /** The order the menu lists them in, whatever is offered. */
 const STATUS_ORDER: readonly BookingStatus[] = ["booked", "attended", "no_show", "late_cancel", "cancelled"];
 
-/** The Status menu: what it is now, what may be chosen, and what may not yet with the reason. Empty when it can't be changed. */
+/** The Status menu: what it is now, and what may be chosen. Empty when it can't be changed. An older backend's `blocked` is listed with its reason. */
 export function statusMenuOptions(
-  row: Pick<AttendanceRow, "status" | "choices" | "blocked">,
+  row: Pick<AttendanceRow, "status" | "options" | "choices" | "blocked">,
   unit: Unit,
   timezone: string,
   now?: Date,
 ): SelectMenuOption[] {
-  if (row.choices.length + row.blocked.length === 0) return [];
+  const choices = choicesOf(row);
+  if (choices.length + row.blocked.length === 0) return [];
   return [
     { value: row.status, label: STATUS_LABEL[row.status] },
-    ...row.choices.map((c) => ({ value: c.to, label: STATUS_LABEL[c.to], detail: choiceDetail(c, unit) })),
+    ...choices.map((c) => ({ value: c.to, label: STATUS_LABEL[c.to], detail: choiceDetail(c, unit) })),
     ...row.blocked.map((b) => ({ value: b.to, label: STATUS_LABEL[b.to], detail: blockedDetail(b, timezone, now), disabled: true })),
   ].sort((a, b) => STATUS_ORDER.indexOf(a.value) - STATUS_ORDER.indexOf(b.value));
 }
@@ -163,13 +204,70 @@ export interface ConfirmCopy {
   title: string;
   body: string;
   keep: string;
-  confirm: string;
+  /** Null where it can't be done from here, and the question is an answer. */
+  confirm: string | null;
 }
 
 /** What a change does, said before it is saved. */
-export function confirmCopy(row: Pick<AttendanceRow, "name" | "status" | "package">, c: StatusChoice, unit: Unit): ConfirmCopy {
+export function confirmCopy(
+  row: Pick<AttendanceRow, "name" | "status" | "package"> & { cancellation?: Pick<StaffCancellation, "cancelled_by"> | null },
+  c: StatusChoice,
+  unit: Unit,
+  role: StaffRole = "admin",
+): ConfirmCopy {
   const credits = counted(c.credits, unit);
   const pkg = row.package?.name ?? "their package";
+  const session = unit === "credit" ? "class" : "session";
+  const notYet = c.early ? `This ${session} hasn't started yet. ` : "";
+  // Who cancelled it, on a change that undoes that.
+  const by = row.cancellation?.cancelled_by;
+  const cancelledBy = by === "member" ? "They cancelled it themselves. " : by === "automatic" ? "It was cancelled automatically. " : "";
+  const again =
+    (c.credit === "taken"
+      ? `${c.credits} ${credits} ${c.credits === 1 ? "is" : "are"} taken from ${pkg} again.`
+      : c.no_credit
+        ? `No ${unit} will be taken: ${noCreditReason(c.no_credit, pkg, unit)}.`
+        : c.credit === "kept"
+          ? `The ${credits} from ${pkg} ${c.credits === 1 ? "stays" : "stay"} used.`
+          : `No ${unit} was spent, so none is taken.`) + (c.starts_package ? ` This starts ${pkg}, which hasn't started yet.` : "");
+  if (c.takes_place) {
+    if (c.other_booking) {
+      return {
+        title: `${row.name} is already on this class`,
+        body: `Their other booking, ${c.other_booking.code}, is marked ${STATUS_LABEL[c.other_booking.status]}. Change that one instead, so they aren't booked twice.`,
+        keep: "Close",
+        confirm: null,
+      };
+    }
+    if (c.full && role === "instructor") {
+      return {
+        title: "This class is full",
+        body: `${row.name}'s place has been filled. Ask an admin to bring them back.`,
+        keep: "Close",
+        confirm: null,
+      };
+    }
+    const [title, confirm] = {
+      booked: [`Put ${row.name} back on this class?`, "Put back"],
+      attended: [`Mark ${row.name} as attended?`, "Mark as attended"],
+      no_show: [`Mark ${row.name} as a no-show?`, "Mark as no-show"],
+    }[c.to as "booked" | "attended" | "no_show"];
+    const place = c.full
+      ? "The class is full, so this goes over its places. Nobody on the waitlist is moved. "
+      : "They take a place on the class again. ";
+    return { title, body: `${cancelledBy}${notYet}${place}${again}`, keep: "Not now", confirm };
+  }
+  if (row.status === "cancelled") {
+    return {
+      title: `Mark ${row.name} as a late cancel?`,
+      body: `${cancelledBy}${again}${c.credit === "taken" ? ` ${c.credits === 1 ? "It stays" : "They stay"} used.` : ""} No place is taken.`,
+      keep: "Not now",
+      confirm: "Mark as late cancel",
+    };
+  }
+  if (c.to === "attended") {
+    return { title: `Mark ${row.name} as attended?`, body: `${notYet}You can change it back.`, keep: "Not now", confirm: "Mark as attended" };
+  }
   const undone =
     row.status === "attended"
       ? "Their attended mark is taken back. "
@@ -179,11 +277,13 @@ export function confirmCopy(row: Pick<AttendanceRow, "name" | "status" | "packag
   const back =
     c.credit === "returned"
       ? `${c.credits} ${credits} ${c.credits === 1 ? "goes" : "go"} back to ${pkg}${c.package_ended ? ", which has ended, so it can't be used unless you extend it" : ""}.`
-      : `No ${unit} was spent, so there is nothing to return.`;
+      : c.no_credit
+        ? `No ${unit} goes back: ${noCreditReason(c.no_credit, pkg, unit)}.`
+        : `No ${unit} was spent, so there is nothing to return.`;
   if (c.to === "no_show") {
     return {
       title: `Mark ${row.name} as a no-show?`,
-      body: `They booked and didn't come. ${row.status === "attended" ? undone : ""}${
+      body: `${notYet || "They booked and didn't come. "}${row.status === "attended" ? undone : ""}${
         c.credit === "none" ? `No ${unit} was spent.` : `The ${credits} ${c.credits === 1 ? "stays" : "stay"} used.`
       } It doesn't count toward their cancellation limit, and you can undo it.`,
       keep: "Not now",
@@ -195,7 +295,7 @@ export function confirmCopy(row: Pick<AttendanceRow, "name" | "status" | "packag
       title: `Mark ${row.name} as a late cancel?`,
       body: `${undone}Their place is freed. ${
         c.credit === "none" ? `No ${unit} was spent.` : `The ${credits} from ${pkg} ${c.credits === 1 ? "stays" : "stay"} used.`
-      } To book them again, use Add member.`,
+      }`,
       keep: "Not now",
       confirm: "Mark as late cancel",
     };
@@ -210,7 +310,7 @@ export function confirmCopy(row: Pick<AttendanceRow, "name" | "status" | "packag
   }
   return {
     title: `Cancel ${row.name}'s booking?`,
-    body: `${undone}Their place is freed. ${back} To book them again, use Add member.`,
+    body: `${undone}Their place is freed. ${back}`,
     keep: "Keep booking",
     confirm: "Cancel booking",
   };
@@ -374,14 +474,35 @@ export function pageOf<T>(items: readonly T[], page: number): { items: T[]; page
 
 const bookingPath = (role: StaffRole, bookingId: string) => `/portal/${role}/bookings/${bookingId}`;
 
-/** Changes the status from what the page shows, and answers with the session's table as it is now. */
+/**
+ * Changes the status from what the page shows, and answers with the session's
+ * table as it is now. What the question said goes with it, so the backend makes
+ * that change or none: what becomes of the credit, and that the class is full.
+ */
 export function changeStatus(
   api: Api,
   role: StaffRole,
   row: Pick<AttendanceRow, "booking_id" | "status">,
-  to: BookingStatus,
+  choice: StatusChoice,
+  extra: { allow_clash?: true } = {},
 ): Promise<{ status: BookingStatus; attendance: AttendanceTable }> {
-  return api.post(`${bookingPath(role, row.booking_id)}/status`, { from: row.status, to });
+  return api.post(`${bookingPath(role, row.booking_id)}/status`, {
+    from: row.status,
+    to: choice.to,
+    ...(choice.confirm ? { credit: choice.credit } : {}),
+    ...(choice.takes_place && choice.full ? { overbook: true } : {}),
+    ...extra,
+  });
+}
+
+/**
+ * A change just refused, as `now`, the same row read again, has it: the class may
+ * have filled, or the package run out, so the question says what is true now.
+ * The row as it was where the change is no longer there to be made.
+ */
+export function askAgain<P extends { row: AttendanceRow; choice: StatusChoice }>(pending: P, now: AttendanceRow | undefined): P {
+  const choice = now?.status === pending.row.status ? choicesOf(now).find((c) => c.to === pending.choice.to) : undefined;
+  return now && choice ? { ...pending, row: now, choice } : pending;
 }
 
 const REFUSALS: Record<string, string> = {

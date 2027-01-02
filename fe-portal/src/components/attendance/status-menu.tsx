@@ -1,11 +1,13 @@
 "use client";
 // A booking's Status: the dropdown that changes it, and the question asked
-// before a change that gives a place up or calls a member absent.
+// before a change that moves a credit, gives a place up or takes one again, or
+// calls a member absent.
 
 import { Loader2 } from "lucide-react";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { Button, Dialog, DialogFooter, SelectMenu } from "@/components/ui";
 import {
+  choicesOf,
   confirmCopy,
   STATUS_LABEL,
   STATUS_TONE,
@@ -14,11 +16,12 @@ import {
   type StatusChoice,
   type Unit,
 } from "@/lib/attendance-table";
+import type { StaffRole } from "@/lib/class-seats";
 import { cn } from "@/lib/utils";
 
 /**
- * The status, and under it the same one ticked among what it may be changed to
- * now. The word is coloured and has no icon. A booking with nothing to change it to, as on a
+ * The status, and under it the same one ticked among what it may be changed to.
+ * The word is coloured and has no icon. A booking with nothing to change it to, as on a
  * cancelled class, is the word alone.
  */
 export function StatusMenu({
@@ -52,7 +55,7 @@ export function StatusMenu({
       search={false}
       typeToPick={false}
       onChange={(to) => {
-        const choice = row.choices.find((c) => c.to === to);
+        const choice = choicesOf(row).find((c) => c.to === to);
         if (choice) onChoose(choice);
       }}
       triggerContent={
@@ -76,22 +79,29 @@ export interface PendingChange {
 /** "Mark {name} as a no-show?", and what happens to the credit and the place. */
 export function StatusDialog({
   pending,
+  role,
   unit,
   busy,
   error,
   onConfirm,
+  onShow,
   onClose,
 }: {
   /** The dialog is open while this is set. */
   pending: PendingChange | null;
+  role: StaffRole;
   unit: Unit;
   busy: boolean;
   error: string | null;
   onConfirm: () => void;
+  /** Show the member's other booking on the class, by its code. */
+  onShow: (code: string) => void;
   onClose: () => void;
 }) {
   if (!pending) return null;
-  const copy = confirmCopy(pending.row, pending.choice, unit);
+  const { row, choice } = pending;
+  const copy = confirmCopy(row, choice, unit, role);
+  const other = choice.other_booking;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={copy.title} busy={busy}>
       <p className="text-sm text-ink">{copy.body}</p>
@@ -104,17 +114,24 @@ export function StatusDialog({
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
           {copy.keep}
         </Button>
-        <Button
-          type="button"
-          // Returning a credit takes nothing away.
-          variant={pending.row.status === "late_cancel" ? "primary" : "danger"}
-          onClick={onConfirm}
-          disabled={busy}
-          data-testid="status-confirm"
-        >
-          {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-          {copy.confirm}
-        </Button>
+        {other && (
+          <Button type="button" variant="primary" onClick={() => onShow(other.code)}>
+            Show that booking
+          </Button>
+        )}
+        {copy.confirm && (
+          <Button
+            type="button"
+            // Returning a credit takes nothing away, nor does putting somebody on the class.
+            variant={row.status === "late_cancel" || choice.to === "booked" || choice.to === "attended" ? "primary" : "danger"}
+            onClick={onConfirm}
+            disabled={busy}
+            data-testid="status-confirm"
+          >
+            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+            {copy.confirm}
+          </Button>
+        )}
       </DialogFooter>
     </Dialog>
   );

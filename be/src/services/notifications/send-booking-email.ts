@@ -25,7 +25,7 @@ import { emailWhen } from './email-dates'
 import { requireTenantUrl } from '../tenants/urls'
 import { reportError } from '../../shared/logger'
 import { NotFoundError } from '../../shared/errors'
-import { CLASSPASS_CANCEL_LINE, WAITLIST_CANCEL_LINE, bookingCreditsLine, classRefundLine, sessionsRefundLine, workshopRefundLine } from './booking-email'
+import { CLASSPASS_BOOKED_LINE, CLASSPASS_CANCEL_LINE, NO_CREDITS_LINE, WAITLIST_CANCEL_LINE,bookingCreditsLine, classRefundLine, sessionsRefundLine, workshopRefundLine } from './booking-email'
 import { sendTemplatedEmail } from './send'
 import { packageEndedBy } from '../bookings/refund-outcome'
 import { forfeitLine, type EvaluateResult } from '../policy/evaluate-cancellation'
@@ -74,6 +74,7 @@ export async function sendClassBookingEmail(tenantId: string, bookingId: string)
     const [row] = await db
       .select({
         code: bookings.code,
+        source: bookings.source,
         used: bookings.creditsOrSessionsUsed,
         clientId: clients.id,
         clientName: clients.name,
@@ -102,6 +103,9 @@ export async function sendClassBookingEmail(tenantId: string, bookingId: string)
     const kind: PurchasedKind = presentedKind(row.kind ?? 'credit_bundle', row.isTrial ?? false)
     const used = row.used ?? 0
     const date = (await sessionTimeFormat(tenantId)).format(row.startsAt)
+    // Nothing was charged to a package: a ClassPass or an imported booking, or one
+    // whose package could not pay again when staff brought it back.
+    const uncharged = row.source === 'classpass' ? CLASSPASS_BOOKED_LINE : used === 0 && kind !== 'unlimited' ? NO_CREDITS_LINE : null
     await sendTemplatedEmail({
       tenantId,
       slug: 'class_booking_confirmed',
@@ -114,12 +118,14 @@ export async function sendClassBookingEmail(tenantId: string, bookingId: string)
         location: row.locationName,
         qr_url: await clientUrl(tenantId, '/account/bookings?type=class'),
         code: row.code,
-        credits_line: bookingCreditsLine({
-          kind,
-          packageName: row.packageName ?? KIND_NAME[kind],
-          used,
-          remaining: kind === 'unlimited' ? null : row.remaining,
-        }),
+        credits_line:
+          uncharged ??
+          bookingCreditsLine({
+            kind,
+            packageName: row.packageName ?? KIND_NAME[kind],
+            used,
+            remaining: kind === 'unlimited' ? null : row.remaining,
+          }),
       },
     })
   } catch (err) {

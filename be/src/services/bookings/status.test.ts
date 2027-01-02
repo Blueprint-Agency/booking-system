@@ -2,7 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { RosterBooking } from './attendance-table'
 import { attendanceTable } from './attendance-table'
-import { statusOptions, type BookingStatus, type StatusFacts } from './status'
+import {
+  choicesForOlderPortal,
+  statusOptions,
+  type BookingStatus,
+  type CreditEffect,
+  type NoCreditReason,
+  type StatusFacts,
+} from './status'
 import { changeFromEvidence, isImported, type StatusEvidence } from './status-history'
 
 const MINUTE = 60_000
@@ -16,53 +23,151 @@ const facts = (over: Partial<StatusFacts> = {}): StatusFacts => ({
   source: 'direct',
   sessionActive: true,
   startsAt,
-  attendanceOpensAt: at(-30 * MINUTE),
   creditsUsed: 1,
-  package: { voided: false, expiresAt: at(30 * DAY) },
+  creditReturned: false,
+  creditsBefore: 0,
+  package: pkg(),
+  cancelledOnClassPass: false,
+  memberDeleted: false,
+  classFull: false,
+  otherBooking: null,
   ...over,
 })
+type Pkg = NonNullable<StatusFacts['package']>
+function pkg(over: Partial<Pkg> = {}): Pkg {
+  return { voided: false, expiresAt: at(30 * DAY), remaining: 4, onHold: false, ...over }
+}
 const options = (over: Partial<StatusFacts>, now = at(MINUTE), mayCancel = true) => statusOptions(facts(over), { now, mayCancel })
-const offered = (over: Partial<StatusFacts>, now?: Date, mayCancel?: boolean) => options(over, now, mayCancel).choices.map(c => c.to)
+const offered = (over: Partial<StatusFacts>, now?: Date, mayCancel?: boolean) => options(over, now, mayCancel).map(c => c.to)
+const STATUSES: BookingStatus[] = ['booked', 'attended', 'no_show', 'late_cancel', 'cancelled']
+/** As each status stands for a booking that spent one credit. */
+const standing = (status: BookingStatus) => ({ status, creditReturned: status === 'cancelled' })
 
-test('CHK-81 what a booking may become, once its class has started', () => {
-  const matrix: Record<BookingStatus, BookingStatus[]> = {
-    booked: ['attended', 'no_show', 'late_cancel', 'cancelled'],
-    attended: ['booked', 'no_show', 'late_cancel', 'cancelled'],
-    no_show: ['booked', 'attended', 'late_cancel', 'cancelled'],
-    late_cancel: ['cancelled'],
-    cancelled: [],
+test('CHK-81 CHK-108 a booking may become any of the other four, a year before its class, as it starts and a year after', () => {
+  for (const now of [at(-365 * DAY), at(-1), at(0), at(365 * DAY)]) {
+    for (const status of STATUSES) {
+      assert.deepEqual(offered(standing(status), now), STATUSES.filter(s => s !== status), `${status} at ${now.toISOString()}`)
+    }
   }
-  for (const [status, to] of Object.entries(matrix)) assert.deepEqual(offered({ status: status as BookingStatus }), to, status)
 })
 
-test('CHK-34 CHK-81 attended opens to the minute and never closes; a no-show waits for the start', () => {
-  assert.deepEqual(offered({}, at(-30 * MINUTE - 1)), ['late_cancel', 'cancelled'])
-  assert.deepEqual(options({}, at(-30 * MINUTE - 1)).blocked, [
-    { to: 'attended', reason: 'attendance_not_open', at: at(-30 * MINUTE) },
-  ])
-  assert.deepEqual(offered({}, at(-30 * MINUTE)), ['attended', 'late_cancel', 'cancelled'])
-  assert.deepEqual(offered({}, at(-1)), ['attended', 'late_cancel', 'cancelled'])
-  assert.deepEqual(offered({}, at(0)), ['attended', 'no_show', 'late_cancel', 'cancelled'])
-  assert.deepEqual(offered({}, at(400 * DAY)), ['attended', 'no_show', 'late_cancel', 'cancelled'])
-  assert.deepEqual(offered({ status: 'attended' }, at(-DAY)), ['booked', 'late_cancel', 'cancelled'], 'a mark can always be taken back')
+test('CHK-34 CHK-81 a No-show is always asked about, Attended only before the class starts, and taking a mark back never', () => {
+  const asks = (status: BookingStatus, to: BookingStatus, now: Date) => {
+    const c = options({ status }, now).find(o => o.to === to)!
+    return [c.confirm, c.early]
+  }
+  assert.deepEqual(asks('booked', 'attended', at(-1)), [true, true])
+  assert.deepEqual(asks('booked', 'attended', at(0)), [false, false])
+  assert.deepEqual(asks('no_show', 'attended', at(0)), [false, false])
+  assert.deepEqual(asks('booked', 'no_show', at(-1)), [true, true])
+  assert.deepEqual(asks('booked', 'no_show', at(0)), [true, false])
+  for (const status of ['attended', 'no_show'] as const) assert.deepEqual(asks(status, 'booked', at(-DAY)), [false, false])
 })
 
 test('CHK-82 a private session and a ClassPass booking offer only what they allow; a cancelled class nothing but a Late cancel’s credit', () => {
-  assert.deepEqual(offered({ kind: 'pt' }), ['attended', 'no_show'])
-  assert.deepEqual(offered({ kind: 'pt', status: 'attended' }), ['booked', 'no_show'])
-  assert.deepEqual(offered({ source: 'classpass', creditsUsed: 0, package: null }), ['attended', 'no_show', 'cancelled'])
-  for (const status of ['booked', 'attended', 'no_show'] as const) assert.deepEqual(offered({ status, sessionActive: false }), [])
+  assert.deepEqual(offered({ kind: 'pt' }, at(-DAY)), ['attended', 'no_show'])
+  assert.deepEqual(offered({ kind: 'pt', status: 'attended' }, at(-DAY)), ['booked', 'no_show'])
+  assert.deepEqual(offered({ kind: 'pt', status: 'cancelled' }), [])
+  const classPass = { source: 'classpass', creditsUsed: 0, package: null } as const
+  assert.deepEqual(offered(classPass), ['attended', 'no_show', 'cancelled'])
+  assert.deepEqual(offered({ ...classPass, status: 'cancelled' }), ['booked', 'attended', 'no_show'], 'staff took it off')
+  assert.deepEqual(offered({ ...classPass, status: 'cancelled', cancelledOnClassPass: true }), [])
+  for (const status of ['booked', 'attended', 'no_show', 'cancelled'] as const) assert.deepEqual(offered({ status, sessionActive: false }), [])
   assert.deepEqual(offered({ status: 'late_cancel', sessionActive: false }), ['cancelled'])
+  assert.deepEqual(offered({ status: 'cancelled', memberDeleted: true }), [])
+  assert.deepEqual(offered({ status: 'late_cancel', memberDeleted: true }), ['cancelled'])
 })
 
-test('CHK-83 without Manage rosters, attendance is offered and no cancel is', () => {
+test('CHK-83 without Manage rosters, attendance is offered, and neither a cancel nor bringing one back is', () => {
   assert.deepEqual(offered({}, undefined, false), ['attended', 'no_show'])
-  assert.deepEqual(options({ status: 'late_cancel' }, undefined, false), { choices: [], blocked: [] })
+  for (const status of ['late_cancel', 'cancelled'] as const) assert.deepEqual(offered({ status }, undefined, false), [])
 })
+
+/** Live to live, live to each cancel, and back: what each does with the credit and the place. */
+const LIVE: BookingStatus[] = ['booked', 'attended', 'no_show']
+type Expected = { credit: CreditEffect; why?: NoCreditReason }
+const TABLE: {
+  name: string
+  facts: Partial<StatusFacts>
+  /** Cancelled from live, or from a Late cancel. */
+  cancels: Expected
+  /** Back from Cancelled, to live or to a Late cancel. */
+  comesBack: Expected
+  /** Between live statuses, to a Late cancel, and back from one. */
+  stays: Expected
+}[] = [
+  { name: 'a credit', facts: {}, cancels: { credit: 'returned' }, comesBack: { credit: 'taken' }, stays: { credit: 'kept' } },
+  {
+    name: 'an unlimited plan',
+    facts: { creditsUsed: 0, package: pkg({ remaining: null }) },
+    cancels: { credit: 'none' },
+    comesBack: { credit: 'none' },
+    stays: { credit: 'none' },
+  },
+  {
+    name: 'an ended package',
+    facts: { package: pkg({ expiresAt: at(0) }) },
+    cancels: { credit: 'returned' },
+    comesBack: { credit: 'none', why: 'package_ended' },
+    stays: { credit: 'kept' },
+  },
+  {
+    name: 'an empty package',
+    facts: { package: pkg({ remaining: 0 }) },
+    cancels: { credit: 'returned' },
+    comesBack: { credit: 'none', why: 'package_empty' },
+    stays: { credit: 'kept' },
+  },
+  {
+    name: 'a refunded package',
+    facts: { package: pkg({ voided: true, remaining: 0 }) },
+    cancels: { credit: 'none', why: 'package_refunded' },
+    comesBack: { credit: 'none', why: 'package_refunded' },
+    stays: { credit: 'kept' },
+  },
+  {
+    name: 'a package being refunded',
+    facts: { package: pkg({ onHold: true }) },
+    cancels: { credit: 'returned' },
+    comesBack: { credit: 'none', why: 'package_on_hold' },
+    stays: { credit: 'kept' },
+  },
+  {
+    name: 'no package recorded',
+    facts: { package: null },
+    cancels: { credit: 'none', why: 'no_package' },
+    comesBack: { credit: 'none', why: 'no_package' },
+    stays: { credit: 'kept' },
+  },
+]
+
+for (const row of TABLE) {
+  test(`CXL-104 every change from and to each status, paid by ${row.name}: the credit, the place, and whether it asks`, () => {
+    for (const from of STATUSES) {
+      const choices = options({ ...row.facts, ...standing(from) })
+      assert.equal(choices.length, 4)
+      for (const c of choices) {
+        const [wasLive, goesLive] = [LIVE.includes(from), LIVE.includes(c.to)]
+        const expected = c.to === 'cancelled' ? row.cancels : from === 'cancelled' ? row.comesBack : row.stays
+        assert.deepEqual(
+          { credit: c.credit, why: c.noCredit, frees: c.freesPlace, takes: c.takesPlace, asks: c.confirm },
+          {
+            credit: expected.credit,
+            why: expected.why ?? null,
+            frees: wasLive && !goesLive,
+            takes: !wasLive && goesLive,
+            asks: !(wasLive && goesLive) || c.to === 'no_show',
+          },
+          `${from} to ${c.to}`,
+        )
+      }
+    }
+  })
+}
 
 test('CXL-95 each change says what it does with the credit, and which ones ask first', () => {
   assert.deepEqual(
-    options({ creditsUsed: 2 }).choices.map(c => [c.to, c.credit, c.credits, c.freesPlace, c.confirm]),
+    options({ creditsUsed: 2 }).map(c => [c.to, c.credit, c.credits, c.freesPlace, c.confirm]),
     [
       ['attended', 'kept', 2, false, false],
       ['no_show', 'kept', 2, false, true],
@@ -70,22 +175,67 @@ test('CXL-95 each change says what it does with the credit, and which ones ask f
       ['cancelled', 'returned', 2, true, true],
     ],
   )
-  const spentNothing = options({ creditsUsed: 0 }).choices
+  const spentNothing = options({ creditsUsed: 0 })
   assert.ok(spentNothing.every(c => c.credit === 'none'))
-  const ended = options({ package: { voided: false, expiresAt: at(0) } }).choices.find(c => c.to === 'cancelled')!
+  const ended = options({ package: pkg({ expiresAt: at(0) }) }).find(c => c.to === 'cancelled')!
   assert.deepEqual([ended.credit, ended.packageEnded], ['returned', true], 'as a staff cancel has always returned it')
-  const refunded = options({ package: { voided: true, expiresAt: at(DAY) } }).choices.find(c => c.to === 'cancelled')!
+  const refunded = options({ package: pkg({ voided: true, expiresAt: at(DAY) }) }).find(c => c.to === 'cancelled')!
   assert.equal(refunded.credit, 'none')
 })
 
-test('CXL-97 a Late cancel whose credit can’t go back says why; one that spent nothing is never stopped', () => {
-  const blocked = (pkg: StatusFacts['package'], creditsUsed = 1) => options({ status: 'late_cancel', package: pkg, creditsUsed })
-  assert.deepEqual(blocked(null).blocked, [{ to: 'cancelled', reason: 'no_package', at: null }])
-  assert.deepEqual(blocked({ voided: true, expiresAt: at(DAY) }).blocked, [{ to: 'cancelled', reason: 'package_refunded', at: null }])
-  assert.deepEqual(blocked({ voided: false, expiresAt: at(0) }).blocked, [{ to: 'cancelled', reason: 'package_ended', at: at(0) }])
-  assert.deepEqual(blocked({ voided: false, expiresAt: null }).choices.map(c => c.credit), ['returned'], 'a package not started yet')
-  assert.deepEqual(blocked(null, 0).choices.map(c => c.credit), ['none'])
-  assert.deepEqual(blocked({ voided: false, expiresAt: at(0) }, 0).choices.map(c => c.credit), ['none'], 'an Unlimited Plan since ended')
+test('CXL-97 a Late cancel whose credit can’t go back becomes Cancelled all the same, and says why nothing comes back', () => {
+  const cancels = (held: StatusFacts['package'], creditsUsed = 1) => {
+    const c = options({ status: 'late_cancel', package: held, creditsUsed }).find(o => o.to === 'cancelled')!
+    return [c.credit, c.noCredit, c.packageEnded]
+  }
+  assert.deepEqual(cancels(null), ['none', 'no_package', false])
+  assert.deepEqual(cancels(pkg({ voided: true })), ['none', 'package_refunded', false])
+  assert.deepEqual(cancels(pkg({ expiresAt: at(0) })), ['returned', null, true], 'it goes back, and can’t be used')
+  assert.deepEqual(cancels(pkg({ expiresAt: null })), ['returned', null, false], 'a package not started yet')
+  assert.deepEqual(cancels(null, 0), ['none', null, false])
+  assert.deepEqual(cancels(pkg({ expiresAt: at(0), remaining: null }), 0), ['none', null, false], 'an Unlimited Plan since ended')
+})
+
+test('CXL-105 what a booking brought back spends: a class of two credits all or nothing, a price it was let off before, never one it still holds', () => {
+  const back = (over: Partial<StatusFacts>) => {
+    const c = options({ status: 'cancelled', creditReturned: true, ...over }).find(o => o.to === 'booked')!
+    return [c.credit, c.credits, c.noCredit, c.startsPackage]
+  }
+  assert.deepEqual(back({ creditsUsed: 2, package: pkg({ remaining: 2 }) }), ['taken', 2, null, false])
+  assert.deepEqual(back({ creditsUsed: 2, package: pkg({ remaining: 1 }) }), ['none', 0, 'package_empty', false])
+  // Brought back once with the package empty, so it spends nothing; cancelled, and the package is topped up.
+  assert.deepEqual(back({ creditsUsed: 0, creditsBefore: 1, creditReturned: false }), ['taken', 1, null, false])
+  assert.deepEqual(back({ creditsUsed: 0, creditsBefore: 1, package: pkg({ remaining: 0 }) }), ['none', 0, 'package_empty', false])
+  // Its cancel returned nothing, though the package was there to take it.
+  assert.deepEqual(back({ creditReturned: false }), ['kept', 1, null, false])
+  // Staff had set the package back to not started.
+  assert.deepEqual(back({ package: pkg({ expiresAt: null }) }), ['taken', 1, null, true])
+  assert.deepEqual(back({ creditsUsed: 0, package: pkg({ expiresAt: null, remaining: null }) }), ['none', 0, null, true])
+})
+
+test('CXL-106 a place is taken only on the way back, and says when the class is full or the member is on it already', () => {
+  const other = { id: 'b2', code: 'RT-000002', status: 'attended' } as const
+  for (const status of ['late_cancel', 'cancelled'] as const) {
+    for (const c of options({ status, classFull: true, otherBooking: other })) {
+      const live = LIVE.includes(c.to)
+      assert.deepEqual([c.takesPlace, c.full, c.other], [live, live, live ? other : null], `${status} to ${c.to}`)
+    }
+  }
+  assert.ok(options({ classFull: true }).every(c => !c.takesPlace && !c.full))
+})
+
+test('CHK-109 a portal tab from before is sent only the choices it has words for, and is not told to ask before Attended', () => {
+  const older = (over: Partial<StatusFacts>, now?: Date) =>
+    choicesForOlderPortal(over.status ?? 'booked', options(over, now)).map(c => [c.to, c.confirm])
+  assert.deepEqual(older({}, at(-MINUTE)), [
+    ['attended', false],
+    ['no_show', true],
+    ['late_cancel', true],
+    ['cancelled', true],
+  ])
+  assert.deepEqual(older({ status: 'late_cancel' }), [['cancelled', true]])
+  assert.deepEqual(older({ status: 'late_cancel', package: null }), [], 'it would say no credit was spent')
+  assert.deepEqual(older({ status: 'cancelled' }), [])
 })
 
 const nothing: StatusEvidence = { checkIn: null, cancellation: null, noShow: null, imported: false, startsAt }

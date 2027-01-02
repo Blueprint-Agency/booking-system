@@ -5,7 +5,7 @@
  * desk wants every kind — class, private session, workshop — and wants a late
  * cancel or a no-show on the record, because those are the conversations it has.
  *
- *   - upcoming:  still booked, starting from now, soonest first.
+ *   - upcoming:  starting from now and not cancelled, soonest first.
  *   - past:      held — started before now and not cancelled (attended, no-show,
  *                or never ticked) — most recent first, capped.
  *   - cancelled: cancelled, whatever its start time, from the moment it is
@@ -298,7 +298,7 @@ async function readBookings(
 ): Promise<{ row: MemberBookingRow; raw: Raw }[]> {
   const when = sql.raw('coalesce(c.starts_at, ps.starts_at, wd.starts_at)')
   const scopeCond = {
-    upcoming: sql`b.state = 'confirmed' and ${when} >= now()`,
+    upcoming: sql`b.state <> 'cancelled' and ${when} >= now()`,
     past: sql`${when} < now() and b.state <> 'cancelled'`,
     cancelled: sql`b.state = 'cancelled'`,
   }[scope]

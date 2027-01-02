@@ -39,7 +39,6 @@ import {
   type StaffCancelSource,
   type StaffCredit,
 } from './refund-outcome'
-import { creditReturnRefusal } from './status'
 import { byCancelSource, byStaff, recordStatusChange } from './status-history'
 import { lockMemberAndEvaluateCancellation, staffCancelInTime } from '../policy/evaluate-cancellation'
 import { lockPromotionHead, promoteFromWaitlist, sendPromotionEmails, type Promotion } from '../waitlist/promote'
@@ -426,22 +425,6 @@ export async function cancelBookingInTx(
   return { result: { refundOutcome, refundFired, ...(packageEnded ? { packageEnded } : {}) }, promotions, forfeit }
 }
 
-const NOT_RETURNABLE = {
-  no_package: {
-    code: 'credit_not_returnable',
-    message: 'This booking has no package recorded, so there is nowhere to return the credit. It stays a late cancel.',
-  },
-  package_refunded: {
-    code: 'package_voided',
-    message: "The package that paid was refunded, so the credit can't be returned. It stays a late cancel.",
-  },
-  package_ended: {
-    code: 'package_expired',
-    message:
-      "The package that paid has ended, so the credit couldn't be used. Extend the package first, then return it. It stays a late cancel.",
-  },
-} as const
-
 /**
  * Staff return the credit a Late cancel kept, in the caller's transaction with
  * the booking held and read as a Late cancel: it is a Cancelled booking from
@@ -450,10 +433,9 @@ const NOT_RETURNABLE = {
  * stay as they were.
  *
  * The credit goes back through the ledger, once: the booking is held, so a
- * second staff member finds it Cancelled already. One that can't go back is
- * refused with the reason (`creditReturnRefusal`), judged once the ledger holds
- * the package, so a Refund at the same moment is seen. A booking that spent
- * nothing has nothing to return, and only its status changes.
+ * second staff member finds it Cancelled already. It goes to a package already
+ * over too, as any staff cancel's does. With nothing spent, no package recorded
+ * or one a Refund **Voided**, nothing goes back and only the status changes.
  */
 export async function returnLateCancelCredit(
   tx: Tx,
@@ -461,14 +443,9 @@ export async function returnLateCancelCredit(
   bk: { id: string; clientId: string; clientPackageId: string | null; creditsUsed: number },
   actorStaffId: string,
 ): Promise<void> {
-  const refuse = (reason: keyof typeof NOT_RETURNABLE): never => {
-    const { code, message } = NOT_RETURNABLE[reason]
-    throw new ConflictError(code, { message })
-  }
-  const returns = bk.creditsUsed > 0
   await recordStatusChange(tx, tenantId, [bk.id], 'cancelled', byStaff(actorStaffId))
-  if (returns) {
-    if (!bk.clientPackageId) return refuse('no_package')
+  let returned = false
+  if (bk.creditsUsed > 0 && bk.clientPackageId) {
     const { landed } = await refundCredits(tx, {
       tenantId,
       clientId: bk.clientId,
@@ -480,25 +457,15 @@ export async function returnLateCancelCredit(
       actor: 'staff',
       actedByStaffId: actorStaffId,
     })
-    const [pkg] = await tx
-      .select({ expiresAt: clientPackages.expiresAt })
-      .from(clientPackages)
-      .where(and(eq(clientPackages.tenantId, tenantId), eq(clientPackages.id, bk.clientPackageId)))
-      .limit(1)
-    const refusal = creditReturnRefusal(
-      { creditsUsed: bk.creditsUsed, package: { voided: !landed, expiresAt: pkg?.expiresAt ?? null } },
-      clockNow(),
-    )
-    // Thrown after the ledger wrote: the caller's transaction takes it all back.
-    if (refusal) return refuse(refusal.reason)
+    returned = landed
   }
   await tx
     .update(cancellations)
-    .set({ lateCancel: false, refundFired: returns })
+    .set({ lateCancel: false, refundFired: returned })
     .where(and(eq(cancellations.tenantId, tenantId), eq(cancellations.bookingId, bk.id)))
   await tx
     .update(bookings)
-    .set({ refundOutcome: returns ? 'credit_returned' : 'n_a' })
+    .set({ refundOutcome: returned ? 'credit_returned' : 'n_a' })
     .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bk.id)))
 }
 

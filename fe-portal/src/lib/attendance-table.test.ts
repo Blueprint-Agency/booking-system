@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, type Api } from "./api";
 import {
+  askAgain,
   blockedDetail,
   changeRefusal,
   changeStatus,
@@ -97,7 +98,93 @@ test("CHK-80 the menu lists the status it is now among the choices, and is empty
   assert.deepEqual(menu(row("Ada", "cancelled")), []);
 });
 
-test("CHK-81 what can't be chosen yet says why", () => {
+const broughtBack = (to: BookingStatus, over: Partial<StatusChoice> = {}) => choice(to, { credit: "taken", takes_place: true, ...over });
+
+test("CHK-108 the menu lists all five from a cancelled booking, each with what it does to the credit, and never one that can't be chosen", () => {
+  const options = [broughtBack("booked"), broughtBack("attended"), broughtBack("no_show"), choice("late_cancel", { credit: "taken" })];
+  // An older portal's choices beside them are not read.
+  const menu = statusMenuOptions(row("Ada", "cancelled", { options, choices: [] }), "credit", ZONE);
+  assert.deepEqual(menu.map((o) => [o.label, o.detail]), [
+    ["Booked", "Credit taken again"],
+    ["Attended", "Credit taken again"],
+    ["No-show", "Credit taken again"],
+    ["Late cancel", "Credit taken again"],
+    ["Cancelled", undefined],
+  ]);
+  assert.ok(menu.every((o) => !o.disabled));
+  const detail = (over: Partial<StatusChoice>, to: BookingStatus = "booked") => choiceDetail(broughtBack(to, over), "credit");
+  assert.equal(detail({ credits: 2 }), "2 credits taken again");
+  assert.equal(detail({ credit: "kept" }), "Credit used");
+  assert.equal(detail({ credit: "none", credits: 0 }), "No credit spent");
+  assert.equal(detail({ credit: "none", credits: 0, no_credit: "package_ended" }), "No credit taken: the package has ended");
+  assert.equal(detail({ credit: "none", credits: 0, no_credit: "package_empty" }), "No credit taken: the package doesn't have enough credits left");
+  assert.equal(detail({ credit: "none", no_credit: "package_refunded", takes_place: false }, "cancelled"), "No credit returned: the package was refunded");
+  assert.equal(detail({ other_booking: { booking_id: "b2", code: "RT-2", status: "booked" } }), "Already on this class");
+});
+
+test("CXL-118 the question before a booking is brought back: who cancelled it, the place, the credit or why none is taken", () => {
+  const pkg = { name: "20 Group Classes" } as AttendanceRow["package"];
+  const ask = (c: StatusChoice, by: "member" | "staff" | "automatic" = "staff", role: "admin" | "instructor" = "admin", status: BookingStatus = "cancelled") =>
+    confirmCopy({ name: "Ada", status, package: pkg, cancellation: { cancelled_by: by } }, c, "credit", role);
+
+  assert.deepEqual(ask(broughtBack("booked")), {
+    title: "Put Ada back on this class?",
+    body: "They take a place on the class again. 1 credit is taken from 20 Group Classes again.",
+    keep: "Not now",
+    confirm: "Put back",
+  });
+  assert.match(ask(broughtBack("attended"), "member").body, /^They cancelled it themselves\. They take a place/);
+  assert.match(ask(broughtBack("attended"), "automatic").body, /^It was cancelled automatically\. /);
+  assert.match(ask(broughtBack("no_show", { credits: 2, early: true })).body, /hasn't started yet\. .*2 credits are taken from 20 Group Classes again\.$/);
+  assert.match(ask(broughtBack("booked", { credit: "kept" }), "staff", "admin", "late_cancel").body, /The credit from 20 Group Classes stays used\.$/);
+  const without = (no_credit: StatusChoice["no_credit"]) => ask(broughtBack("booked", { credit: "none", credits: 0, no_credit })).body;
+  assert.match(without("package_ended"), /No credit will be taken: 20 Group Classes has ended\.$/);
+  assert.match(without("package_empty"), /No credit will be taken: 20 Group Classes doesn't have enough credits left\.$/);
+  assert.match(without("package_refunded"), /20 Group Classes was refunded\.$/);
+  assert.match(without("no_package"), /no package is recorded\.$/);
+  assert.match(without("package_on_hold"), /is being refunded, or its payment is disputed\.$/);
+  assert.match(without(null), /No credit was spent, so none is taken\.$/);
+  assert.match(ask(broughtBack("booked", { starts_package: true })).body, /This starts 20 Group Classes, which hasn't started yet\.$/);
+
+  const late = ask(choice("late_cancel", { credit: "taken" }));
+  assert.equal(late.title, "Mark Ada as a late cancel?");
+  assert.equal(late.body, "1 credit is taken from 20 Group Classes again. It stays used. No place is taken.");
+
+  // A full class: an Admin is told and may go on, an Instructor is sent to one.
+  const full = broughtBack("booked", { full: true });
+  assert.match(ask(full).body, /^The class is full, so this goes over its places\. Nobody on the waitlist is moved\. /);
+  assert.equal(ask(full).confirm, "Put back");
+  assert.match(ask(full, "staff", "instructor").body, /Ask an admin/);
+  assert.equal(ask(full, "staff", "instructor").confirm, null);
+
+  // Booked again since: pointed at, and never a second.
+  const twice = ask(broughtBack("booked", { full: true, other_booking: { booking_id: "b2", code: "RT-2", status: "attended" } }));
+  assert.equal(twice.title, "Ada is already on this class");
+  assert.match(twice.body, /RT-2, is marked Attended\./);
+  assert.equal(twice.confirm, null);
+});
+
+test("CHK-81 the question before Attended or a No-show on a class still to come says it hasn't started", () => {
+  const ask = (c: StatusChoice, unit: "credit" | "session" = "credit") => confirmCopy({ name: "Ada", status: "booked", package: null }, c, unit);
+  assert.deepEqual(ask(choice("attended", { early: true })), {
+    title: "Mark Ada as attended?",
+    body: "This class hasn't started yet. You can change it back.",
+    keep: "Not now",
+    confirm: "Mark as attended",
+  });
+  assert.match(ask(choice("no_show", { early: true }), "session").body, /^This session hasn't started yet\. The session stays used\./);
+  assert.match(ask(choice("no_show")).body, /^They booked and didn't come\./);
+});
+
+test("CXL-118 a refused change is asked again as the class is now, and as it was where it can't be made any more", () => {
+  const pending = { row: row("Ada", "cancelled", { options: [broughtBack("booked")] }), choice: broughtBack("booked") };
+  const filled = row("Ada", "cancelled", { options: [broughtBack("booked", { full: true })] });
+  assert.equal(askAgain(pending, filled).choice.full, true);
+  assert.equal(askAgain(pending, row("Ada", "booked")), pending);
+  assert.equal(askAgain(pending, undefined), pending);
+});
+
+test("CHK-81 what an older backend says can't be chosen yet says why", () => {
   const blocked = (reason: Parameters<typeof blockedDetail>[0]["reason"], at: string | null = null) =>
     blockedDetail({ to: "attended", reason, at }, ZONE, new Date("2026-12-31T04:00:00.000Z"));
   assert.equal(blocked("attendance_not_open", "2026-12-31T05:00:00.000Z"), "Opens at 1:00pm");
@@ -260,11 +347,14 @@ test("CHK-80 a change is sent with what the page showed, to the portal it was ma
     post: async (path: string, body?: unknown) => void calls.push([path, body]),
     get: async (path: string) => void calls.push([path]),
   } as unknown as Api;
-  await changeStatus(api, "admin", { booking_id: "b1", status: "booked" }, "attended");
-  await changeStatus(api, "instructor", { booking_id: "b2", status: "attended" }, "no_show");
+  await changeStatus(api, "admin", { booking_id: "b1", status: "booked" }, choice("attended", { confirm: false }));
+  await changeStatus(api, "instructor", { booking_id: "b2", status: "attended" }, choice("no_show"));
+  await changeStatus(api, "admin", { booking_id: "b3", status: "cancelled" }, broughtBack("booked", { full: true }), { allow_clash: true });
   assert.deepEqual(calls, [
     ["/portal/admin/bookings/b1/status", { from: "booked", to: "attended" }],
-    ["/portal/instructor/bookings/b2/status", { from: "attended", to: "no_show" }],
+    // With what the question said becomes of the credit, and that the class is full.
+    ["/portal/instructor/bookings/b2/status", { from: "attended", to: "no_show", credit: "kept" }],
+    ["/portal/admin/bookings/b3/status", { from: "cancelled", to: "booked", credit: "taken", overbook: true, allow_clash: true }],
   ]);
 });
 
