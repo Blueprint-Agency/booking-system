@@ -62,7 +62,8 @@ export function BoundInstructorDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Bound instructor — ${packageName}`}
+      title="Change instructor"
+      description={packageName}
       busy={busy}
     >
       <form
@@ -74,7 +75,7 @@ export function BoundInstructorDialog({
         }}
       >
         <div className="space-y-1.5">
-          <Label htmlFor="bound-instructor">Bind to</Label>
+          <Label htmlFor="bound-instructor">Instructor</Label>
           <SelectMenu
             id="bound-instructor"
             required
@@ -89,7 +90,7 @@ export function BoundInstructorDialog({
                   : "Select an instructor"
             }
             options={[
-              ...(currentInstructor ? [{ value: NONE, label: "No instructor — open to anyone" }] : []),
+              ...(currentInstructor ? [{ value: NONE, label: "Any instructor" }] : []),
               ...namedOptions(choices),
             ]}
           />

@@ -167,7 +167,8 @@ export function AddPackageDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Add a sale — ${memberName}`}
+      title="Add a sale"
+      description={memberName}
       busy={busy}
     >
       <form
@@ -239,7 +240,7 @@ export function AddPackageDialog({
 
         {chosen?.instructorBound && (
           <div className="space-y-1.5">
-            <Label htmlFor="add-instructor">Bound instructor</Label>
+            <Label htmlFor="add-instructor">Instructor</Label>
             <SelectMenu
               id="add-instructor"
               required

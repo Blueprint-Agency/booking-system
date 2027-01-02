@@ -45,7 +45,8 @@ export function HomeLocationDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Home studio — ${packageName}`}
+      title="Change home studio"
+      description={packageName}
       busy={busy}
     >
       <form

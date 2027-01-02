@@ -50,7 +50,7 @@ export function EditProfileDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Edit profile — ${current.name}`}
+      title="Edit profile"
       busy={busy}
     >
       <form
