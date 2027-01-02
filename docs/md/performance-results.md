@@ -213,17 +213,20 @@ rounds for the pages, two for the taps):
 
 - Every page waited for its scripts, then for the staff member, and only then asked for its own data.
   The document now sends all three at once, and a followed link sends the next page's reads with the
-  click (`fe-portal/src/lib/early-reads.ts`). Keep `page-reads.ts` beside it in step with the pages;
-  `next dev` warns when it is not. Nothing is kept: each answer is used once, by the page it was asked
-  for, and a write, a sign-out or a change of location drops what is left.
+  click (`fe-portal/src/lib/early-reads.ts`). Keep `page-reads.ts` beside it in step with the pages: a
+  journey opens every page listed there and fails on a read nobody used or one asked twice
+  (`e2e/journeys/early-reads.spec.ts`). Neither it nor the warning in `next dev`, which names an unused
+  read of a first load only, notices a read that could be listed and is not. Nothing is kept: each answer
+  is used once, by the page it was asked for, and a write, a sign-out or a change of location drops what
+  is left. What a click asked for is used for two seconds at most; a page that took longer asks again.
 - The menu fetched each page's loading frame. React holds a frame it has shown for 300 ms, so the page
   waited however soon it was there. The menu now fetches whole pages, once the page in front is done.
 - The bell's counts, the slowest of the shell's reads, went out beside the page's own. They wait for it.
 - Every page read the full list of locations, and Customers the Entities, and did not use them.
 
 **The cost:** on a large screen the menu fetches about 90–170 KB of other pages' scripts after a first
-visit's page is up, once per deploy, and a phone about 30–70 KB. The number of page requests to Vercel
-is unchanged. **Not shown to be faster:** Schedule on a first desktop visit, PT requests on one, typing in
+visit's page is up, once per deploy, and a phone about 30–70 KB; a browser set to save data fetches none.
+The number of page requests to Vercel is unchanged. **Not shown to be faster:** Schedule on a first desktop visit, PT requests on one, typing in
 a search and Back. Next week may be some 10 ms slower; it makes the same one request. CPU profiles show no hot spot: React, the browser and the network share
 the time.
 

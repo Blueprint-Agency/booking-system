@@ -14,13 +14,15 @@
  * **Nothing is cached.** An answer is asked for because this page is opening,
  * is handed out once, only to the page it was asked for and only to a caller
  * sending the same session token. A write, a change of location, a sign-in or
- * sign-out and the next page all drop what is left. So a read listed in
- * `page-reads.ts` that its page stops making costs a wasted request, and one
- * missing there is only later; neither is ever wrong. fe-client has its own
- * copy of the idea (the apps share no code).
+ * sign-out and the next page all drop what is left. What a click asked for may be
+ * at most two seconds old when its page uses it; the page itself would have asked
+ * that much later. A read listed in `page-reads.ts` that its page stops making
+ * costs a wasted request, and one missing there is only later. fe-client has its
+ * own copy of the idea (the apps share no code).
  *
  * No `@/` imports and no others that matter: every page loads this.
  */
+import { maintenanceMessage } from "./maintenance";
 
 /** Where a studio's hostname keeps its session token (`portal-auth.ts`). */
 export const STAFF_TOKEN_KEY = "rt.staff.session";
@@ -34,8 +36,16 @@ export const STORAGE_KEY_SEVERAL = "rt.severalLocations";
 /** Where the tab keeps whether an instructor is on My schedule or the Full studio schedule. */
 export const SCHEDULE_SCOPE_KEY = "instructor-schedule-scope";
 
-/** An answer older than this is dropped, and the read sent again. */
-const MAX_AGE_MS = 15_000;
+/** How long an early read waits for the backend: as long as the page's own would (`DEFAULT_API_TIMEOUT_MS`, `api-request.ts`). */
+const DEADLINE_MS = 15_000;
+/** How long after the document sent a read the page may still use it: a slow phone's scripts take that long. */
+const OPENED_FOR_MS = 15_000;
+/**
+ * The same for a read sent by a click. Short, because the page's code is most
+ * often here already; where it is not, staff are still on the page before while
+ * somebody else may change what was read. Past this, the page asks for itself.
+ */
+const FOLLOWED_FOR_MS = 2_000;
 
 /**
  * A path and query under the API's base, as the page's own call spells it.
@@ -48,7 +58,8 @@ export type EarlyUrl = string | [storedUnder: string, phone: string, wide: strin
 
 interface EarlyRead {
   auth: string;
-  at: number;
+  /** When it is too old to use. */
+  until: number;
   /** The path of the page that will ask, or null for a read any page makes. */
   page: string | null;
   response: Promise<Response>;
@@ -57,7 +68,8 @@ interface EarlyRead {
 interface EarlyReads {
   /** By the whole URL. */
   reads: Record<string, EarlyRead | undefined>;
-  send(shell: EarlyUrl[], page: EarlyUrl[], path: string): void;
+  /** `useFor`: how many milliseconds the answers may be used for. */
+  send(shell: EarlyUrl[], page: EarlyUrl[], path: string, useFor: number): void;
 }
 
 declare global {
@@ -101,12 +113,12 @@ if(u.indexOf("/portal/instructor/schedule?")===0&&kept("sessionStorage",${json(S
 if(u.indexOf("{several}")>=0){var n=kept("localStorage",${json(STORAGE_KEY_SEVERAL)});if(!n)return null;if(n==="0")return u.split("?")[0]}
 if(u.indexOf("{")>=0){var l=kept("localStorage",${json(STORAGE_KEY_LOC)});if(!l)return null;u=u.replace(/\\{\\w+\\}/,encodeURIComponent(l))}
 return u}
-function send(shell,page,path){var t=kept("localStorage",${json(STAFF_TOKEN_KEY)}),r=E.reads={};if(!t)return;
+function send(shell,page,path,useFor){var t=kept("localStorage",${json(STAFF_TOKEN_KEY)}),r=E.reads={};if(!t)return;
 function one(u,p){u=fill(u);if(u===null)return;u=${json(apiBaseUrl)}+u;if(r[u])return;
-var f=fetch(u,{headers:{Accept:"application/json",Authorization:"Bearer "+t,"X-Tenant-Slug":${json(slug)}},credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(${MAX_AGE_MS})}).then(function(s){return s.arrayBuffer().then(function(d){return new Response(d.byteLength?d:null,{status:s.status,statusText:s.statusText,headers:s.headers})})});
-f.catch(function(){});r[u]={auth:"Bearer "+t,at:Date.now(),page:p,response:f}}
+var f=fetch(u,{headers:{Accept:"application/json",Authorization:"Bearer "+t,"X-Tenant-Slug":${json(slug)}},credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(${DEADLINE_MS})}).then(function(s){return s.arrayBuffer().then(function(d){return new Response(d.byteLength?d:null,{status:s.status,statusText:s.statusText,headers:s.headers})})});
+f.catch(function(){});r[u]={auth:"Bearer "+t,until:Date.now()+useFor,page:p,response:f}}
 shell.forEach(function(u){one(u,null)});page.forEach(function(u){one(u,path)})}
-if(!window.__appStarted)send(${json(shell)},${json(page)},location.pathname)${warnUnread ? WARN_UNREAD : ""}}catch(e){}})()`;
+if(!window.__appStarted)send(${json(shell)},${json(page)},location.pathname,${OPENED_FOR_MS})${warnUnread ? WARN_UNREAD : ""}}catch(e){}})()`;
 }
 
 /** The app is running, and asks for itself: a script that only now gets its turn has nothing to send. */
@@ -125,7 +137,7 @@ let writing = 0;
  */
 export function sendEarlyReads(page: EarlyUrl[], path: string): void {
   if (typeof window === "undefined" || writing > 0) return;
-  window.__earlyReads?.send([], page, path);
+  window.__earlyReads?.send([], page, path, FOLLOWED_FOR_MS);
 }
 
 /**
@@ -140,10 +152,12 @@ export function dropEarlyReads(): void {
  * `fetch` for the API clients: the early answer where there is one, a request
  * of the caller's own otherwise.
  *
- *  - Any HTTP answer, whatever its status, is the answer. An early read that
- *    got none (the connection dropped, or it ran into its deadline) is no
- *    answer at all: the caller's request is sent then, with the whole of
- *    `timeoutMs` ahead of it.
+ *  - Only an answer that worked is handed on, or one that says something of the
+ *    session or the whole platform (`speaksForAll`). For any other refusal, and
+ *    for a connection that dropped, the caller's own request is sent: what
+ *    failed a moment ago must not be drawn over what works now.
+ *  - An early read that ran into its deadline is the caller's own timeout. To
+ *    ask again would keep staff waiting twice as long to be told.
  *  - The caller's `signal` ends the wait, whichever of the two it is for.
  *  - A write drops the early answers left, as it is sent and as it answers:
  *    they are from before it.
@@ -165,16 +179,26 @@ export async function fetchFromApi(url: string, init: RequestInit = {}, timeoutM
   const early = takeEarlyRead(url, init);
   if (!early) return send();
   signal?.throwIfAborted();
+  let answer: Response;
   try {
-    if (!signal) return await early;
-    return await new Promise<Response>((resolve, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      early.then(resolve, reject);
-    });
-  } catch {
+    answer = await (signal
+      ? new Promise<Response>((resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          early.then(resolve, reject);
+        })
+      : early);
+  } catch (err) {
     signal?.throwIfAborted();
+    if (err instanceof Error && err.name === "TimeoutError") throw err;
     return send();
   }
+  return answer.ok || (await speaksForAll(answer)) ? answer : send();
+}
+
+/** The session is over, or the platform is in maintenance: true of every read, and not worth asking twice. */
+async function speaksForAll(answer: Response): Promise<boolean> {
+  if (answer.status === 401) return true;
+  return answer.status === 503 && maintenanceMessage(503, await answer.clone().json().catch(() => null)) !== null;
 }
 
 /** The answer already on its way for this exact read, once; null when there is none. */
@@ -184,7 +208,7 @@ export function takeEarlyRead(url: string, init: RequestInit = {}): Promise<Resp
   if (!reads || !read || (init.method ?? "GET").toUpperCase() !== "GET") return null;
   if (read.page !== null && read.page !== window.location.pathname) return null;
   delete reads[url];
-  if (Date.now() - read.at > MAX_AGE_MS) return null;
+  if (Date.now() > read.until) return null;
   if (new Headers(init.headers).get("authorization") !== read.auth) return null;
   return read.response;
 }

@@ -2,7 +2,7 @@
 import { useEffect, useState, type ComponentProps } from "react";
 import NextLink from "next/link";
 import { useBrand } from "@/components/brand/brand-provider";
-import { linkIntent } from "@/lib/link-intent";
+import { linkIntent, savesData } from "@/lib/link-intent";
 import { readPageAhead } from "@/lib/page-reads";
 import { usePageOpened } from "@/lib/use-page-opened";
 
@@ -18,7 +18,9 @@ import { usePageOpened } from "@/lib/use-page-opened";
  * link, a finger held on it or keyboard focus fetches the whole page instead,
  * and opening it then waits for nothing. What is fetched ahead holds no studio
  * data: that is asked for when the link is followed, never before
- * (`lib/page-reads.ts`), so it is as fresh as the page's own read would be.
+ * (`lib/page-reads.ts`). It is then older than the page's own read would be by
+ * the time the page took to come: two seconds at most, or the page asks again.
+ * A browser set to save data fetches no page ahead.
  *
  * `onSight` is for the menus: a handful of links, tapped with no pause first.
  * Theirs are fetched whole as they come on screen, once the page in front has
@@ -52,7 +54,7 @@ export function Link({
   return (
     <NextLink
       {...props}
-      prefetch={wanted || (onSight && opened)}
+      prefetch={(wanted || (onSight && opened)) && !savesData()}
       onMouseEnter={(e) => {
         intent.arrive();
         onMouseEnter?.(e);

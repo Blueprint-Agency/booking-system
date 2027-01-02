@@ -1,8 +1,9 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import type { Api } from "./api";
 import { clearCatalogCache, fetchActiveInstructors } from "./catalog";
-import { pageReads, shellReads } from "./page-reads";
+import { ADDRESSES, pageReads, shellReads } from "./page-reads";
 
 const ZONE = "Asia/Singapore";
 const realNow = Date.now;
@@ -59,6 +60,14 @@ test("what the catalog holds is not asked for again", async () => {
   await fetchActiveInstructors({ get: async () => ({ instructors: [] }) } as unknown as Api);
   const after = pageReads("/admin/schedule/class/abc", ZONE);
   assert.deepEqual(after, before.filter((read) => read !== "/portal/admin/instructors"));
+});
+
+test("the journey that opens the pages opens every one listed here", () => {
+  const journey = readFileSync(new URL("../../../e2e/journeys/early-reads.spec.ts", import.meta.url), "utf8");
+  assert.deepEqual(
+    ADDRESSES.filter((address) => !journey.includes(`'${address}'`)),
+    [],
+  );
 });
 
 test("an unknown page, and one that needs the studio's time zone without it, read nothing", () => {

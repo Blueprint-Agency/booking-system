@@ -133,6 +133,21 @@ test("an answer is never handed to another session, nor after 15 seconds", async
   assert.equal(await ask("/portal/admin/clients/1"), "page's own /portal/admin/clients/1");
 });
 
+test("a read sent by a click is asked again when the page's code took more than two seconds to come", async () => {
+  const window = open("/admin/customers", []);
+  const follow = () => {
+    sendEarlyReads(["/portal/admin/clients/1"], "/admin/customers/1");
+    window.location.pathname = "/admin/customers/1";
+  };
+  follow();
+  Date.now = () => real.now() + 1_900;
+  assert.equal(await ask("/portal/admin/clients/1"), "early /portal/admin/clients/1");
+  Date.now = real.now;
+  follow();
+  Date.now = () => real.now() + 2_100;
+  assert.equal(await ask("/portal/admin/clients/1"), "page's own /portal/admin/clients/1");
+});
+
 test("a sign-out or a change of location (`dropEarlyReads`) forgets every answer left", async () => {
   open("/admin/check-in", ["/portal/admin/check-in"]);
   dropEarlyReads();
@@ -168,16 +183,45 @@ test("following a link drops what the last page left unread", async () => {
   assert.equal(await ask("/portal/admin/clients/1"), "early /portal/admin/clients/1");
 });
 
-test("an early read lost to the network is sent again, and an error status is an answer", async () => {
+/** An early answer to `/x`, however it came out. */
+function held(response: Promise<Response>) {
   const window = open("/admin/receipts", []) as unknown as Window;
-  const hold = (response: Promise<Response>) => {
-    response.catch(() => {});
-    window.__earlyReads!.reads[`${API}/x`] = { auth: "Bearer tok", at: Date.now(), page: null, response };
-  };
-  hold(Promise.reject(new TypeError("Load failed")));
+  response.catch(() => {});
+  window.__earlyReads!.reads[`${API}/x`] = { auth: "Bearer tok", until: Date.now() + 1_000, page: null, response };
+}
+
+test("an early read lost to the network is sent again", async () => {
+  held(Promise.reject(new TypeError("Load failed")));
   assert.equal(await ask("/x"), "page's own /x");
-  hold(Promise.resolve(new Response("no", { status: 403 })));
-  assert.equal((await fetchFromApi(`${API}/x`, auth)).status, 403);
+});
+
+test("an early read the backend never answered is the page's own timeout: it is not sent again for another wait", async () => {
+  held(Promise.reject(new DOMException("The operation timed out.", "TimeoutError")));
+  let again = 0;
+  globalThis.fetch = (async () => {
+    again += 1;
+    return new Response();
+  }) as typeof fetch;
+  await assert.rejects(ask("/x"), { name: "TimeoutError" });
+  assert.equal(again, 0);
+});
+
+test("an early answer that failed is not the page's: it asks for itself", async () => {
+  for (const status of [500, 429, 404, 403]) {
+    held(Promise.resolve(new Response("early refusal", { status })));
+    assert.equal(await ask("/x"), "page's own /x", String(status));
+  }
+  held(Promise.resolve(Response.json({ error: "internal_error" }, { status: 503 })));
+  assert.equal(await ask("/x"), "page's own /x", "a 503 that is not maintenance");
+});
+
+test("a session ended and maintenance are answers, and are acted on at once", async () => {
+  held(Promise.resolve(Response.json({ error: "unauthorized" }, { status: 401 })));
+  assert.equal((await fetchFromApi(`${API}/x`, auth)).status, 401);
+  held(Promise.resolve(Response.json({ error: "maintenance", message: "Back at nine" }, { status: 503 })));
+  const maintenance = await fetchFromApi(`${API}/x`, auth);
+  assert.equal(maintenance.status, 503);
+  assert.deepEqual(await maintenance.json(), { error: "maintenance", message: "Back at nine" });
 });
 
 test("without the script (the super portal, or a browser that refused it) every read is the page's own", async () => {

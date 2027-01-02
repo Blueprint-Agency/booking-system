@@ -1,8 +1,10 @@
 /**
  * What each page reads as it opens, for `early-reads.ts` to send ahead of it.
  *
- * Keep it in step with the pages: `next dev` names in the console any read sent
- * here that the page did not make. Only what a page reads straight away, and
+ * Keep it in step with the pages. The journey `e2e/journeys/early-reads.spec.ts`
+ * opens every one of them and fails on a read nobody used or one asked twice;
+ * `next dev` names an unused one in the console, on a page's first load only. What
+ * a page reads and is not listed here goes unnoticed by both: it is only later. Only what a page reads straight away, and
  * always, belongs here. What it reads after another answer, on a tab or in a
  * dialog does not, nor anything when the address asks for something else (a
  * search, a filter, another day): then the page asks for itself.
@@ -23,6 +25,13 @@ const ME = "/portal/auth/me";
 const ADMIN = "/portal/admin";
 const OWN = "/portal/instructor";
 const ID = "([^/]+)";
+const WORKSHOP = [
+  `${ADMIN}/workshops/$1`,
+  `${ADMIN}/workshops/$1/attendees`,
+  `${ADMIN}/locations`,
+  `${ADMIN}/instructors`,
+  `${ADMIN}/rooms`,
+];
 
 /** The pages that open the same whatever the address adds. `$1` is the address's own id. */
 const PAGES: [address: string, reads: string[]][] = [
@@ -59,10 +68,8 @@ const PAGES: [address: string, reads: string[]][] = [
     [`${ADMIN}/class-types`, `${ADMIN}/instructors`, `${ADMIN}/rooms`, `${ADMIN}/class-packages`, `${ADMIN}/feature-flags`],
   ],
   ["/admin/schedule/new/workshop", [`${ADMIN}/locations`, `${ADMIN}/instructors`, `${ADMIN}/rooms`]],
-  [
-    `/admin/(?:schedule/workshop|workshops)/${ID}/edit`,
-    [`${ADMIN}/workshops/$1`, `${ADMIN}/workshops/$1/attendees`, `${ADMIN}/locations`, `${ADMIN}/instructors`, `${ADMIN}/rooms`],
-  ],
+  [`/admin/schedule/workshop/${ID}/edit`, WORKSHOP],
+  [`/admin/workshops/${ID}/edit`, WORKSHOP],
   ["/instructor/pt-requests", [`${OWN}/pt-requests`]],
   ["/instructor/leave", ["/portal/leave"]],
   ["/instructor/profile", [`${OWN}/profile`]],
@@ -95,6 +102,16 @@ const TIMETABLES: Record<string, { storedUnder: string; beside: string; read: (w
     read: (window) => `${OWN}/schedule?${window}`,
   },
 };
+
+const PAYROLL = "/instructor/payroll";
+
+/** Every address with reads here, for the journey that opens each of them (`e2e/journeys/early-reads.spec.ts`). */
+export const ADDRESSES: string[] = [
+  ...Object.keys(TIMETABLES),
+  ...Object.keys(LISTS),
+  PAYROLL,
+  ...PAGES.map(([address]) => address.replace(ID, ":id")),
+];
 
 const query = (from: string | undefined, to: string | undefined) =>
   new URLSearchParams({ ...(from && { from }), ...(to && { to }) }).toString();
@@ -140,7 +157,7 @@ export function pageReads(
 
   if (LISTS[path]) return search ? [] : [LISTS[path]];
 
-  if (path === "/instructor/payroll" && timezone) {
+  if (path === PAYROLL && timezone) {
     const { from, to } = rangeToParams(timezone, presetRange(timezone, "month"));
     return [`${OWN}/payroll?${query(from, to)}`];
   }
