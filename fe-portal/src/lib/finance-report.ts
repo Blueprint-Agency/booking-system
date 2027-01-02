@@ -143,6 +143,29 @@ export function unsetCount(summary: number | undefined, filter: ReportFilter, li
   return filter.show === NEEDS_AMOUNT && narrowedBy(filter) === 1 && listed !== undefined ? listed : null;
 }
 
+/** What the page was showing when it last settled which figures to read. */
+export interface Showing {
+  /** What the figures are of: the period and the Entity. Another is another object. */
+  of: unknown;
+  tab: FinanceTab;
+  filter: ReportFilter;
+  /** How many entries were added here. */
+  added: number;
+}
+
+/**
+ * Whether the period's figures are read for what is shown now: anew for another
+ * period, and behind those on screen once for an entry added, whichever tab is
+ * shown by then, and for each time Report reads its list for another filter or a
+ * return to it. A sort or a page turn does not read them again.
+ */
+export function figuresRead(was: Showing | null, now: Showing): "anew" | "behind" | null {
+  if (!was || was.of !== now.of) return "anew";
+  if (was.added !== now.added) return "behind";
+  if (now.tab !== "report") return null;
+  return was.tab !== "report" || was.filter !== now.filter ? "behind" : null;
+}
+
 const THROUGH: readonly PaidThrough[] = ["in_app", "outside", "stripe", "not_stripe", "not_recorded"];
 
 /** The filter as the backend takes it. */

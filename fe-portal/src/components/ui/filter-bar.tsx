@@ -52,11 +52,14 @@ export function FilterBar({
   );
 }
 
-/** Under a `FilterBar`: what is listed, as facts side by side, and Clear filters while anything narrows it. */
-export function ListCount({ children, onClear }: { children?: ReactNode; onClear?: () => void }) {
+/**
+ * Under a `FilterBar`: what is listed, as facts side by side, and Clear filters
+ * while anything narrows it. `busy` dims the facts while they are of the list before.
+ */
+export function ListCount({ children, onClear, busy = false }: { children?: ReactNode; onClear?: () => void; busy?: boolean }) {
   return (
     <div className="flex min-h-7 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted max-md:-my-1 md:min-h-9">
-      <p role="status" className="flex flex-wrap gap-x-5 gap-y-1">
+      <p role="status" aria-busy={busy} className={cn("flex flex-wrap gap-x-5 gap-y-1 transition-opacity", busy && "opacity-60")}>
         {children}
       </p>
       {onClear && (

@@ -65,7 +65,7 @@ export function ManualEntryDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title="Add extra pay or deduction"
+      title="Adjust instructor pay"
       busy={saving}
     >
       <form className="space-y-4" onSubmit={handleSubmit}>

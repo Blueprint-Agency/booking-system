@@ -4,7 +4,7 @@
  * computed (be/src/services/finance/totals.ts).
  */
 import type { DateRange } from "./date-range";
-import { FINANCE_TYPE_LABEL, type FinanceRow } from "./finance";
+import { FINANCE_TYPE_LABEL, type FinanceOverview, type FinanceRow } from "./finance";
 import { formatPlainDay, formatSgd, formatTime } from "./formatters";
 import { localDay } from "./local-day";
 import { sellerName } from "./processed-by";
@@ -16,6 +16,14 @@ export const rowKey = (r: Pick<FinanceRow, "kind" | "id" | "instructor_id">) =>
 
 /** Money with a real minus sign, as a statement prints it. */
 export const signedSgd = (amount: number) => `${amount < 0 ? "−" : ""}${formatSgd(Math.abs(amount), { cents: true })}`;
+
+type PayAndProfit = Pick<FinanceOverview, "instructor_pay_sgd" | "profit_sgd">;
+
+/** What a screen reader is told once a change of pay has moved the figures; nothing where it moved neither. */
+export function figuresMoved(was: PayAndProfit | null, now: PayAndProfit): string {
+  if (!was || (was.instructor_pay_sgd === now.instructor_pay_sgd && was.profit_sgd === now.profit_sgd)) return "";
+  return `Instructor pay ${signedSgd(now.instructor_pay_sgd)}, Profit ${signedSgd(now.profit_sgd)}`;
+}
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
