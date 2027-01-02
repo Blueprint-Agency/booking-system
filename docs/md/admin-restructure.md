@@ -628,7 +628,7 @@ The client reflects status back on `/account/corporate` (`fe-client-features.md`
 
 ## 10. Session Detail Pages
 
-Every scheduled item (class, workshop, PT) is clickable on the Schedule timetable. A class, PT or corporate session opens its own dedicated detail page; a workshop opens straight in its editor (§7c), with who is coming listed above the form: **Attendees (N)**, N being the places held, and each person's name (linked to the customer), ticket type and Paid / Free / Unpaid / Refunded. Unpaid is a sale part paid, or a PayNow transfer not yet confirmed: it holds no place until it is paid. There is no check-in and no amount on it. An Instructor who teaches the workshop, leading or supporting, opens the same list from their own schedule on a read-only page (`/instructor/schedule/workshop/:id`).
+Every scheduled item (class, workshop, PT) is clickable on the Schedule timetable. A class, PT or corporate session opens its own dedicated detail page; a workshop opens straight in its editor (§7c), with who is coming listed above the form: **Attendees (N)**, N being the places held, and each person's name (linked to the customer), ticket type and Paid / Free / Unpaid / Refunded. Unpaid is a sale part paid, or a PayNow transfer not yet confirmed: it holds no place until it is paid. There is no check-in and no amount on it. Ten people show at a time, with 25 and 50 to choose. An Instructor who teaches the workshop, leading or supporting, opens the same list from their own schedule on a read-only page (`/instructor/schedule/workshop/:id`).
 
 **Common shape (all three types):**
 - Header: title, type badge (Class / Workshop / PT), date/time, location, instructor(s)
