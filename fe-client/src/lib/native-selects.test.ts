@@ -40,3 +40,14 @@ test("ACC-70 a phone field draws its country picker too: the library's own is a 
     [],
   );
 });
+
+// Seen on iPhones: the list opened 10px tall, no option showing. Chromium draws
+// it right either way, so no browser journey would catch it coming back.
+test("ACC-70 a popover sets its own height: Safari squashes what is in one left at fit-content", () => {
+  const popovers = sources.filter((s) => /\bpopover=/.test(s.text));
+  assert.ok(popovers.length > 0, "the popovers were found");
+  assert.deepEqual(
+    popovers.filter((s) => !/"fixed inset-auto [^"]*\bh-auto\b/.test(s.text)).map((s) => s.path),
+    [],
+  );
+});
