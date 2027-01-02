@@ -291,13 +291,9 @@ test('ATN-150 a bell link to a purchase, followed while its customer is already 
   await expect(page.getByRole('tab', { name: /^Bookings/ })).toHaveAttribute('aria-selected', 'true')
 })
 
-test('PKG-139 a booking window typed and not yet saved is still there after a private session package is saved', async ({ page }) => {
+test('PKG-139 Private sessions is its packages alone: one is saved there, and the PT booking window is on Global policy', async ({ page }) => {
   const { catalogue } = studio()
   await page.goto(portal('/admin/private-sessions'))
-  const most = page.getByLabel('Book in advance, at most (days)')
-  await expect(most).toBeEnabled()
-  const typed = String(Number(await most.inputValue()) + 9)
-  await most.fill(typed)
 
   await page.getByRole('button', { name: `Edit ${catalogue.ptPackageName}`, exact: true }).click()
   const form = page.getByRole('dialog')
@@ -307,8 +303,46 @@ test('PKG-139 a booking window typed and not yet saved is still there after a pr
   await expect(form).toBeHidden()
   await expect(page.getByText('Package saved.')).toBeVisible()
 
-  await expect(most).toHaveValue(typed)
-  await expect(page.getByRole('button', { name: 'Save booking window' })).toBeEnabled()
+  await expect(page.getByText(/booking window/i)).toHaveCount(0)
+  await page.goto(portal('/admin/policy'))
+  await expect(page.getByText('PT booking window')).toBeVisible()
+})
+
+test('STF-70 an instructor’s permissions are changed in a pop-up, where nothing is saved until Save', async ({ page }) => {
+  const { staff } = studio()
+  await page.goto(portal('/admin/staff'))
+  await page.getByRole('tab', { name: /^Instructors/ }).click()
+  await page.getByRole('button', { name: `Permissions for ${staff.instructor.name}` }).click()
+  const form = page.getByRole('dialog', { name: `${staff.instructor.name}’s permissions` })
+  await expect(form.getByRole('switch')).toHaveCount(2)
+  const pt = form.getByRole('switch', { name: 'Manage PT sessions' })
+  await expect(pt).toBeChecked()
+
+  const writes: string[] = []
+  page.on('request', r => void (r.method() === 'PATCH' && writes.push(r.url())))
+  await pt.click()
+  await expect(pt).not.toBeChecked()
+  await form.getByRole('button', { name: 'Cancel' }).click()
+  await expect(form).toBeHidden()
+  expect(writes).toEqual([])
+
+  // Saved, the row says so, and still does after a reload. Then put back, for the journeys after this one.
+  const row = page.getByRole('row').filter({ has: page.getByText(staff.instructor.name, { exact: true }) })
+  for (const [was, now] of [
+    ['Yes', 'No'],
+    ['No', 'Yes'],
+  ] as const) {
+    await expect(row.getByText(was, { exact: true })).toBeVisible()
+    await row.getByRole('button', { name: `Permissions for ${staff.instructor.name}` }).click()
+    await expect(pt).toBeChecked({ checked: was === 'Yes' })
+    await pt.click()
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form).toBeHidden()
+    await expect(row.getByText(now, { exact: true })).toBeVisible()
+    await page.reload()
+    await page.getByRole('tab', { name: /^Instructors/ }).click()
+    await expect(row.getByText(now, { exact: true })).toBeVisible()
+  }
 })
 
 test('STF-66 Invite staff starts from the role of the tab it was opened on, and from Instructor on Archived', async ({ page }) => {
@@ -335,5 +369,27 @@ test.describe('on the narrowest phone', () => {
     // With its count, as the tabs then stand.
     await expect(page.getByRole('tab', { name: /^Pending\s*\d/ })).toBeVisible()
     await expect(page.getByRole('tab', { name: 'Who’s away' })).toBeInViewport({ ratio: 1 })
+  })
+
+  test('STF-71 a person’s actions on Staff are in a three-dot menu, whole on the screen, and a dialog opened from it gives focus back', async ({ page }) => {
+    const { staff } = studio()
+    await page.goto(portal('/admin/staff'))
+    for (const [tab, words] of [
+      ['Instructors', ['Info', 'Permissions', 'Archive']],
+      ['Admins', ['Info']],
+    ] as const) {
+      await page.getByRole('tab', { name: new RegExp(`^${tab}`) }).tap()
+      const who = tab === 'Admins' ? staff.admin.name : staff.instructor.name
+      const dots = page.getByRole('button', { name: `More options for ${who}` })
+      await dots.tap()
+      const menu = page.getByRole('menu', { name: `More options for ${who}` })
+      await expect(menu.getByRole('menuitem')).toHaveText([...words])
+      await expect(menu).toBeInViewport({ ratio: 1 })
+      await menu.getByRole('menuitem', { name: 'Info' }).tap()
+      const info = page.getByRole('dialog')
+      await info.getByRole('button', { name: 'Close' }).last().tap()
+      await expect(info).toBeHidden()
+      await expect(dots).toBeFocused()
+    }
   })
 })

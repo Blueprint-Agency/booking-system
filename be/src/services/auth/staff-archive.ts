@@ -25,7 +25,7 @@ import { db } from '../../db'
 import { staffInvitations, staffUsers } from '../../db/schema/identity'
 import { now as clockNow } from '../../lib/clock'
 import { joinName } from '../../lib/name'
-import { zoneFormat } from '../../lib/studio-time'
+import { localDate, zoneFormat } from '../../lib/studio-time'
 import { sessionsStillToTeach } from '../schedule/still-teaching'
 import { tenantTimezone } from '../tenants/tenants'
 import {
@@ -48,6 +48,7 @@ import {
   ensureInstructorProfile,
   resolveInstructorPermissions,
   withInstructorPermissions,
+  withRosters,
   writeInstructorPermissions,
 } from './instructor-permissions'
 import { recordStaffAct } from './staff-acts'
@@ -354,6 +355,8 @@ export interface UpdateStaffProfileInput {
     bio?: string | null
     languages?: string[]
     role?: StaffUserRow['role']
+    /** The day they joined, `YYYY-MM-DD`; null goes back to the day they accepted. Never a day still to come. */
+    joinedOn?: string | null
     /**
      * The Instructor Permissions to grant, the whole set. Only on an Instructor
      * — judged after any role change in the same patch — else
@@ -418,6 +421,9 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
   // Before any write, so a refusal writes nothing.
   if (patch.permissions !== undefined) assertPermissionsTargetInstructor(patch.role ?? target.role)
   assertBioWithin(patch.bio, target.bio)
+  if (patch.joinedOn && patch.joinedOn > localDate(await tenantTimezone(tenantId), clockNow())) {
+    throw new BadRequestError('invalid_request', { message: 'The Joined date can’t be in the future.' })
+  }
   if (changingRole) {
     if (targetStaffId === actorStaffId) {
       throw new ForbiddenError('self_role_edit_forbidden', {
@@ -448,6 +454,7 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
   if (patch.bio !== undefined) set.bio = patch.bio
   if (patch.languages !== undefined) set.languages = patch.languages
   if (patch.role !== undefined) set.role = patch.role
+  if (patch.joinedOn !== undefined) set.joinedOn = patch.joinedOn
   // Assigned Days are columns on the staff row, so they ride along with the
   // rest of the profile. They apply from the NEXT Leave Year.
   if (patch.annualLeaveDays !== undefined) set.annualLeaveDays = patch.annualLeaveDays
@@ -482,17 +489,17 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
   // Only an admin acts as a member, so the role takes those sessions with it.
   if (changingRole && !isTopRank(row.role)) await endImpersonationsBy(db, tenantId, target.authUserId)
   // An Instructor's profile row is where their permissions live. A staff member
-  // made an Instructor here gets one with the default, all three, unless they
+  // made an Instructor here gets one with the default, PT off, unless they
   // already have one from before a promotion — that one is kept as it is. A
   // change of role to Admin leaves the row alone, permissions included.
   if (changingRole && row.role === 'instructor') await ensureInstructorProfile(db, tenantId, targetStaffId)
   if (patch.permissions !== undefined) {
-    // What they held before this save: their row, or the default of all three.
+    // What they held before this save: their row, or the default.
     const held = await resolveInstructorPermissions({ id: targetStaffId, tenantId, role: 'instructor' })
     await writeInstructorPermissions(db, tenantId, targetStaffId, patch.permissions)
     // Told what changed, in this transaction; a save that changes
     // nothing, or an admin editing themselves, tells no one.
-    const now = new Set(patch.permissions)
+    const now = new Set(withRosters(patch.permissions))
     const granted = ALL_INSTRUCTOR_PERMISSIONS.filter(k => now.has(k) && !held.has(k))
     const revoked = ALL_INSTRUCTOR_PERMISSIONS.filter(k => !now.has(k) && held.has(k))
     if ((granted.length > 0 || revoked.length > 0) && targetStaffId !== actorStaffId) {

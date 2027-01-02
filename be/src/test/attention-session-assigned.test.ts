@@ -99,7 +99,8 @@ describe('Staff attention: session assigned', { skip: integrationTestsEnabled ? 
 
   const instructorAt = async (studio: Studio, admin: Staff, name: string): Promise<Staff> => {
     const email = `${name}${people++}@${studio.slug}.test`
-    await json(await send('/portal/admin/staff/invite', admin.headers, 'POST', { email, role: 'instructor' }), 201)
+    const permissions = ['schedule_classes', 'take_pt_bookings', 'manage_rosters']
+    await json(await send('/portal/admin/staff/invite', admin.headers, 'POST', { email, role: 'instructor', permissions }), 201)
     const [invitation] = await harness.db
       .select({ token: schema.staffInvitations.token, staffUserId: schema.staffInvitations.staffUserId })
       .from(schema.staffInvitations)

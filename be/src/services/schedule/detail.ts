@@ -115,13 +115,13 @@ export interface ClassDetail {
   seriesId: string | null
 }
 
-/** What the reader of a class may be given and may do; an Admin, all of it. */
-type ClassReader = { withContact: boolean; mayCancel: boolean }
+/** What the reader of a class may be given; an Admin, all of it. */
+type ClassReader = { withContact: boolean }
 
 export async function getClassDetail(
   tenantId: string,
   id: string,
-  reader: ClassReader = { withContact: true, mayCancel: true },
+  reader: ClassReader = { withContact: true },
 ): Promise<ClassDetail> {
   // staffUsers is joined twice (instructor + creator) so the creator side is aliased.
   const creator = alias(staffUsers, 'creator')
@@ -175,7 +175,7 @@ export async function getClassDetail(
     active: row.lifecycle === 'active',
     capacities: { capacityOnline: row.capacityOnline, capacityBuffer: row.capacityBuffer },
   }
-  const booked = (await readRosterBookings(tenantId, [session], { now, timezone, ...reader })).get(id)!
+  const booked = (await readRosterBookings(tenantId, [session], { now, timezone, mayCancel: true, ...reader })).get(id)!
   const attendance = attendanceTable(booked)
 
   // The confirmed attendees and the no-shows, in the order they booked.
@@ -302,16 +302,14 @@ export async function getClassDetail(
 /**
  * A class's detail for the instructor teaching it — the admin's read without how
  * to reach its members, refused for a class the caller is not the main instructor
- * of (the ownership rule check-in and class cancellation use). `managesRosters` is their
- * Manage rosters permission, which a booking's cancel needs.
+ * of (the ownership rule check-in and class cancellation use).
  */
 export async function getOwnClassDetail(
   tenantId: string,
   id: string,
   instructorStaffId: string,
-  managesRosters = false,
 ): Promise<ClassDetail> {
-  const detail = await getClassDetail(tenantId, id, { withContact: false, mayCancel: managesRosters })
+  const detail = await getClassDetail(tenantId, id, { withContact: false })
   if (detail.mainInstructorId !== instructorStaffId) {
     throw new ForbiddenError('not_your_session', { message: 'This class is not one you are teaching.' })
   }

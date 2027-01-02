@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { Button, Dialog, DialogFooter, Label, namedOptions, SelectMenu } from "@/components/ui";
-import { fetchBindableInstructors, type CatalogInstructor } from "@/lib/catalog";
+import { fetchPtInstructors, type CatalogInstructor } from "@/lib/catalog";
+import { NO_PT_INSTRUCTORS } from "@/lib/pt-requests";
 import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -19,8 +20,8 @@ const NONE = "none";
  * decides who may pick up FUTURE requests, and sessions already on the calendar
  * stay exactly where they are.
  *
- * The picker offers only accepted, unarchived instructors, because that is the
- * roster the backend checks the pick against. The instructor the package is
+ * The picker offers only active instructors with Manage PT sessions on, because
+ * that is the roster the backend checks the pick against. The instructor the package is
  * bound to today is deliberately absent from the choices — rebinding to them is
  * refused as a no-op, so offering it would offer a dead end — but they are
  * named in the note, including when they have since been archived.
@@ -47,7 +48,7 @@ export function BoundInstructorDialog({
   useEffect(() => {
     if (!api) return;
     let live = true;
-    fetchBindableInstructors(api)
+    fetchPtInstructors(api)
       .then((rows) => live && setInstructors(rows))
       .catch(() => live && setLoadError(true));
     return () => {
@@ -98,6 +99,7 @@ export function BoundInstructorDialog({
               ? `Currently with ${currentInstructor.name}.`
               : "Currently open to any instructor."}
           </p>
+          {instructors?.length === 0 && <p className="text-xs text-warning-ink">{NO_PT_INSTRUCTORS}</p>}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="bound-instructor-reason">Reason (required)</Label>

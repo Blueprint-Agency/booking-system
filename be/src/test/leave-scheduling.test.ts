@@ -115,7 +115,7 @@ describe('leave on the schedule', { skip: integrationTestsEnabled ? false : SKIP
       .returning()
     staffIds.push(row!.id)
     if (role === 'instructor') {
-      await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: row!.id })
+      await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: row!.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
     }
     return { headers, id: row!.id, name: display }
   }

@@ -1424,7 +1424,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     )
   })
 
-  test('CHK-83 an instructor changes only the classes they lead, and cancels only with Manage rosters; another studio’s booking is not found', async () => {
+  test('CHK-83 an instructor changes only the classes they lead, and cancels and brings back there with every switch off; another studio’s booking is not found', async () => {
     const t0 = aWeekOut()
     harness.clock.set(t0)
     const classId = await addClass(one, shifted(t0, 2 * DAY))
@@ -1449,24 +1449,21 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
       })
     await expectStatus(await permit([]), 200)
     try {
-      assert.deepEqual(offered(rowOf(await classPage(one, classId, 'instructor'), bookingId)), ['attended', 'no_show'])
-      for (const to of ['late_cancel', 'cancelled']) {
-        const refused = await expectStatus(await change(one.instructor, bookingId, 'booked', to, 'instructor'), 403, 'forbidden_permission')
-        assert.equal(refused.required, 'manage_rosters')
-      }
-      // Nor is a cancelled booking theirs to bring back.
-      const gone = await booked(one, classId2)
-      await changed(one.admin, gone.bookingId, 'booked', 'cancelled')
-      assert.deepEqual(offered(rowOf(await classPage(one, classId2, 'instructor'), gone.bookingId)), [])
-      for (const to of ['booked', 'attended', 'no_show', 'late_cancel']) {
-        await expectStatus(await change(one.instructor, gone.bookingId, 'cancelled', to, 'instructor'), 403, 'forbidden_permission')
-      }
-      // Attendance is not behind the switch.
+      assert.deepEqual(offered(rowOf(await classPage(one, classId, 'instructor'), bookingId)), [
+        'attended',
+        'no_show',
+        'late_cancel',
+        'cancelled',
+      ])
       await changed(one.instructor, bookingId, 'booked', 'attended', 'instructor')
+      const mine = await booked(one, classId2)
+      await expectStatus(await change(one.other, mine.bookingId, 'booked', 'cancelled', 'instructor'), 403, 'not_your_session')
+      await changed(one.instructor, mine.bookingId, 'booked', 'cancelled', 'instructor')
+      await expectStatus(await change(one.other, mine.bookingId, 'cancelled', 'booked', 'instructor'), 403, 'not_your_session')
+      await changed(one.instructor, mine.bookingId, 'cancelled', 'booked', 'instructor')
     } finally {
       await expectStatus(await permit(['schedule_classes', 'take_pt_bookings', 'manage_rosters']), 200)
     }
-    assert.ok(offered(rowOf(await classPage(one, classId, 'instructor'), bookingId)).includes('cancelled'))
   })
 
   /* ── History ────────────────────────────────────────────────────────── */

@@ -706,7 +706,7 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
       .values({ tenantId: one.id, name: `${NAME} bound pt`, sessionType: '1on1', numSessions: 5, validityDays: 90, priceSgd: '400.00', instructorBound: true })
       .returning({ id: schema.ptPackages.id })
     const leaver = await staffAt(one, 'leaver', 'instructor')
-    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: leaver.id })
+    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: leaver.id, permissions: ['take_pt_bookings'] })
 
     const cy = await member(one)
     await expectStatus(await checkout(cy, { package_kind: 'pt', package_id: bound!.id, instructor_id: leaver.id }), 200)
@@ -726,6 +726,44 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal(granted!.boundInstructorId, leaver.id, 'bound to the instructor the member picked, archived and visibly so')
     assert.equal(payment!.clientPackageId, granted!.id)
     assert.equal((await adminSees(cy, granted!.id)).refundable, true)
+  })
+
+  test('PAY-136 an instructor members are not offered is refused at checkout, paid or free, before the provider is asked; one switched off while a payment is in progress still gets the member their package, bound to them', async () => {
+    const pt = { tenantId: one.id, sessionType: '1on1' as const, numSessions: 5, validityDays: 90, instructorBound: true }
+    const [paid, free] = await harness.db
+      .insert(schema.ptPackages)
+      .values([
+        { ...pt, name: `${NAME} offered pt`, priceSgd: '400.00' },
+        { ...pt, name: `${NAME} offered free pt`, priceSgd: '0.00' },
+      ])
+      .returning({ id: schema.ptPackages.id })
+    const coach = await staffAt(one, 'offered-coach', 'instructor')
+    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: coach.id, permissions: ['take_pt_bookings'] })
+    const permit = async (permissions: string[]) =>
+      expectStatus(await asAdmin('PATCH', `/staff/${coach.id}`, { permissions }), 200)
+    const choose = (who: Member, packageId: string) =>
+      checkout(who, { package_kind: 'pt', package_id: packageId, instructor_id: coach.id })
+
+    const ivy = await member(one)
+    await expectStatus(await choose(ivy, paid!.id), 200)
+    await permit(['schedule_classes'])
+
+    const late = await member(one)
+    const asked = fake.callsTo('checkout.sessions.create').length
+    await expectStatus(await choose(late, paid!.id), 400, 'instructor_not_active')
+    await expectStatus(await choose(late, free!.id), 400, 'instructor_not_active')
+    assert.equal(fake.callsTo('checkout.sessions.create').length, asked, 'the provider was not asked')
+    assert.deepEqual(await packagesOf(late), [])
+    assert.deepEqual(await purchasesOf(late), [])
+
+    await expectStatus(await deliver(), 200)
+    const [granted, ...more] = await packagesOf(ivy)
+    assert.equal(more.length, 0)
+    assert.equal(granted!.boundInstructorId, coach.id)
+
+    await permit(['take_pt_bookings'])
+    await expectStatus(await choose(late, free!.id), 201)
+    assert.equal((await packagesOf(late))[0]!.boundInstructorId, coach.id)
   })
 
   test('PAY-71 a Credit Bundle whose credits, validity and price an Admin edits between checkout and payment is granted on the terms shown at checkout', async () => {

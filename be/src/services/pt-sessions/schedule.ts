@@ -196,7 +196,7 @@ export async function schedulePtRequest(
 
     // The session row's own instructor_id FK points at instructors.staff_user_id,
     // so the profile row has to exist before there is a session to hang it on.
-    await ensureInstructors(tenantId, [input.instructorId], tx)
+    await ensureInstructors(tenantId, [input.instructorId], tx, { forPt: true })
     const [session] = await tx
       .insert(ptSessions)
       .values({

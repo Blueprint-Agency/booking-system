@@ -143,8 +143,9 @@ export async function studioWhen(tenantId: string, at: Date): Promise<string> {
 }
 
 const PERMISSION_PHRASE: Record<InstructorPermission, string> = {
-  take_pt_bookings: 'take PT bookings',
+  take_pt_bookings: 'manage PT sessions',
   schedule_classes: 'schedule classes',
+  // Never written now that every Instructor holds it; updates from before say it.
   manage_rosters: 'manage rosters',
 }
 

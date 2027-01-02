@@ -111,7 +111,7 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     const classType = await classTypesSvc.createClassType(tenant.id, { name: CLASS_TYPE_NAME })
     const admin = await staffAt(tenant, 'admin', 'admin')
     const instructor = await staffAt(tenant, 'instructor', 'instructor')
-    await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: instructor.id })
+    await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: instructor.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
 
     const [classPackage] = await harness.db
       .insert(schema.classPackages)
@@ -426,9 +426,9 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     await harness.db.execute(sql`DELETE FROM pt_request_slots WHERE pt_request_id IN (SELECT id FROM pt_requests WHERE client_id IN (${clients}))`)
     await harness.db.execute(sql`DELETE FROM pt_requests WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM receipts WHERE client_id IN (${clients})`)
+    await harness.db.execute(sql`DELETE FROM client_packages WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM purchases WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM payment_customers WHERE client_id IN (${clients})`)
-    await harness.db.execute(sql`DELETE FROM client_packages WHERE client_id IN (${clients})`)
     await harness.db.execute(sql`DELETE FROM client_billing_details WHERE client_id IN (SELECT id FROM clients WHERE email LIKE ${ours})`)
     await harness.db.execute(sql`DELETE FROM clients WHERE email LIKE ${ours}`)
     await harness.db.execute(sql`DELETE FROM class_packages WHERE name = ${PACKAGE_NAME}`)
@@ -955,23 +955,127 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     await assertLedger(bundle)
   })
 
-  test('BKG-58 a past class is paid by what the member holds now: a package that has since ended pays nothing, a Dormant one starts its clock today', async () => {
-    // Running when the class ran, ended yesterday.
-    const lou = await member(one, 'lou-lapsed')
-    const lapsed = await give(one, lou, 'credit_bundle', { credits: 5, expiresAt: new Date(Date.now() - DAY) })
-    const classId = await addClass(one, { startsIn: -3 * DAY })
-    await expectStatus(await staffBook('admin', one.admin, classId, lou), 409, 'insufficient_credits')
-    assert.equal((await bookingsOf(lou, classId)).length, 0)
-    assert.equal(await balanceOf(lapsed), 5)
+  /** A package bought two months ago that ended `ago`, swept by the nightly job already unless told otherwise. */
+  async function giveExpired(who: Member, kind: PackageKind, ago: number, options: PackageOptions & { swept?: boolean } = {}) {
+    const id = await give(one, who, kind, {
+      credits: 5,
+      purchasedAt: new Date(Date.now() - 60 * DAY),
+      expiresAt: new Date(Date.now() - ago),
+      ...options,
+    })
+    if (options.swept ?? true) {
+      await harness.db.update(schema.clientPackages).set({ active: false }).where(eq(schema.clientPackages.id, id))
+    }
+    return id
+  }
 
-    // A Dormant bundle they hold today pays, its 90 days counted from now and not from the class.
+  const historyOf = async (packageId: string) =>
+    (
+      await harness.db
+        .select()
+        .from(schema.creditMovements)
+        .where(eq(schema.creditMovements.clientPackageId, packageId))
+        .orderBy(schema.creditMovements.createdAt)
+    ).map(m => [m.cause, m.delta, m.balanceAfter])
+
+  test('BKG-58 a past class is paid by a package valid when it started though it has expired since, after any still in use; a Dormant one starts its clock today', async () => {
+    const lou = await member(one, 'lou-lapsed')
+    const lapsed = await giveExpired(lou, 'credit_bundle', DAY)
+    const end = (await pkg(lapsed)).expiresAt
+
+    for (const [audience, as, startsIn, left] of [
+      ['admin', one.admin, -3 * DAY, 4],
+      ['instructor', one.instructor, -5 * DAY, 3],
+    ] as const) {
+      const res = await expectStatus(await staffBook(audience, as, await addClass(one, { startsIn }), lou), 201)
+      assert.equal((res.paid_with as { client_package_id: string }).client_package_id, lapsed)
+      const row = await pkg(lapsed)
+      assert.deepEqual([row.creditsOrSessionsRemaining, row.active, row.expiresAt], [left, false, end], 'charged, and still ended')
+    }
+    await assertLedger(lapsed)
+
+    // A Dormant bundle they hold today pays first, its 90 days counted from now and not from the class.
+    const classId = await addClass(one, { startsIn: -7 * DAY })
     const dormant = await give(one, lou, 'credit_bundle', { credits: 5 })
     const before = Date.now()
     await expectStatus(await staffBook('admin', one.admin, classId, lou), 201)
     const row = await pkg(dormant)
     assert.equal(row.creditsOrSessionsRemaining, 4)
     assert.ok(row.expiresAt && row.expiresAt.getTime() >= before + 89 * DAY, `starts today, not on the class: ${row.expiresAt}`)
+    assert.equal(await balanceOf(lapsed), 3)
+
+    // Staff may pick the expired one instead.
+    const picked = await addClass(one, { startsIn: -9 * DAY })
+    await expectStatus(await staffBook('admin', one.admin, picked, lou, { client_package_id: lapsed }), 201)
+    assert.deepEqual([await balanceOf(lapsed), await balanceOf(dormant)], [2, 4])
+  })
+
+  test('BKG-65 a package that expired after the class and is not swept yet is ended first, then charged; cancelling returns the credit and it stays ended', async () => {
+    const ivy = await member(one, 'ivy-lapsed')
+    const lapsed = await giveExpired(ivy, 'credit_bundle', HOUR, { swept: false })
+    const res = await expectStatus(await staffBook('admin', one.admin, await addClass(one, { startsIn: -2 * DAY }), ivy), 201)
+    assert.deepEqual(await historyOf(lapsed), [
+      ['expired', 0, 5],
+      ['booked', -1, 4],
+    ])
+    assert.equal((await pkg(lapsed)).active, false)
+
+    await expectStatus(await adminCancelBooking(one.admin.headers, res.booking_id as string), 200)
+    const row = await pkg(lapsed)
+    assert.deepEqual([row.creditsOrSessionsRemaining, row.active], [5, false])
+    assert.deepEqual((await historyOf(lapsed)).at(-1), ['returned', 1, 5])
+    await assertLedger(lapsed)
+  })
+
+  test('BKG-65 an Unlimited Plan that expired after the class pays for it, at its own Location only', async () => {
+    const una = await member(one, 'una-lapsed')
+    const plan = await giveExpired(una, 'unlimited', DAY)
+    const res = await expectStatus(await staffBook('admin', one.admin, await addClass(one, { startsIn: -2 * DAY }), una), 201)
+    const row = await bookingRow(res.booking_id as string)
+    assert.deepEqual([row.clientPackageId, row.creditsOrSessionsUsed], [plan, 0])
+    assert.equal((await pkg(plan)).active, false)
+    const away = await addClass(one, { startsIn: -4 * DAY, atSecond: true })
+    await expectStatus(await staffBook('admin', one.admin, away, una), 409, 'location_not_covered')
+  })
+
+  test('BKG-66 an expired package still pays for no class to come, and never for a member booking themselves', async () => {
+    const max = await member(one, 'max-lapsed')
+    const lapsed = await giveExpired(max, 'credit_bundle', DAY)
+    const upcoming = await addClass(one)
+    await expectStatus(await staffBook('admin', one.admin, upcoming, max), 409, 'insufficient_credits')
+    await expectStatus(await staffBook('admin', one.admin, upcoming, max, { client_package_id: lapsed }), 404, 'client_package_not_found')
+    await expectStatus(await book(max, upcoming), 409, 'insufficient_credits')
+    await expectStatus(await book(max, upcoming, { client_package_id: lapsed }), 404, 'client_package_not_found')
+    const past = await addClass(one, { startsIn: -3 * DAY })
+    await expectStatus(await book(max, past, { client_package_id: lapsed }), 400, 'class_already_started')
     assert.equal(await balanceOf(lapsed), 5)
+  })
+
+  test('BKG-67 a Refund finishing on an expired package as staff add the member to a past class leaves it paying nothing', async () => {
+    const rex = await member(one, 'rex-refunded')
+    const lapsed = await giveExpired(rex, 'credit_bundle', DAY)
+    const [purchase] = await harness.db
+      .insert(schema.purchases)
+      .values({ tenantId: one.id, clientId: rex.clientId, kind: 'class_package', totalSgd: '100.00', amountPaidSgd: '100.00', status: 'paid' })
+      .returning({ id: schema.purchases.id })
+    await harness.db.update(schema.clientPackages).set({ purchaseId: purchase!.id }).where(eq(schema.clientPackages.id, lapsed))
+    const classId = await addClass(one, { startsIn: -3 * DAY })
+
+    const [res] = await inFlightTogether(
+      harness.db,
+      sql`SELECT id FROM client_packages WHERE id = ${lapsed}`,
+      [() => staffBook('admin', one.admin, classId, rex)],
+      {
+        // What a Void writes here: the package is switched off already, so only its Purchase changes.
+        beforeLettingGo: async tx => {
+          await tx.update(schema.purchases).set({ status: 'refunded' }).where(eq(schema.purchases.id, purchase!.id))
+        },
+      },
+    )
+    await expectStatus(res!, 409, 'insufficient_credits')
+    assert.equal(await balanceOf(lapsed), 5)
+    assert.equal((await bookingsOf(rex, classId)).length, 0)
+    assert.deepEqual(await historyOf(lapsed), [])
   })
 
   test('CRD-05, CRD-10 a PT request debits the package with a ledger row; cancelling it returns the session and the package is usable again', async () => {

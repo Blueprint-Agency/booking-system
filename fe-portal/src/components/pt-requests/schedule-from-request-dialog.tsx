@@ -11,9 +11,9 @@ import { ApiError } from "@/lib/api";
 import { refusalMessage } from "@/lib/refusal-message";
 import { useWorkspace } from "@/lib/workspace-context";
 import {
-  fetchActiveInstructors,
   fetchActiveRooms,
   fetchInstructorRooms,
+  fetchPtInstructors,
   type CatalogInstructor,
   type CatalogRoom,
 } from "@/lib/catalog";
@@ -29,6 +29,7 @@ import {
 } from "@/components/schedule/instructor-leave";
 import {
   type ApiPtRequest,
+  NO_PT_INSTRUCTORS,
   ptInitialInstructor,
   ptNoteOrNull,
   ptOffProposal,
@@ -114,8 +115,8 @@ export function ScheduleFromRequestDialog({
   const [instructors, setInstructors] = useState<CatalogInstructor[]>([]);
   const [rooms, setRooms] = useState<CatalogRoom[]>([]);
   const [refLoading, setRefLoading] = useState(true);
-  // The instructors or rooms could not be read. The form then cannot tell who is
-  // active, so it says so rather than calling the bound coach inactive.
+  // The instructors or rooms could not be read. The form then cannot tell who can
+  // be chosen, so it says so rather than ruling the bound coach out.
   const [refFailed, setRefFailed] = useState(false);
   const [refAttempt, setRefAttempt] = useState(0);
 
@@ -159,7 +160,7 @@ export function ScheduleFromRequestDialog({
           return;
         }
         const [ins, rm] = await Promise.all([
-          fetchActiveInstructors(api),
+          fetchPtInstructors(api),
           fetchActiveRooms(api),
         ]);
         if (cancelled) return;
@@ -174,9 +175,9 @@ export function ScheduleFromRequestDialog({
         // picker, and the partner-link flow), and a sticky `prev` would carry
         // the last request's instructor into the next one.
         //
-        // A bound coach who has been archived is NOT pre-selected and NOT
-        // quietly replaced by the first name on the roster: the admin is told
-        // the binding is stale and picks deliberately.
+        // A bound coach who has been archived, or can no longer be chosen for
+        // PT, is NOT pre-selected and NOT quietly replaced by the first name on
+        // the roster: the admin is told why and picks deliberately.
         const boundId = request.bound_instructor?.id;
         setInstructorId(ptInitialInstructor(boundId ? { id: boundId } : null, ins));
       } catch (e) {
@@ -194,9 +195,9 @@ export function ScheduleFromRequestDialog({
     () => accessibleLocations.filter((l) => !l.archivedAt),
     [accessibleLocations],
   );
-  // A package can outlive the coach it was sold with: the
-  // binding stays and shows as stale until an admin rebinds it.
-  const boundInstructorArchived = Boolean(
+  // A package can outlive its coach, or their Manage PT sessions: the binding
+  // stays, and this says why they are not preselected.
+  const boundInstructorNotOffered = Boolean(
     isAdmin &&
       !refLoading &&
       !refFailed &&
@@ -413,15 +414,18 @@ export function ScheduleFromRequestDialog({
               }}
               options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
             />
+            {!refLoading && !refFailed && instructors.length === 0 && (
+              <p className="text-xs text-warning-ink">{NO_PT_INSTRUCTORS}</p>
+            )}
             {currentRequest.bound_instructor && (
               <p
-                className={`text-xs ${boundInstructorArchived ? "text-warning-ink" : "text-muted"}`}
+                className={`text-xs ${boundInstructorNotOffered ? "text-warning-ink" : "text-muted"}`}
               >
                 This package is bound to {currentRequest.bound_instructor.name}.
                 {refFailed
-                  ? " Couldn't check whether they're still an active instructor."
-                  : boundInstructorArchived
-                  ? " They're no longer an active instructor — pick who runs this session, or rebind the package on the member's profile."
+                  ? " Couldn't check whether they can be chosen for PT sessions."
+                  : boundInstructorNotOffered
+                  ? " They can't be chosen for PT sessions now, so pick who runs this one."
                   : instructorId !== currentRequest.bound_instructor.id
                     ? " You're overriding that for this session only."
                     : ""}

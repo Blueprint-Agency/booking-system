@@ -8,7 +8,7 @@ import type { AttentionContext, AttentionProvider, ProviderItem } from './types'
  * cancelled or expires, and an instructor never sees one bound to a colleague):
  *
  *   - Admins: every request in the studio.
- *   - Instructors: with Take PT bookings, the unbound requests and the ones
+ *   - Instructors: with Manage PT sessions, the unbound requests and the ones
  *     bound to them, as `listPtRequestsForAdmin(visibleToInstructorId)` has it.
  */
 const base = (ctx: AttentionContext) => `/${ctx.role}/pt-requests`

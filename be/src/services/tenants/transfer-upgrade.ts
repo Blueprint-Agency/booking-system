@@ -11,6 +11,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { ALL_INSTRUCTOR_PERMISSIONS } from '../../db/enums'
 import { DEFAULT_ENTITY_NAME, slugForEntityName } from '../catalog/entity-rules'
 
 type Rows = Record<string, Record<string, unknown>[]>
@@ -55,6 +56,16 @@ export function upgradeArchiveRows(rows: Readonly<Rows>, archived: { tenantName?
     if (rows.staff_users) {
       out.staff_users = rows.staff_users.map(row => ({ ...row, ...days.get(row.id) }))
     }
+  }
+
+  // Migration 0097: Instructor Permissions. Before it every instructor could do
+  // all of it, and it gave all of it to those there were. An archive from then
+  // is restored the same way, not with what a new Instructor starts with today,
+  // which would take PT away from people who had it.
+  if (out.instructors?.some(r => !('permissions' in r))) {
+    out.instructors = out.instructors.map(r =>
+      'permissions' in r ? r : { ...r, permissions: `{${ALL_INSTRUCTOR_PERMISSIONS.join(',')}}` },
+    )
   }
 
   // Migration `instructor_photos_to_staff`: a Profile picture is the staff

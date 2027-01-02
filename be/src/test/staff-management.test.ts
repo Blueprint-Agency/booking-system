@@ -223,6 +223,46 @@ describe('admins manage staff', { skip: integrationTestsEnabled ? false : SKIP_R
     assert.equal((await staffRow(studio, admin.id)).status, 'active')
   })
 
+  test('STF-72 an admin sets, changes and clears the day anyone joined, their own included; an impossible or future day is refused in words, an instructor cannot, and the day they accepted is left alone', async () => {
+    const studio = await freshStudio()
+    const admin = await staffAt(studio, 'admin', 'admin')
+    const instructor = await staffAt(studio, 'instructor', 'instructor')
+    const accepted = new Date('2026-02-03T04:05:06.000Z')
+    await harness.db.update(schema.staffUsers).set({ acceptedAt: accepted }).where(eq(schema.staffUsers.id, instructor.id))
+    const patch = (id: string, joined_on: unknown, by = admin) =>
+      send(staffPath(id), { method: 'PATCH', body: { joined_on }, headers: by.headers })
+    const listed = async (id: string) => {
+      const { staff } = await expectStatus(await send(staffPath(), { headers: admin.headers }), 200)
+      return (staff as { id: string; joined_on: string | null; accepted_at: string | null }[]).find(s => s.id === id)!
+    }
+    assert.equal((await listed(instructor.id)).joined_on, null)
+
+    for (const who of [instructor, admin]) {
+      assert.equal((await expectStatus(await patch(who.id, '2019-06-01'), 200)).joined_on, '2019-06-01')
+      assert.equal((await expectStatus(await patch(who.id, '2020-02-29'), 200)).joined_on, '2020-02-29')
+      assert.equal((await listed(who.id)).joined_on, '2020-02-29')
+    }
+    // An edit of something else leaves it.
+    await expectStatus(await send(staffPath(instructor.id), { method: 'PATCH', body: { phone: '+6581234567' }, headers: admin.headers }), 200)
+    assert.equal((await listed(instructor.id)).joined_on, '2020-02-29')
+
+    const tomorrow = new Date(Date.now() + 2 * 24 * HOUR).toISOString().slice(0, 10)
+    for (const [value, says] of [
+      ['2026-02-30', /The Joined date must be a date/],
+      ['last June', /The Joined date must be a date/],
+      [tomorrow, /can’t be in the future/],
+    ] as const) {
+      const refused = await expectStatus(await patch(instructor.id, value), 400, 'invalid_request')
+      assert.match(String(refused.message), says)
+    }
+    await expectStatus(await patch(instructor.id, '2018-01-01', instructor), 403)
+    assert.equal((await listed(instructor.id)).joined_on, '2020-02-29', 'a refusal changes nothing')
+
+    await expectStatus(await patch(instructor.id, null), 200)
+    const after = await listed(instructor.id)
+    assert.deepEqual([after.joined_on, after.accepted_at], [null, accepted.toISOString()])
+  })
+
   // The guard, at the service. Over HTTP the actor is always an active admin
   // who cannot target themselves, so a lone admin is never reachable by one
   // request — only by two that race, which is the last test.

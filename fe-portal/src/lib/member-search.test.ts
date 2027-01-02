@@ -61,7 +61,8 @@ const match = (over: Partial<ClassMemberMatch> = {}): ClassMemberMatch => ({
   reason: null,
   ...over,
 });
-const row = (over: Partial<ClassMemberMatch> = {}) => memberRow(match(over), ZONE);
+const NOW = new Date("2027-01-03T04:00:00.000Z");
+const row = (over: Partial<ClassMemberMatch> = {}) => memberRow(match(over), ZONE, NOW);
 
 test("CHK-48 a member who can be added shows what would pay", () => {
   assert.deepEqual(row(), {
@@ -77,6 +78,17 @@ test("CHK-48 a member who can be added shows what would pay", () => {
 test("CHK-48 a package not started yet says adding starts it", () => {
   const dormant = pack({ running: false, expires_at: null, remaining: 1 });
   assert.equal(row({ package: dormant }).line?.text, "10 Class Pack · 1 credit left · not started, adding starts it today");
+});
+
+test("CHK-48 a package that has expired since the class and can still pay says when it expired, and offers Add", () => {
+  const over = { expires_at: "2027-01-01T04:00:00.000Z" };
+  assert.deepEqual(row({ package: pack(over) }), {
+    action: { kind: "add" },
+    line: { text: "10 Class Pack · 6 credits left · Expired 1 Jan 2027", warn: false },
+    matchedBy: null,
+  });
+  const plan = pack({ ...over, name: "Unlimited 12", kind: "unlimited", remaining: null });
+  assert.equal(row({ package: plan }).line?.text, "Unlimited 12 · Expired 1 Jan 2027");
 });
 
 test("CHK-48 nothing that can pay gives the reason and no Add, and holding nothing is told apart", () => {

@@ -16,14 +16,20 @@ export const staffStatusEnum = pgEnum('staff_status', ['pending', 'active', 'arc
 // a fixed, small set of switches an Admin sets per Instructor, each granting a
 // job-shaped bundle of actions. Never gates an Admin. The list is fixed here and
 // grows only by decision; a new value is an enum value plus a backfill.
+// `manage_rosters` is no longer a switch: every Instructor holds it
+// (be/docs/adr/0019). The value stays for stored rows and older portals.
 export const instructorPermissionEnum = pgEnum('instructor_permission', [
   'schedule_classes',
   'take_pt_bookings',
   'manage_rosters',
 ])
 export type InstructorPermission = (typeof instructorPermissionEnum.enumValues)[number]
-/** Every Instructor Permission: what a new Instructor gets, and what an Admin resolves to. */
+/** The ones an Admin can switch off, and so the only ones a route may require. */
+export type InstructorSwitch = Exclude<InstructorPermission, 'manage_rosters'>
+/** Every Instructor Permission: what an Admin resolves to. */
 export const ALL_INSTRUCTOR_PERMISSIONS: readonly InstructorPermission[] = instructorPermissionEnum.enumValues
+/** What a new Instructor starts with: an Admin turns Manage PT sessions on for those who take it (be/docs/adr/0019). */
+export const DEFAULT_INSTRUCTOR_PERMISSIONS: readonly InstructorPermission[] = ['schedule_classes', 'manage_rosters']
 export const invitationStatusEnum = pgEnum('invitation_status', ['pending', 'accepted', 'revoked', 'expired'])
 
 // Sign-in audit log (`auth_events`). The pools are the three Better Auth

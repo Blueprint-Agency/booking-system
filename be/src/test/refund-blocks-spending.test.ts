@@ -213,7 +213,7 @@ describe('a package being refunded pays for nothing new', { skip: integrationTes
 
     admin = await fixtures.staffAt(tenant, fixtures.at('admin'), 'admin')
     coach = await fixtures.staffAt(tenant, fixtures.at('coach'), 'instructor')
-    await fixtures.insertRow('instructors', tenant.id, { staff_user_id: coach.row.id })
+    await fixtures.insertRow('instructors', tenant.id, { staff_user_id: coach.row.id, permissions: '{schedule_classes,take_pt_bookings,manage_rosters}' })
     const location = await fixtures.insertRow('locations', tenant.id, { name: `Refund premises ${run}` })
     const room = await fixtures.insertRow('rooms', tenant.id, { location_id: location.id, name: `Refund room ${run}` })
     place = { locationId: location.id as string, roomId: room.id as string }

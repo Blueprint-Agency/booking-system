@@ -571,16 +571,12 @@ export interface CheckInDay {
  * CONTEXT.md § Admin), narrowed by `locationId` when the desk stands at one.
  * An Instructor sees only the sessions they teach, and no member's phone or
  * email. Cancelled sessions are left out: nobody is arriving for them.
- *
- * `managesRosters` is whether the reader may cancel a booking: an Admin always,
- * an Instructor with Manage rosters.
  */
 export async function listCheckInDay(
   tenantId: string,
   input: {
     staffId: string
     source: CheckInSource
-    managesRosters?: boolean
     locationId?: string
     now?: Date
     date?: string
@@ -676,7 +672,7 @@ export async function listCheckInDay(
       active: true,
       capacities: s.capacities,
     })),
-    { now, timezone, mayCancel: input.managesRosters ?? !mine, withContact: !mine },
+    { now, timezone, mayCancel: true,withContact: !mine },
   )
   const classIds = classRows.map(r => r.id)
 
