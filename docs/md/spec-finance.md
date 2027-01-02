@@ -157,7 +157,7 @@ Joined for classes, PT sessions and workshops, all three of which carry a NOT NU
 
 ### Editing
 
-Row mutability is a property of the row type and is carried in the API response, not re-derived by the frontend. Purchases, Add-Ons, workshop tickets, corporate sales and Refunds are immutable, save for who processed a sale, which moves no money (§ Conducted by). Their details simply offer no control for it, and no note saying so. Instructor Pay rows and Manual Entries are editable exactly as they are on Payroll today, through the same service path — a pay edit is a roster write and continues to go through the roster module, so which storage shape holds the pay stays the roster's business.
+Row mutability is a property of the row type and is carried in the API response, not re-derived by the frontend. Purchases, Add-Ons, workshop tickets, corporate sales and Refunds are immutable, save for who processed a sale, which moves no money (§ Sold by). Their details simply offer no control for it, and no note saying so. Instructor Pay rows and Manual Entries are editable exactly as they are on Payroll today, through the same service path — a pay edit is a roster write and continues to go through the roster module, so which storage shape holds the pay stays the roster's business.
 
 The existing save-reason vocabulary is kept: a save that did not happen answers with its reason and its own status code, rather than a bare boolean.
 
