@@ -18,26 +18,7 @@ test.beforeAll(async ({ playwright }) => {
   admin = await adminHeaders(desk)
   await desk.dispose()
 })
-/**
- * What every page asks for around the report, asked of the backend once and
- * answered the same after: one person may make 300 calls a minute, and this file
- * opens the page too often for that.
- */
-const AROUND = ['auth/me', 'attention/summary', 'admin/locations', 'admin/entities', 'admin/finance/attention', 'admin/finance/processors']
-const asked = new Map<string, { status: number; headers: Record<string, string>; body: Buffer }>()
-test.beforeEach(async ({ page }) => {
-  await holdAdminSession(page, admin)
-  await page.route(url => AROUND.some(path => url.pathname.endsWith(`/portal/${path}`)), async route => {
-    if (route.request().method() !== 'GET') return route.fallback()
-    const url = route.request().url()
-    const known = asked.get(url)
-    if (known) return route.fulfill(known)
-    const answer = await route.fetch()
-    const kept = { status: answer.status(), headers: answer.headers(), body: await answer.body() }
-    if (answer.ok()) asked.set(url, kept)
-    await route.fulfill(kept)
-  })
-})
+test.beforeEach(({ page }) => holdAdminSession(page, admin))
 // An answer still on its way when a test ends is nobody's.
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }))
 
