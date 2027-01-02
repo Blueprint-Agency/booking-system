@@ -37,8 +37,7 @@ import { CARD, Summary } from "./summary";
  * session's pay in it, as one list (be/docs/adr/0018-finance-is-a-summary-and-a-report.md).
  *
  * The period and the Entity are what both tabs are about, and sit above them.
- * What narrows the list is on its own tab, where no headline is in sight for it
- * to seem to change.
+ * What narrows the list is on its own tab, under figures it never changes.
  */
 
 // `useSearchParams` needs a Suspense boundary above it, or the build bails out
@@ -235,7 +234,9 @@ function FinanceScreen() {
             onFilter={setFilter}
             sort={sort}
             onSort={setSort}
-            unset={overview?.unpriced_count}
+            overview={overview}
+            overviewFailed={overviewFailed}
+            onRetryOverview={() => loadOverview()}
             focusFirst={focusFirst}
             onFocused={focused}
             reloadKey={reportReload}
