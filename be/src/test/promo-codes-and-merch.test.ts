@@ -312,6 +312,7 @@ describe('promo codes and merch, as a member uses them', { skip: integrationTest
       await db.delete(schema.promotions).where(inArray(schema.promotions.parentId, packages.map(p => p.id)))
       await db.delete(schema.classPackages).where(inArray(schema.classPackages.id, packages.map(p => p.id)))
     }
+    await db.delete(schema.ptPackages).where(like(schema.ptPackages.name, `${NAME} %`))
     await db.delete(schema.merch).where(like(schema.merch.title, `${NAME} %`))
     const staff = await db
       .select({ id: schema.staffUsers.id })
@@ -907,6 +908,58 @@ describe('promo codes and merch, as a member uses them', { skip: integrationTest
     const good = await checkout(who, { package_id: trial.id, promo_code: code.code })
     assert.equal(good.status, 201, JSON.stringify(good.body))
     assert.deepEqual(await redemptionsOf(code.id), [], 'the member keeps their one use')
+  })
+
+  test('PRM-33 a code for everything covers packages added after it, private packages and paid trials, and each sale records the discounted price', async () => {
+    const code = await promoCode(one)
+    const pt = await send('POST', '/api/v1/portal/admin/pt-packages', one.admin, {
+      name: `${NAME} Duo`,
+      session_type: '2on1',
+      num_sessions: 4,
+      validity_days: 90,
+      price_sgd: '400.00',
+    })
+    assert.equal(pt.status, 201, JSON.stringify(pt.body))
+    const trial = await classPackage(one, {
+      name: `${NAME} Paid trial`,
+      kind: 'credit_bundle',
+      is_trial: true,
+      credits: 1,
+      validity_days: 14,
+      price_sgd: '25.50',
+    })
+    for (const [item, paid] of [
+      [{ package_kind: 'pt', package_id: pt.body.id }, '320.00'],
+      [{ package_kind: 'class', package_id: trial.id }, '20.40'],
+    ] as const) {
+      const who = await member(one)
+      const checked = await send('POST', '/api/v1/me/checkout/validate-promo', who.headers, { code: code.code, ...item })
+      assert.equal(checked.body.effective_price_sgd, paid, JSON.stringify(checked.body))
+      const opened = await checkout(who, { ...item, promo_code: code.code })
+      assert.equal(opened.status, 200, JSON.stringify(opened.body))
+      assert.equal(lastSession().line_items[0].price_data.unit_amount, Math.round(Number(paid) * 100))
+      await payLastSession()
+      const [held] = await harness.db.select().from(schema.clientPackages).where(eq(schema.clientPackages.clientId, who.clientId))
+      assert.deepEqual([held!.amountPaidSgd, held!.appliedPromoCodeId], [paid, code.id])
+      assert.equal((await purchasesOf(who.clientId))[0]!.amountPaidSgd, paid)
+    }
+    const counted = await send('GET', `/api/v1/portal/admin/promo-codes/${code.id}`, one.admin)
+    assert.equal(counted.body.redemption_count, 2)
+  })
+
+  test('PRM-34 a code edited and archived after checkout opened is honoured at the price the member was shown', async () => {
+    const code = await promoCode(one)
+    const who = await member(one)
+    const opened = await checkout(who, { package_id: bundle.id, promo_code: code.code })
+    assert.equal(opened.status, 200, JSON.stringify(opened.body))
+    const path = `/api/v1/portal/admin/promo-codes/${code.id}`
+    assert.equal((await send('PATCH', path, one.admin, { kind: 'percent', percent_off: 50 })).status, 200)
+    assert.equal((await send('POST', `${path}/archive`, one.admin)).status, 200)
+    await payLastSession()
+    const [held] = await harness.db.select().from(schema.clientPackages).where(eq(schema.clientPackages.clientId, who.clientId))
+    assert.equal(held!.amountPaidSgd, '80.00')
+    const [used] = await redemptionsOf(code.id)
+    assert.deepEqual([used!.status, used!.discountSgd], ['consumed', '20.00'])
   })
 
   test('MRC-07 archived merch leaves the shop and cannot be bought', async () => {
