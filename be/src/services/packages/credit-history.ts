@@ -9,6 +9,10 @@
  * nothing, and one marked again is still one No-show. One whose booking another
  * package pays for now (`services/bookings/package-change.ts`) forfeited that
  * package's credit, and is in that package's history instead.
+ *
+ * So with a credit a cancel kept: one whose booking staff brought back since
+ * (`services/bookings/bring-back.ts`) was not forfeited, and one kept again after
+ * that is still one. A kept credit that was returned stays, the return after it.
  */
 import { and, desc, eq } from 'drizzle-orm'
 import { db } from '../../db'
@@ -86,6 +90,8 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
       classTitle: classTypes.name,
       classStartsAt: classes.startsAt,
       ptStartsAt: ptSessions.startsAt,
+      bookingState: bookings.state,
+      cancelledBy: cancellations.source,
       wasWithinWindow: cancellations.wasWithinWindow,
     })
     .from(creditMovements)
@@ -109,7 +115,18 @@ export async function creditHistory(tenantId: string, clientId: string, clientPa
   const opening = rows.find(r => r.cause === 'opening')
   // Newest first, so the first No-show met on a booking is the one that stands.
   const noShowShown = new Set<string>()
+  /** Of each booking's kept and returned credits, the one met last: the next after the row in hand. */
+  const nextOn = new Map<string, 'kept' | 'returned'>()
   const superseded = (r: (typeof rows)[number]): boolean => {
+    if (r.bookingId && (r.cause === 'kept' || r.cause === 'returned')) {
+      const next = nextOn.get(r.bookingId)
+      nextOn.set(r.bookingId, r.cause)
+      if (r.cause === 'returned') return false
+      const broughtBack = next === undefined && r.bookingState !== 'cancelled'
+      // The record of the member's own cancel goes when their booking is brought back.
+      const recordGone = r.actor === 'member' && r.cancelledBy !== 'client'
+      return next === 'kept' || broughtBack || recordGone
+    }
     if (r.cause !== 'no_show' || !r.bookingId) return false
     if (r.checkInState !== 'no_show' || r.paidBy !== pkg.id || noShowShown.has(r.bookingId)) return true
     noShowShown.add(r.bookingId)

@@ -1,7 +1,7 @@
 /**
  * Client-facing read of a member's own class bookings. See be-client.md §3.
  *
- *   - upcoming:  state='confirmed' AND class.starts_at >= now  (cancel + QR affordances)
+ *   - upcoming:  class.starts_at >= now, not cancelled  (cancel + QR affordances; a no-show staff marked early has its QR alone)
  *   - past:      class.starts_at < now, not cancelled  (attended, no-show, or held unticked)
  *   - cancelled: state='cancelled', any start time, newest cancellation first
  *
@@ -153,7 +153,7 @@ export async function listClassBookings(
           eq(bookings.tenantId, tenantId),
           eq(bookings.clientId, clientId),
           eq(bookings.kind, 'class'),
-          eq(bookings.state, 'confirmed'),
+          ne(bookings.state, 'cancelled'),
           gte(classes.startsAt, now),
         )
       : and(

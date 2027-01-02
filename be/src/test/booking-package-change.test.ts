@@ -438,6 +438,33 @@ describe('an Admin changes which package pays for a class booking', { skip: inte
     assert.equal(await left(from), 2)
   })
 
+  test('PKG-141 a booking brought back with no credit taken costs what it was last charged, and one booked free stays free, whatever the class costs by now', async () => {
+    const who = await member()
+    const from = await holds(who)
+    const to = await holds(who)
+    const cost = (classId: string, creditCost: number) =>
+      harness.db.update(schema.classes).set({ creditCost }).where(eq(schema.classes.id, classId))
+
+    const freeClass = await addClass({ creditCost: 0 })
+    const free = await book(who, freeClass, from)
+    await cost(freeClass, 2)
+    assert.equal(expect(await change(free, from, to), 200).to.credits_charged, 0)
+    assert.deepEqual([await paidBy(free), await left(to)], [[to, 0], 5])
+
+    const classId = await addClass({ creditCost: 2 })
+    const unpaid = await book(who, classId, from)
+    const status = async (was: string, to: string) =>
+      expect(await call('POST', one.admin.headers, `/portal/admin/bookings/${unpaid}/status`, { from: was, to }), 200)
+    await status('booked', 'cancelled')
+    await harness.db.update(schema.clientPackages).set({ creditsOrSessionsRemaining: 0, active: false }).where(eq(schema.clientPackages.id, from))
+    await status('cancelled', 'attended')
+    assert.deepEqual(await paidBy(unpaid), [from, 0])
+    await cost(classId, 4)
+    const plan = expect(await change(unpaid, from, to), 200)
+    assert.deepEqual([plan.from.credits_returned, plan.to.credits_charged], [0, 2])
+    assert.deepEqual([await paidBy(unpaid), await left(from), await left(to)], [[to, 2], 0, 3])
+  })
+
   test('PKG-116 the credit goes back to a package that has expired, with a warning, and the package keeps its dates and never returns to Not started', async () => {
     const who = await member()
     const from = await holds(who, 'credit_bundle', { endsIn: null, credits: 1, validityDays: 30 })

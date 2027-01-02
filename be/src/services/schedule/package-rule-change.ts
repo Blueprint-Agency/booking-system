@@ -14,9 +14,11 @@
  * cancel in one transaction — the class's own edit transaction — and each
  * member is emailed `class_rule_cancelled` once it has committed.
  *
- * A booking already checked in is left alone: its member is in the room.
+ * A booking already checked in is left alone: its member is in the room. One
+ * marked before that could be so is a booking like another
+ * (`bookings/early-marks.ts`).
  */
-import { and, asc, eq, ne } from 'drizzle-orm'
+import { and, asc, eq, ne, or } from 'drizzle-orm'
 import { db } from '../../db'
 import { bookings } from '../../db/schema/bookings'
 import { classPackages, clientPackages } from '../../db/schema/packages'
@@ -24,7 +26,10 @@ import { classes } from '../../db/schema/schedule'
 import { classTypes } from '../../db/schema/catalog'
 import { clients } from '../../db/schema/identity'
 import { acceptsPackage, type PackageRule } from '../packages/selection'
+import { now as clockNow } from '../../lib/clock'
 import { cancelBookingInTx } from '../bookings/cancel'
+import { windowMinutes } from '../bookings/check-in'
+import { markedEarly } from '../bookings/early-marks'
 import { packageDisplayName } from '../bookings/book'
 import type { Promotion } from '../waitlist/promote'
 import { sendTemplatedEmail } from '../notifications/send'
@@ -48,16 +53,19 @@ interface RuleCancellation {
 
 /** The class's confirmed bookings the rule does not accept the payer of. */
 async function bookingsRefusedBy(reader: Tx | typeof db, tenantId: string, classId: string, rule: PackageRule) {
+  const early = markedEarly(classes.startsAt, clockNow(), await windowMinutes(reader, tenantId))
   const rows = await reader
     .select({
       bookingId: bookings.id,
       clientId: bookings.clientId,
+      markedEarly: early,
       used: bookings.creditsOrSessionsUsed,
       kind: clientPackages.kind,
       sourceClassPackageId: clientPackages.sourceClassPackageId,
       catalogueName: classPackages.name,
     })
     .from(bookings)
+    .innerJoin(classes, and(eq(classes.tenantId, bookings.tenantId), eq(classes.id, bookings.classId)))
     // A booking nothing paid for (an unpaid import) was not paid by a package
     // the class refuses, so it is not one to cancel.
     .innerJoin(clientPackages, eq(clientPackages.id, bookings.clientPackageId))
@@ -66,8 +74,7 @@ async function bookingsRefusedBy(reader: Tx | typeof db, tenantId: string, class
       and(
         eq(bookings.tenantId, tenantId),
         eq(bookings.classId, classId),
-        eq(bookings.state, 'confirmed'),
-        ne(bookings.checkInState, 'attended'),
+        or(and(eq(bookings.state, 'confirmed'), ne(bookings.checkInState, 'attended')), early),
       ),
     )
     // A fixed order, so the bookings are cancelled in the same sequence whichever
@@ -106,6 +113,7 @@ export async function applyRuleChange(
       credit: 'return',
       ...(actorStaffId ? { actorStaffId } : {}),
       studioReason: 'package_rule_changed',
+      undoMark: b.markedEarly,
     })
     promotions.push(...done.promotions)
     cancellations.push({

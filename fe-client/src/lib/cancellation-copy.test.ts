@@ -117,6 +117,7 @@ test("CXL-90 a member already checked in is offered no cancel, which the server 
   const now = Date.parse("2026-09-18T00:00:00Z");
   const upcoming = { state: "confirmed" as const, starts_at: "2026-09-18T00:10:00Z" };
   assert.equal(memberCanCancel({ ...upcoming, check_in_state: "attended" }, now), false);
+  assert.equal(memberCanCancel({ state: "no_show", starts_at: upcoming.starts_at, check_in_state: "no_show" }, now), false);
   assert.equal(memberCanCancel({ ...upcoming, check_in_state: "pending" }, now), true);
 });
 

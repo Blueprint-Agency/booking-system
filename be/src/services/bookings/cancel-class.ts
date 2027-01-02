@@ -20,6 +20,7 @@ import { classes } from '../../db/schema/schedule'
 import { classTypes } from '../../db/schema/catalog'
 import { staffUsers } from '../../db/schema/identity'
 import { bookings, cancellations } from '../../db/schema/bookings'
+import { owedStates } from './seats'
 import { byStaff, recordStatusChange } from './status-history'
 import { lockPackages, refundCredits } from '../packages/ledger'
 import { computeEventState } from '../policy/event-state'
@@ -137,8 +138,9 @@ export async function cancelClassInTx(
     if (!recordedAfter || held) throw new ConflictError('class_completed')
   }
 
-  // All confirmed bookings → cancel + refund, below. Locked before the check-in
-  // question, so a check-in in flight is either counted here or refused after.
+  // All confirmed bookings → cancel + refund, below, with any marked a No-show
+  // before the start (`owedStates`). Locked before the check-in question, so a
+  // check-in in flight is either counted here or refused after.
   const confirmed = await tx
     .select({
       id: bookings.id,
@@ -152,7 +154,7 @@ export async function cancelClassInTx(
       and(
         eq(bookings.tenantId, tenantId),
         eq(bookings.classId, classId),
-        eq(bookings.state, 'confirmed'),
+        inArray(bookings.state, owedStates(cls.startsAt, now)),
       ),
     )
     .for('update')

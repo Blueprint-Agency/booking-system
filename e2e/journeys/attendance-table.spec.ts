@@ -124,7 +124,7 @@ test('CHK-15, CHK-47 a change of status shows on the class page, the Attendance 
   await expect(page.getByRole('link', { name: new RegExp(catalogue.attendanceClassType) }).first()).toContainText('16 to mark')
 })
 
-test('CXL-95 a late cancel stays where it is until the list is asked for again, and its returned credit puts it under Cancelled', async ({
+test('CXL-95, CXL-113 a late cancel stays where it is until the list is asked for again, its returned credit puts it under Cancelled, and once she is added again it points at that booking', async ({
   page,
 }) => {
   const { catalogue } = studio()
@@ -155,7 +155,7 @@ test('CXL-95 a late cancel stays where it is until the list is asked for again, 
 
   await filter(page, 'Cancelled').click()
   await expect(rows(page)).toHaveCount(1)
-  await expect(bea.getByRole('combobox')).toHaveCount(0)
+  await expect(bea.getByRole('combobox')).toHaveAccessibleName('Cancelled, status for Bea Lindqvist')
   // Where the credit went is in the row, and on a phone in its details.
   await expect(bea.getByTestId('client-outcome')).toContainText('credit returned')
   await expect(bea.getByTestId('client-outcome')).toBeVisible()
@@ -165,13 +165,72 @@ test('CXL-95 a late cancel stays where it is until the list is asked for again, 
   await expect(details.getByRole('definition').last()).toContainText('credit returned')
   await page.setViewportSize({ width: 1280, height: 720 })
 
-  // Back on the class the only way there is: added again, the live booking is her row.
+  // Added again, the live booking is her row.
   await page.getByRole('button', { name: 'Add member' }).click()
   await page.getByLabel('Search members').fill('Bea Lind')
   await page.getByRole('button', { name: 'Add Bea Lindqvist' }).click()
   await expect(bea).toHaveAttribute('data-status', 'booked')
   await expect(filter(page, 'All')).toHaveAttribute('aria-pressed', 'true')
   await expect(filter(page, 'All')).toHaveText(/All\s*16/)
+  const code = (await bea.getAttribute('data-booking-code'))!
+
+  // The cancelled one can't be brought back beside it: the question points at the other.
+  await filter(page, 'Cancelled').click()
+  await expect(bea).toHaveAttribute('data-status', 'cancelled')
+  await choose(bea, 'Attended')
+  const twice = page.getByRole('dialog', { name: 'Bea Lindqvist is already on this class' })
+  await expect(twice).toContainText(code)
+  await expect(twice.getByTestId('status-confirm')).toHaveCount(0)
+  await twice.getByRole('button', { name: 'Show that booking' }).click()
+  await expect(twice).toHaveCount(0)
+  await expect(rows(page)).toHaveCount(1)
+  await expect(bea).toHaveAttribute('data-booking-code', code)
+})
+
+test('CXL-107 Attended, Cancelled and Attended again: the question says what becomes of the credit, and the balance follows each time', async ({
+  page,
+}) => {
+  const { catalogue } = studio()
+  await holdAdminSession(page, admin)
+  await openClassPage(page)
+  const hugo = rowOf(page, 'Hugo Ferreira')
+  const left = cellOf(hugo, 'Left')
+  const before = Number(await left.textContent())
+  expect(before).toBeGreaterThan(0)
+
+  await choose(hugo, 'Attended')
+  await expect(hugo).toHaveAttribute('data-status', 'attended')
+  await expect(left).toHaveText(String(before))
+
+  await choose(hugo, 'Cancelled')
+  const cancel = page.getByRole('dialog', { name: "Cancel Hugo Ferreira's booking?" })
+  await expect(cancel).toContainText(`1 credit goes back to ${catalogue.packageName}`)
+  await cancel.getByTestId('status-confirm').click()
+  await expect(hugo).toHaveAttribute('data-status', 'cancelled')
+  await expect(left).toHaveText(String(before + 1))
+
+  await hugo.getByRole('combobox').click()
+  await expect(page.getByRole('option')).toHaveText([
+    'BookedCredit taken again',
+    'AttendedCredit taken again',
+    'No-showCredit taken again',
+    'Late cancelCredit taken again',
+    'Cancelled',
+  ])
+  await expect(page.getByRole('option', { selected: true })).toHaveText('Cancelled')
+  await page.getByRole('option', { name: /^Attended/ }).click()
+  const back = page.getByRole('dialog', { name: 'Mark Hugo Ferreira as attended?' })
+  await expect(back).toContainText(`Takes 1 credit from ${catalogue.packageName}.`)
+  await back.getByRole('button', { name: 'Not now' }).click()
+  await expect(left).toHaveText(String(before + 1))
+  await choose(hugo, 'Attended')
+  await back.getByTestId('status-confirm').click()
+  await expect(hugo).toHaveAttribute('data-status', 'attended')
+  await expect(left).toHaveText(String(before))
+
+  // As the other journeys found it.
+  await choose(hugo, 'Booked')
+  await expect(hugo).toHaveAttribute('data-status', 'booked')
 })
 
 /** All of it on the screen, and under neither the bar at the top nor the one at the foot of a phone. */
@@ -628,7 +687,7 @@ test('CHK-104 when the class cannot be read again after a change, its page stays
   const who = page.locator('[data-testid="attendance-row"][data-status="booked"]').first()
   const row = page.locator(`[data-booking-id="${await who.getAttribute('data-booking-id')}"]`)
   await choose(row, 'Attended')
-  const stale = page.getByText("Couldn't refresh. This may be out of date.")
+  const stale =page.getByText("Couldn't refresh. This may be out of date.")
   await expect(stale).toBeVisible()
   await expect(row).toHaveAttribute('data-status', 'attended')
   await expect(pay).toHaveValue('321')

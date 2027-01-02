@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, type Api } from "./api";
 import {
+  askAgain,
   blockedDetail,
   changeRefusal,
   changeStatus,
   choiceDetail,
   confirmCopy,
+  confirmInRed,
   filterPills,
   keepOrder,
   methodLabel,
@@ -97,7 +99,115 @@ test("CHK-80 the menu lists the status it is now among the choices, and is empty
   assert.deepEqual(menu(row("Ada", "cancelled")), []);
 });
 
-test("CHK-81 what can't be chosen yet says why", () => {
+const broughtBack = (to: BookingStatus, over: Partial<StatusChoice> = {}) => choice(to, { credit: "taken", takes_place: true, ...over });
+
+test("CHK-108 the menu lists all five from a cancelled booking, each with what it does to the credit, and never one that can't be chosen", () => {
+  const options = [broughtBack("booked"), broughtBack("attended"), broughtBack("no_show"), choice("late_cancel", { credit: "taken" })];
+  // An older portal's choices beside them are not read.
+  const menu = statusMenuOptions(row("Ada", "cancelled", { options, choices: [] }), "credit", ZONE);
+  assert.deepEqual(menu.map((o) => [o.label, o.detail]), [
+    ["Booked", "Credit taken again"],
+    ["Attended", "Credit taken again"],
+    ["No-show", "Credit taken again"],
+    ["Late cancel", "Credit taken again"],
+    ["Cancelled", undefined],
+  ]);
+  assert.ok(menu.every((o) => !o.disabled));
+  const detail = (over: Partial<StatusChoice>, to: BookingStatus = "booked") => choiceDetail(broughtBack(to, over), "credit");
+  assert.equal(detail({ credits: 2 }), "2 credits taken again");
+  assert.equal(detail({ credit: "kept" }), "Credit used");
+  assert.equal(detail({ credit: "none", credits: 0 }), "No credit spent");
+  assert.equal(detail({ credit: "none", credits: 0, no_credit: "package_ended" }), "No credit taken: the package has ended");
+  assert.equal(detail({ credit: "none", credits: 0, no_credit: "package_empty" }), "No credit taken: the package has too few left");
+  assert.equal(detail({ member_blocked: true }), "Member is blocked");
+  assert.equal(detail({ credit: "none", no_credit: "package_refunded", takes_place: false }, "cancelled"), "No credit returned: the package was refunded");
+  assert.equal(detail({ other_booking: { booking_id: "b2", code: "RT-2", status: "booked" } }), "Already on this class");
+});
+
+test("CXL-118 the question before a booking is brought back: who cancelled it, the place, the credit or why none is taken", () => {
+  const pkg = { name: "20 Group Classes" } as AttendanceRow["package"];
+  type As = { by?: "member" | "staff" | "automatic"; role?: "admin" | "instructor"; status?: BookingStatus; started?: boolean };
+  const ask = (c: StatusChoice, { by = "staff", status = "cancelled", ...as }: As = {}) =>
+    confirmCopy({ name: "Ada", status, package: pkg, cancellation: { cancelled_by: by } }, c, "credit", as);
+
+  assert.deepEqual(ask(broughtBack("booked")), {
+    title: "Put Ada back on this class?",
+    body: "Takes 1 credit from 20 Group Classes. They get a place again.",
+    keep: "Not now",
+    confirm: "Put back",
+  });
+  const over = (c: StatusChoice, as: As = {}) => ask(c, { ...as, started: true }).body;
+  assert.equal(over(broughtBack("attended")), "Takes 1 credit from 20 Group Classes.", "a place on a class that has started is nobody's news");
+  assert.equal(over(broughtBack("attended"), { by: "member" }), "They cancelled it themselves. Takes 1 credit from 20 Group Classes.");
+  assert.match(over(broughtBack("attended"), { by: "automatic" }), /^It was cancelled automatically\. /);
+  assert.equal(
+    ask(broughtBack("no_show", { credits: 2, early: true })).body,
+    "This class hasn't started yet. Takes 2 credits from 20 Group Classes. They get a place again.",
+  );
+  assert.equal(over(broughtBack("booked", { credit: "kept" }), { status: "late_cancel" }), "The credit stays used.");
+  const without = (no_credit: StatusChoice["no_credit"]) => over(broughtBack("booked", { credit: "none", credits: 0, no_credit }));
+  assert.equal(without("package_ended"), "No credit is taken. 20 Group Classes has ended.");
+  assert.equal(without("package_empty"), "No credit is taken. 20 Group Classes has too few left.");
+  assert.equal(without("package_refunded"), "No credit is taken. 20 Group Classes was refunded.");
+  assert.equal(without("package_on_hold"), "No credit is taken. 20 Group Classes is on hold.");
+  assert.equal(without("no_package"), "No credit is taken. No package is recorded.");
+  assert.equal(without(null), "No credit is taken.");
+  assert.match(over(broughtBack("booked", { starts_package: true })), /This starts 20 Group Classes\.$/);
+
+  const late = ask(choice("late_cancel", { credit: "taken" }));
+  assert.equal(late.title, "Mark Ada as a late cancel?");
+  assert.equal(late.body, "Takes 1 credit from 20 Group Classes.");
+
+  // A full class: an Admin is told and may go on, an Instructor is sent to one.
+  const full = broughtBack("booked", { full: true });
+  assert.equal(ask(full).body, "The class is full. This adds one more person. Takes 1 credit from 20 Group Classes.");
+  assert.equal(ask(full).confirm, "Put back");
+  assert.match(ask(full, { role: "instructor" }).body, /Ask an admin/);
+  assert.equal(ask(full, { role: "instructor" }).confirm, null);
+
+  const blocked = ask(broughtBack("booked", { member_blocked: true, full: true }));
+  assert.deepEqual([blocked.title, blocked.body, blocked.confirm], ["Ada is blocked", "Unblock them first.", null]);
+
+  // Booked again since: pointed at, and never a second.
+  const twice = ask(broughtBack("booked", { full: true, other_booking: { booking_id: "b2", code: "RT-2", status: "attended" } }));
+  assert.equal(twice.title, "Ada is already on this class");
+  assert.match(twice.body, /RT-2, is marked Attended\./);
+  assert.equal(twice.confirm, null);
+});
+
+test("CHK-81 the question before an early Attended or No-show says the class hasn't started", () => {
+  const ask = (c: StatusChoice, unit: "credit" | "session" = "credit") => confirmCopy({ name: "Ada", status: "booked", package: null }, c, unit);
+  assert.deepEqual(ask(choice("attended", { early: true })), {
+    title: "Mark Ada as attended?",
+    body: "This class hasn't started yet. You can change it back.",
+    keep: "Not now",
+    confirm: "Mark as attended",
+  });
+  assert.equal(
+    ask(choice("no_show", { early: true }), "session").body,
+    "This session hasn't started yet. The session stays used. You can change it back.",
+  );
+});
+
+test("CHK-111 the No-show button is red, but for putting right what was recorded of a class that has started", () => {
+  const red = (started: boolean) =>
+    (["booked", "attended", "late_cancel", "cancelled"] as const).filter((from) => confirmInRed(from, "no_show", started));
+  assert.deepEqual(red(false), ["booked", "attended", "late_cancel", "cancelled"]);
+  assert.deepEqual(red(true), ["booked"]);
+  assert.equal(confirmInRed("booked", "cancelled", true), true);
+  assert.equal(confirmInRed("late_cancel", "cancelled", true), false, "returning a credit");
+  assert.equal(confirmInRed("cancelled", "booked", false), false);
+});
+
+test("CXL-118 a refused change is asked again as the class is now, and as it was where it can't be made any more", () => {
+  const pending = { row: row("Ada", "cancelled", { options: [broughtBack("booked")] }), choice: broughtBack("booked") };
+  const filled = row("Ada", "cancelled", { options: [broughtBack("booked", { full: true })] });
+  assert.equal(askAgain(pending, filled).choice.full, true);
+  assert.equal(askAgain(pending, row("Ada", "booked")), pending);
+  assert.equal(askAgain(pending, undefined), pending);
+});
+
+test("CHK-81 what an older backend says can't be chosen yet says why", () => {
   const blocked = (reason: Parameters<typeof blockedDetail>[0]["reason"], at: string | null = null) =>
     blockedDetail({ to: "attended", reason, at }, ZONE, new Date("2026-12-31T04:00:00.000Z"));
   assert.equal(blocked("attendance_not_open", "2026-12-31T05:00:00.000Z"), "Opens at 1:00pm");
@@ -109,24 +219,28 @@ test("CHK-81 what can't be chosen yet says why", () => {
 
 test("CHK-80 the question before a change names the member and the package, and what happens to the credit", () => {
   const pkg = { name: "20 Group Classes" } as AttendanceRow["package"];
-  const ask = (status: BookingStatus, c: StatusChoice) => confirmCopy({ name: "Ada", status, package: pkg }, c, "credit");
+  const ask = (status: BookingStatus, c: StatusChoice, started = false) =>
+    confirmCopy({ name: "Ada", status, package: pkg }, c, "credit", { started });
 
-  const noShow = ask("booked", choice("no_show"));
+  const noShow = ask("booked", choice("no_show"), true);
   assert.equal(noShow.title, "Mark Ada as a no-show?");
-  assert.match(noShow.body, /credit stays used/);
-  assert.match(noShow.body, /undo/);
-  assert.match(ask("attended", choice("no_show")).body, /attended mark is taken back/);
+  assert.equal(noShow.body, "The credit stays used. You can change it back.");
+  assert.equal(ask("attended", choice("no_show"), true).body, noShow.body);
 
-  assert.match(ask("booked", choice("late_cancel", { frees_place: true })).body, /place is freed\. The credit from 20 Group Classes stays used/);
-  const cancel = ask("booked", choice("cancelled", { credit: "returned", frees_place: true }));
+  const late = choice("late_cancel", { frees_place: true });
+  assert.equal(ask("booked", late).body, "Their place is freed. The credit stays used.");
+  assert.equal(ask("booked", late, true).body, "The credit stays used.", "no place to free once it has started");
+  const cancelled = choice("cancelled", { credit: "returned", frees_place: true });
+  const cancel = ask("booked", cancelled);
   assert.equal(cancel.title, "Cancel Ada's booking?");
-  assert.match(cancel.body, /1 credit goes back to 20 Group Classes\./);
+  assert.equal(cancel.body, "Their place is freed. 1 credit goes back to 20 Group Classes.");
+  assert.equal(ask("booked", cancelled, true).body, "1 credit goes back to 20 Group Classes.");
   assert.match(ask("booked", choice("cancelled", { credit: "returned", package_ended: true })).body, /has ended, so it can't be used/);
   assert.match(ask("no_show", choice("cancelled", { credit: "returned", credits: 2 })).body, /^The no-show is taken back\. .*2 credits go back/);
 
   const back = ask("late_cancel", choice("cancelled", { credit: "returned" }));
   assert.equal(back.title, "Return Ada's credit?");
-  assert.match(back.body, /place isn't taken again/);
+  assert.equal(back.body, "1 credit goes back to 20 Group Classes.");
   assert.equal(back.confirm, "Return credit");
   const nothing = ask("late_cancel", choice("cancelled", { credit: "none", credits: 0 }));
   assert.equal(nothing.title, "Change Ada to Cancelled?");
@@ -260,11 +374,14 @@ test("CHK-80 a change is sent with what the page showed, to the portal it was ma
     post: async (path: string, body?: unknown) => void calls.push([path, body]),
     get: async (path: string) => void calls.push([path]),
   } as unknown as Api;
-  await changeStatus(api, "admin", { booking_id: "b1", status: "booked" }, "attended");
-  await changeStatus(api, "instructor", { booking_id: "b2", status: "attended" }, "no_show");
+  await changeStatus(api, "admin", { booking_id: "b1", status: "booked" }, choice("attended", { confirm: false }));
+  await changeStatus(api, "instructor", { booking_id: "b2", status: "attended" }, choice("no_show"));
+  await changeStatus(api, "admin", { booking_id: "b3", status: "cancelled" }, broughtBack("booked", { full: true }), { allow_clash: true });
   assert.deepEqual(calls, [
     ["/portal/admin/bookings/b1/status", { from: "booked", to: "attended" }],
-    ["/portal/instructor/bookings/b2/status", { from: "attended", to: "no_show" }],
+    // With what the question said becomes of the credit, and that the class is full.
+    ["/portal/instructor/bookings/b2/status", { from: "attended", to: "no_show", credit: "kept" }],
+    ["/portal/admin/bookings/b3/status", { from: "cancelled", to: "booked", credit: "taken", overbook: true, allow_clash: true }],
   ]);
 });
 

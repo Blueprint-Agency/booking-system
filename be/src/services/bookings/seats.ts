@@ -39,7 +39,7 @@ export type SeatRole = 'member' | 'admin' | 'instructor'
 
 type SeatDecision = { ok: true; seat: BookingSeat } | { ok: false; refusal: 'class_full' }
 
-const EMPTY: SeatCounts = { onlineUsed: 0, bufferUsed: 0, overbookUsed: 0, attending: 0 }
+export const EMPTY_SEATS: Readonly<SeatCounts> = { onlineUsed: 0, bufferUsed: 0, overbookUsed: 0, attending: 0 }
 
 /**
  * The seat a new booking takes, or why there is none.
@@ -81,6 +81,13 @@ type Reader = typeof db | Tx
 /** The booking states that hold a seat, on a class or a private session. */
 export const SEAT_HOLDING_STATES = ['confirmed', 'no_show'] as const
 
+/**
+ * The bookings a cancelled, moved or ended session owes something to. Once it
+ * has started a No-show is settled, its credit spent. Before that nobody has
+ * missed anything: staff may mark one early, and it is a booking like another.
+ */
+export const owedStates = (startsAt: Date, now: Date) => (now < startsAt ? SEAT_HOLDING_STATES : (['confirmed'] as const))
+
 /** Seat counts for many classes at once; a class with no bookings reads all zeros. */
 export async function countSeatsByClass(
   reader: Reader,
@@ -120,10 +127,10 @@ export async function countSeatsByClass(
 
 /** Seat counts for one class. Pass the transaction that holds the class row lock when deciding a seat. */
 export async function countSeats(reader: Reader, tenantId: string, classId: string): Promise<SeatCounts> {
-  return (await countSeatsByClass(reader, tenantId, [classId])).get(classId) ?? { ...EMPTY }
+  return (await countSeatsByClass(reader, tenantId, [classId])).get(classId) ?? { ...EMPTY_SEATS }
 }
 
 /** Seat counts for `id`, or zeros. For the list reads, which hold a map. */
 export function seatsOf(map: Map<string, SeatCounts>, id: string): SeatCounts {
-  return map.get(id) ?? { ...EMPTY }
+  return map.get(id) ?? { ...EMPTY_SEATS }
 }

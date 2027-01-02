@@ -1,42 +1,55 @@
 /**
  * Staff change a booking's **Status** from the attendance table: one action
- * behind the dropdown, whatever it changes from and to.
+ * behind the dropdown, whatever it changes from and to, at any time.
  *
- * What may become what is `statusOptions` (`./status.ts`), the same answer the
- * table was given. The change itself is made by the service that has always made
- * it, in one transaction:
+ * What may become what, and what that does to the credit and the place, is
+ * `statusOptions` (`./status.ts`), read here by the table's own read, so the
+ * change is the one the table offered. It is made by the service that has always
+ * made it, in one transaction:
  *
  *   - Attended, and Booked (a mark taken back) — `markAttendance` (`./check-in.ts`);
  *   - No-show — `markNoShow` (`./no-show.ts`);
  *   - Late cancel and Cancelled — a Staff cancel that keeps or returns the credit
  *     (`./cancel.ts`), which frees the place and promotes from the Waitlist;
- *   - Cancelled, from a Late cancel — `returnLateCancelCredit`.
+ *   - Cancelled, from a Late cancel — `returnLateCancelCredit`;
+ *   - a cancelled booking to anything else — `./bring-back.ts`.
  *
- * Attended to No-show and back, and either of them to a cancel, are one step: the
- * mark is taken back and the new status written together, or neither is.
+ * Each is one step: a mark taken back and the new status are written together, or
+ * neither is.
  *
  * The booking is held for the whole of it, and the caller says what they saw it
  * as, so of two staff pressing together one changes it and the other is told
- * (`status_changed`), or finds it done.
+ * (`status_changed`), or finds it done. They say too what they were told becomes
+ * of the credit: if that is no longer so, nothing is changed and they are asked
+ * again (`status_effect_changed`).
  */
 import { and, eq } from 'drizzle-orm'
-import { retryingTransaction } from '../../db'
+import { afterCommit, retryingTransaction } from '../../db'
 import type { BookingStatus } from '../../db/enums'
-import { bookings, cancellations } from '../../db/schema/bookings'
-import { purchases } from '../../db/schema/ledger'
-import { clientPackages } from '../../db/schema/packages'
+import { bookings } from '../../db/schema/bookings'
 import { classes, ptSessions } from '../../db/schema/schedule'
 import { now as clockNow } from '../../lib/clock'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
+import { sendClassBookingEmail } from '../notifications/send-booking-email'
+import { sendStudioCancelledBookingEmail } from '../notifications/send-notices'
+import { lockPackages } from '../packages/ledger'
 import type { Tx } from '../schedule/roster'
 import { tenantTimezone } from '../tenants/tenants'
-import { attendanceTable, readRosterBookings, type AttendanceTable, type RosterSession } from './attendance-table'
+import {
+  attendanceTable,
+  readRosterBookings,
+  type AttendanceTable,
+  type RosterBooking,
+  type RosterSession,
+} from './attendance-table'
+import { bringBack, recordAsLateCancel } from './bring-back'
 import { cancelBookingInTx, returnLateCancelCredit, sendCancelEmails, type CancelInput } from './cancel'
 import { markAttendance, windowMinutes, type CheckInSource } from './check-in'
 import { checkInOpensAt } from './check-in-window'
 import { lockForCancel } from './lock-for-cancel'
+import { clashError, lockMemberTime, memberClash } from './member-time'
 import { markNoShow } from './no-show'
-import { bookingStatusSql, statusOptions, type StatusFacts } from './status'
+import { isLive, type CreditEffect, type StatusChoice } from './status'
 
 export interface ChangeStatusInput {
   bookingId: string
@@ -45,8 +58,14 @@ export interface ChangeStatusInput {
   to: BookingStatus
   staffId: string
   source: CheckInSource
-  /** Manage rosters, which every change that cancels a booking needs. An Admin always has it. */
+  /** Manage rosters, which cancelling a booking or bringing one back needs. An Admin always has it. */
   managesRosters: boolean
+  /** What they were told becomes of the credit. Left out, the change does what it can. */
+  credit?: CreditEffect
+  /** An Admin was told the class is full, and goes over. Ignored for an Instructor. */
+  overbook?: boolean
+  /** They were told of the member's booking at an overlapping time. */
+  allowClash?: boolean
 }
 
 export interface ChangeStatusResult {
@@ -65,33 +84,77 @@ const STATUS_NAME: Record<BookingStatus, string> = {
 
 export async function changeBookingStatus(tenantId: string, input: ChangeStatusInput): Promise<ChangeStatusResult> {
   const { bookingId, from, to, staffId, source, managesRosters } = input
-  const cancels = to === 'late_cancel' || to === 'cancelled'
+  const changesRoster = !isLive(from) || !isLive(to)
   // Before anything is said of the booking, as the permission on a cancel is.
-  if (cancels && !managesRosters) throw new ForbiddenError('forbidden_permission', { required: 'manage_rosters' })
+  if (changesRoster && !managesRosters) throw new ForbiddenError('forbidden_permission', { required: 'manage_rosters' })
+  const reader = {
+    timezone: await tenantTimezone(tenantId),
+    mayCancel: managesRosters,
+    withContact: source === 'admin',
+  }
 
   const session = await retryingTransaction('booking status change', async tx => {
-    // A cancel holds the class before its booking; taken the other way round,
-    // two of them could wait for each other.
-    if (cancels) await lockForCancel(tx, tenantId, { bookingIds: [bookingId] })
-    const b = await holdBooking(tx, tenantId, bookingId)
-    if (source === 'instructor' && b.instructorId !== staffId) {
+    // A cancel, a booking and a promotion all hold the class before its
+    // bookings; taken the other way round, two of them could wait for each other.
+    if (changesRoster) await lockForCancel(tx, tenantId, { bookingIds: [bookingId] })
+    const held = await holdBooking(tx, tenantId, bookingId)
+    if (source === 'instructor' && held.instructorId !== staffId) {
       throw new ForbiddenError('not_your_session', { message: 'This booking is for a session you are not teaching.' })
     }
-    if (b.facts.status === to) return b.session
-    if (b.facts.status !== from) {
+    // Then the member's time and their package, in a booking's own order, so what
+    // is read of the package below is what the ledger finds.
+    if (changesRoster && held.cancelled && to !== 'cancelled') {
+      await lockMemberTime(tx, tenantId, [held.clientId])
+      if (held.clientPackageId) await lockPackages(tx, tenantId, { packageIds: [held.clientPackageId] })
+    }
+    const now = clockNow()
+    const booking = (await readRosterBookings(tenantId, [held.session], { ...reader, now }))
+      .get(held.session.id)!
+      .find(b => b.bookingId === bookingId)!
+
+    if (booking.status === to) return held.session
+    if (booking.status !== from) {
       throw new ConflictError('status_changed', {
-        message: `Someone else changed this booking to ${STATUS_NAME[b.facts.status]}. Nothing was changed.`,
-        status: b.facts.status,
+        message: `Someone else changed this booking to ${STATUS_NAME[booking.status]}. Nothing was changed.`,
+        status: booking.status,
       })
     }
-    refuseUnlessPossible(b.facts, to, managesRosters)
+    const choice = booking.options.find(c => c.to === to)
+    if (!choice) throw refusal(booking, held.session, to)
+    if (input.credit && input.credit !== choice.credit) {
+      throw new ConflictError('status_effect_changed', {
+        message: 'The credit changed while this was open. Please check again.',
+      })
+    }
+    if (choice.takesPlace) await refuseWithoutPlace(tx, tenantId, held, booking, choice, { ...input, now })
 
-    if (to === 'attended' || to === 'booked') {
-      await markAttendance(tenantId, { bookingId, staffId, attended: to === 'attended', source })
+    const started = held.session.startsAt <= now
+    const by = { bookingId, source, staffId, now }
+    if (!isLive(from)) {
+      if (to === 'cancelled') {
+        const { clientId, clientPackageId } = held
+        const creditsUsed = booking.creditsUsed ?? 0
+        await returnLateCancelCredit(tx, tenantId, { id: bookingId, clientId, clientPackageId, creditsUsed }, staffId)
+      } else if (to === 'late_cancel') {
+        await recordAsLateCancel(tx, tenantId, held, choice, by)
+        // The email that told them it was cancelled said the credit came back.
+        // The one a staff late cancel sends says it did not; it also says the
+        // studio cancelled, so a member who cancelled themselves is not sent it.
+        if (!started && choice.credit === 'taken' && booking.cancellation?.actor !== 'member') {
+          afterCommit(() => sendStudioCancelledBookingEmail(tenantId, { bookingId, refundOutcome: 'forfeited' }))
+        }
+      } else {
+        const on = { ...held, classId: held.session.id, capacities: held.session.capacities!, started }
+        await bringBack(tx, tenantId, on, choice, { ...by, overbook: input.overbook ?? false })
+        // They were told it was cancelled: a booking's own confirmation tells them
+        // it stands. Not one marked a No-show, who is not expected, and nobody is
+        // written to about a class that has started.
+        if (!started && to !== 'no_show') afterCommit(() => sendClassBookingEmail(tenantId, bookingId))
+      }
+    } else if (to === 'attended' || to === 'booked') {
+      await markAttendance(tenantId, { bookingId, staffId, attended: to === 'attended', source, anyTime: true })
     } else if (to === 'no_show') {
-      await markNoShow(tenantId, { bookingId, actorStaffId: staffId, source, undoMark: from === 'attended' })
-    } else if (from === 'late_cancel') {
-      await returnLateCancelCredit(tx, tenantId, { id: bookingId, ...b.paid, creditsUsed: b.facts.creditsUsed }, staffId)
+      await markNoShow(tenantId, { bookingId, actorStaffId: staffId, source, undoMark: from === 'attended', anyTime: true })
     } else {
       const cancel: CancelInput = {
         bookingId,
@@ -100,113 +163,151 @@ export async function changeBookingStatus(tenantId: string, input: ChangeStatusI
         credit: to === 'cancelled' ? 'return' : 'keep',
         undoMark: from !== 'booked',
       }
-      sendCancelEmails(tenantId, cancel, await cancelBookingInTx(tx, tenantId, cancel))
+      const cancelled = await cancelBookingInTx(tx, tenantId, cancel)
+      // Once the class has started this is a record being put right, and may be
+      // put right again: nobody is written to, as when it is brought back.
+      if (!started) sendCancelEmails(tenantId, cancel, cancelled)
     }
-    return b.session
+    return held.session
   })
 
-  const booked = await readRosterBookings(tenantId, [session], {
-    now: clockNow(),
-    timezone: await tenantTimezone(tenantId),
-    mayCancel: managesRosters,
-    withContact: source === 'admin',
-  })
+  const booked = await readRosterBookings(tenantId, [session], { ...reader, now: clockNow() })
   return { status: to, table: attendanceTable(booked.get(session.id)!) }
 }
 
-/**
- * Refuse a change no rule allows at any time: bringing a cancelled booking back, a
- * Late cancel on a ClassPass booking, cancelling a private session from here. A
- * change that is only too early, or whose credit can't go back, passes: the
- * service that makes it refuses it in its own words.
- */
-function refuseUnlessPossible(b: StatusFacts, to: BookingStatus, mayCancel: boolean): void {
-  if (!b.sessionActive && b.status !== 'late_cancel' && b.status !== 'cancelled') {
-    throw new ConflictError('session_cancelled', {
-      message: `This ${b.kind === 'class' ? 'class' : 'session'} was cancelled, so its attendance can't be changed.`,
+/** Why a change is not among the booking's choices, in words. */
+function refusal(b: RosterBooking, session: RosterSession, to: BookingStatus): ConflictError {
+  const isClass = session.kind === 'class'
+  if (!session.active) {
+    return new ConflictError('session_cancelled', {
+      message: `This ${isClass ? 'class' : 'session'} was cancelled, so its bookings can't be changed.`,
     })
   }
-  const { choices, blocked } = statusOptions(b, { now: clockNow(), mayCancel })
-  const tooEarly = to === 'no_show' && (b.status === 'booked' || b.status === 'attended')
-  if (tooEarly || [...choices, ...blocked].some(c => c.to === to)) return
-  throw new ConflictError('status_change_not_allowed', {
-    message:
-      b.status === 'cancelled' || b.status === 'late_cancel'
-        ? `A ${STATUS_NAME[b.status]} booking can't be changed to ${STATUS_NAME[to]}. To book them again, use Add member.`
-        : b.kind === 'pt'
-          ? 'A private session is cancelled from its own page.'
-          : `This booking can't be changed to ${STATUS_NAME[to]}.`,
-  })
+  const message = !isClass
+    ? isLive(b.status)
+      ? 'A private session is cancelled from its own page.'
+      : "A cancelled private session can't be brought back from here."
+    : to === 'late_cancel'
+      ? "A ClassPass booking spent no credit here, so it can't be a late cancel."
+      : "ClassPass cancelled this booking, so it can't be brought back here."
+  return new ConflictError('status_change_not_allowed', { message })
 }
 
-/** The booking, held until the transaction ends, with what its Status rules read. */
-async function holdBooking(tx: Tx, tenantId: string, bookingId: string) {
+/**
+ * A booking brought back takes its place as Add member would: never for a
+ * blocked member while the class is still to come, never beside another of the member's on the class, over the class's places only by an Admin
+ * who was told, and at an overlapping time only by staff who were told. Once the
+ * class has started an overlap is history, and is not asked about.
+ */
+async function refuseWithoutPlace(
+  tx: Tx,
+  tenantId: string,
+  held: HeldBooking,
+  booking: RosterBooking,
+  choice: StatusChoice,
+  { source, overbook, allowClash, now }: Pick<ChangeStatusInput, 'source' | 'overbook' | 'allowClash'> & { now: Date },
+): Promise<void> {
+  const { other } = choice
+  if (choice.blocked) {
+    throw new ConflictError('client_blocked', { message: 'This member is blocked. Unblock them first.' })
+  }
+  if (other) {
+    throw new ConflictError('already_booked', {
+      message: `${booking.name} has another booking on this class, ${other.code}, marked ${STATUS_NAME[other.status]}. Change that one instead.`,
+      booking_id: other.id,
+      code: other.code,
+    })
+  }
+  if (choice.full && source === 'instructor') {
+    throw new ConflictError('class_full', { message: 'This class is full. Ask an admin to bring them back.' })
+  }
+  if (choice.full && !overbook) {
+    throw new ConflictError('class_full', { message: 'This class is full now. Nothing was saved. Read it again, then choose.' })
+  }
+  const { startsAt } = held.session
+  if (allowClash || startsAt <= now) return
+  const window = { startsAt, endsAt: held.endsAt }
+  const clash = await memberClash(tx, tenantId, held.clientId, window, { kind: 'class', id: held.session.id })
+  if (clash) throw await clashError(tx, tenantId, held.clientId, clash)
+}
+
+interface HeldBooking {
+  clientId: string
+  clientPackageId: string | null
+  /** Cancelled, a Late cancel included. */
+  cancelled: boolean
+  session: RosterSession
+  endsAt: Date
+  instructorId: string
+}
+
+/** The booking, held until the transaction ends, and the session it is for. */
+async function holdBooking(tx: Tx, tenantId: string, bookingId: string): Promise<HeldBooking> {
   const [held] = await tx
-    .select({ kind: bookings.kind })
+    .select({
+      kind: bookings.kind,
+      state: bookings.state,
+      clientId: bookings.clientId,
+      clientPackageId: bookings.clientPackageId,
+      classId: bookings.classId,
+      ptSessionId: bookings.ptSessionId,
+    })
     .from(bookings)
     .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
     .for('update')
     .limit(1)
   if (!held) throw new NotFoundError('booking_not_found')
-  if (held.kind === 'workshop') {
+  const { kind, clientId, clientPackageId } = held
+  if (kind === 'workshop') {
     throw new BadRequestError('workshop_check_in_unsupported', { message: 'Workshop attendance isn’t marked here.' })
   }
+  const booking = { clientId, clientPackageId, cancelled: held.state === 'cancelled' }
+  const minutes = await windowMinutes(tx, tenantId)
 
-  // Read once it is held, so it is the status the last change left.
-  const [row] = await tx
+  if (kind === 'class') {
+    const [cls] = await tx
+      .select({
+        startsAt: classes.startsAt,
+        endsAt: classes.endsAt,
+        lifecycle: classes.lifecycle,
+        instructorId: classes.mainInstructorId,
+        capacityOnline: classes.capacityOnline,
+        capacityBuffer: classes.capacityBuffer,
+      })
+      .from(classes)
+      .where(and(eq(classes.tenantId, tenantId), eq(classes.id, held.classId!)))
+      .limit(1)
+    if (!cls) throw new NotFoundError('class_not_found')
+    const { startsAt, endsAt, lifecycle, instructorId, ...capacities } = cls
+    const session: RosterSession = {
+      kind,
+      id: held.classId!,
+      startsAt,
+      attendanceOpensAt: checkInOpensAt(startsAt, minutes),
+      active: lifecycle === 'active',
+      capacities,
+    }
+    return { ...booking, session, endsAt, instructorId }
+  }
+  const [pt] = await tx
     .select({
-      status: bookingStatusSql('bookings', 'cancellations'),
-      source: bookings.source,
-      clientId: bookings.clientId,
-      clientPackageId: bookings.clientPackageId,
-      creditsUsed: bookings.creditsOrSessionsUsed,
-      packageExpiresAt: clientPackages.expiresAt,
-      purchaseStatus: purchases.status,
-      cls: { id: classes.id, startsAt: classes.startsAt, lifecycle: classes.lifecycle, instructorId: classes.mainInstructorId },
-      pt: {
-        id: ptSessions.id,
-        startsAt: ptSessions.startsAt,
-        lifecycle: ptSessions.lifecycle,
-        instructorId: ptSessions.instructorId,
-      },
+      startsAt: ptSessions.startsAt,
+      endsAt: ptSessions.endsAt,
+      lifecycle: ptSessions.lifecycle,
+      instructorId: ptSessions.instructorId,
     })
-    .from(bookings)
-    .leftJoin(classes, and(eq(classes.tenantId, bookings.tenantId), eq(classes.id, bookings.classId)))
-    .leftJoin(ptSessions, and(eq(ptSessions.tenantId, bookings.tenantId), eq(ptSessions.id, bookings.ptSessionId)))
-    .leftJoin(cancellations, and(eq(cancellations.tenantId, bookings.tenantId), eq(cancellations.bookingId, bookings.id)))
-    .leftJoin(
-      clientPackages,
-      and(eq(clientPackages.tenantId, bookings.tenantId), eq(clientPackages.id, bookings.clientPackageId)),
-    )
-    .leftJoin(purchases, and(eq(purchases.tenantId, bookings.tenantId), eq(purchases.id, clientPackages.purchaseId)))
-    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
+    .from(ptSessions)
+    .where(and(eq(ptSessions.tenantId, tenantId), eq(ptSessions.id, held.ptSessionId!)))
     .limit(1)
-  const on = row?.cls ?? row?.pt
-  if (!row || !on) throw new NotFoundError(held.kind === 'class' ? 'class_not_found' : 'pt_session_not_found')
-
+  if (!pt) throw new NotFoundError('pt_session_not_found')
+  const { startsAt, endsAt, lifecycle, instructorId } = pt
   const session: RosterSession = {
-    kind: held.kind,
-    id: on.id,
-    startsAt: on.startsAt,
-    attendanceOpensAt: checkInOpensAt(on.startsAt, await windowMinutes(tx, tenantId)),
-    active: on.lifecycle === 'active',
+    kind,
+    id: held.ptSessionId!,
+    startsAt,
+    attendanceOpensAt: checkInOpensAt(startsAt, minutes),
+    active: lifecycle === 'active',
+    capacities: null,
   }
-  const facts: StatusFacts = {
-    status: row.status,
-    kind: held.kind,
-    source: row.source,
-    sessionActive: session.active,
-    startsAt: session.startsAt,
-    attendanceOpensAt: session.attendanceOpensAt,
-    creditsUsed: row.creditsUsed ?? 0,
-    package: row.clientPackageId
-      ? { voided: row.purchaseStatus === 'refunded', expiresAt: row.packageExpiresAt }
-      : null,
-  }
-  return {
-    facts,
-    session,
-    instructorId: on.instructorId,
-    paid: { clientId: row.clientId, clientPackageId: row.clientPackageId },
-  }
+  return { ...booking, session, endsAt, instructorId }
 }

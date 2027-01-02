@@ -69,7 +69,7 @@ export async function join(
     // The line closes at the class Cancellation Window (§4).
     const windowHours = cls ? await classCancelWindow(tenantId) : 0
 
-    const booked = await holdsSeat(tx, tenantId, clientId, classId)
+    const booked = (await holdsSeat(tx, tenantId, clientId, classId)) !== null
     const waiting = cls ? await waitingLine(tx, tenantId, classId, now) : []
     const counts = await countSeats(tx, tenantId, classId)
 

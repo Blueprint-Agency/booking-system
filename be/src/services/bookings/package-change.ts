@@ -17,7 +17,7 @@
  * is held because a booking or a promotion for the same member takes it before
  * their packages, so the two take turns there and never meet over the packages.
  */
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { db, retryingTransaction } from '../../db'
 import { bookings } from '../../db/schema/bookings'
 import { classTypes, locations } from '../../db/schema/catalog'
@@ -67,6 +67,10 @@ async function readBooking(
       source: bookings.source,
       state: bookings.state,
       creditsUsed: bookings.creditsOrSessionsUsed,
+      lastCharged: sql<number>`coalesce((
+        select -m.delta from credit_movements m
+        where m.tenant_id = ${bookings.tenantId} and m.booking_id = ${bookings.id} and m.cause = 'booked'
+        order by m.created_at desc limit 1), 0)`,
       clientPackageId: bookings.clientPackageId,
       classId: classes.id,
       title: classTypes.name,
@@ -86,8 +90,8 @@ async function readBooking(
     .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
     .limit(1)
   if (!row) throw new NotFoundError('booking_not_found')
-  const { id, clientId, clientName, kind, source, state, creditsUsed, clientPackageId } = row
-  const bk = { id, clientId, clientName, kind, source, state, creditsUsed, clientPackageId }
+  const { id, clientId, clientName, kind, source, state, creditsUsed, lastCharged, clientPackageId } = row
+  const bk = { id, clientId, clientName, kind, source, state, creditsUsed, lastCharged, clientPackageId }
   if (!row.classId) return { bk, cls: null }
   const rule = await readClassRule(reader, tenantId, { id: row.classId, packageRuleMode: row.packageRuleMode! })
   return {

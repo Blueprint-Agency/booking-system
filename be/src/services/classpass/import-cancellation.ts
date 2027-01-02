@@ -1,11 +1,13 @@
 import { and, eq } from 'drizzle-orm'
 import { db } from '../../db'
-import { bookings, waitlistEntries } from '../../db/schema'
+import { bookings, classes, waitlistEntries } from '../../db/schema'
 import type { ClassPassEmailOutcome } from '../../db/enums'
 import { AppError } from '../../shared/errors'
 import { now as clockNow } from '../../lib/clock'
 import { lockClass } from '../bookings/book'
 import { cancelBooking } from '../bookings/cancel'
+import { windowMinutes } from '../bookings/check-in'
+import { markedEarly } from '../bookings/early-marks'
 import { textPieces } from './parse'
 import { closeCancelledReview, lockReviewItemsFor } from './review-items'
 
@@ -72,17 +74,26 @@ export async function placeClassPassCancellation(tenantId: string, reservationId
   )
 }
 
-/** Cancels the booking the reservation holds here; null when it holds none. */
+/**
+ * Cancels the booking the reservation holds here; null when it holds none. One
+ * staff marked before its class is cancelled like any other (`bookings/early-marks.ts`).
+ */
 async function cancelHeld(tenantId: string, reservationId: string): Promise<PlacedCancellation | null> {
   const [held] = await db
-    .select({ id: bookings.id, clientId: bookings.clientId, state: bookings.state })
+    .select({
+      id: bookings.id,
+      clientId: bookings.clientId,
+      state: bookings.state,
+      markedEarly: markedEarly(classes.startsAt, clockNow(), await windowMinutes(db, tenantId)),
+    })
     .from(bookings)
+    .innerJoin(classes, and(eq(classes.tenantId, bookings.tenantId), eq(classes.id, bookings.classId)))
     .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classpassReservationId, reservationId)))
   if (!held) return null
   const found = { bookingId: held.id, clientId: held.clientId }
-  if (held.state !== 'confirmed') return { ...found, outcome: 'noop' }
+  if (held.state !== 'confirmed' && !held.markedEarly) return { ...found, outcome: 'noop' }
   try {
-    await cancelBooking(tenantId, { source: 'classpass', bookingId: held.id })
+    await cancelBooking(tenantId, { source: 'classpass', bookingId: held.id, undoMark: held.markedEarly })
   } catch (err) {
     // Cancelled since it was read (the same cancellation, forwarded twice at
     // once), or the member was marked attended: nothing for ClassPass to undo.

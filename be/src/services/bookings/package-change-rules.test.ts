@@ -64,6 +64,7 @@ const paidBy = (p: HeldPackage | null, over: Partial<ChangeableBooking> = {}): C
   source: 'direct',
   state: 'confirmed',
   creditsUsed: p?.kind === 'unlimited' ? 0 : 1,
+  lastCharged: p?.kind === 'unlimited' ? 0 : 1,
   clientPackageId: p?.id ?? null,
   ...over,
 })
@@ -177,6 +178,13 @@ describe('package change rules', () => {
     const short = planChange(paidBy(bundle(), { creditsUsed: 2 }), cls(), bundle(), bundle({ creditsOrSessionsRemaining: 1 }), asked)
     assert.ok(!short.ok)
     assert.match(short.refusal.message, /1 credit left, and this class needs 2/)
+  })
+
+  test('PKG-141 a booking brought back with no credit taken costs what it was last charged, nothing goes back for it, and one booked free stays free', () => {
+    const unpaid = planned(bundle({ creditsOrSessionsRemaining: 0 }), bundle(), { creditsUsed: 0, lastCharged: 2 }, { creditCost: 4 })
+    assert.deepEqual([unpaid.from.creditsReturned, unpaid.to.creditsCharged, unpaid.to.remainingAfter], [0, 2, 3])
+    const free = planned(bundle(), bundle(), { creditsUsed: 0, lastCharged: 0 }, { creditCost: 2 })
+    assert.equal(free.to.creditsCharged, 0, 'the class has a price since')
   })
 
   test('PKG-116 a credit going back to an expired package warns that it can’t be used, and a plan that spent nothing does not', () => {
