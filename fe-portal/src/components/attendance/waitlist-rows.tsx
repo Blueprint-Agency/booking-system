@@ -108,7 +108,7 @@ export function WaitlistRows({
         </p>
       )}
       {found.length === 0 ? (
-        <p className="px-4 py-9 text-center text-sm text-muted">{query ? `No one matches “${query}”.` : "No one is waiting"}</p>
+        <p className="px-4 py-6 text-center md:py-9 text-sm text-muted">{query ? `No one matches “${query}”.` : "No one is waiting"}</p>
       ) : (
         <ol>
           {shown.items.map((w) => (
@@ -176,7 +176,7 @@ function WaitlistEntry({
   const remove = () => act("remove", () => removeWaitlistEntry(api!, role, classId, row.entry_id));
 
   return (
-    <li className="border-b border-border/70 px-4 py-3 text-xs last:border-b-0 md:px-6 md:text-sm" data-testid="waitlist-row">
+    <li className="border-b border-border/70 px-4 py-3 text-sm last:border-b-0 md:px-6" data-testid="waitlist-row">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-56">
           <div className="flex gap-2 break-words text-sm font-semibold text-ink">

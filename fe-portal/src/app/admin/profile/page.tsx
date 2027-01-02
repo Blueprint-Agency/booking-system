@@ -13,7 +13,7 @@ export default function AdminProfilePage() {
     <div>
       <PageHeader title="My profile" />
 
-      <div className="space-y-6">
+      <div className="space-y-part md:space-y-6">
         <FormSection title="Account">
           <AccountFacts
             items={[

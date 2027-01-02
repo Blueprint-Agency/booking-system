@@ -59,6 +59,10 @@ export interface FinanceLine {
    * per line, and which side of the studio they stand on is what `type` says.
    */
   user_name: string | null
+  /** The member's id; null on money out, and where the member is permanently deleted. */
+  client_id: string | null
+  /** The workshop a ticket is for; null on every other row. */
+  workshop_id: string | null
   location_id: string | null
   location_name: string | null
   /** True where the platform records no Location for this row at all. */
@@ -101,6 +105,12 @@ export interface FinanceLine {
   /** Whether an admin may change this row's amount. Never re-derive it. */
   editable: boolean
 }
+
+/** A row as far as the sums go: none of what only a listed one says (`getFinanceFigures` in ./list.ts). */
+export type FigureLine = Omit<
+  FinanceLine,
+  'variant' | 'refund_of' | 'client_id' | 'workshop_id' | 'location_id' | 'location_name' | 'unattributed' | 'entity_id' | 'entity_name' | 'refunded' | 'processed_by'
+>
 
 export interface FinanceTotals {
   /** Sum of List Price across money-in rows, before anything came off. */
@@ -156,6 +166,8 @@ function serialize(e: MoneyEvent): FinanceLine {
     variant: e.variant,
     refund_of: e.refundOf ?? null,
     user_name: e.party ?? e.instructorName,
+    client_id: e.partyId ?? null,
+    workshop_id: e.workshopId ?? null,
     location_id: e.locationId,
     location_name: e.locationName,
     unattributed: e.locationId == null,
@@ -326,7 +338,10 @@ function flow(
   }
 }
 
-export const moneyFlow = ({ totals, rows }: Pick<FinanceSummary, 'totals' | 'rows'>): MoneyFlow =>
+export const moneyFlow = ({
+  totals,
+  rows,
+}: Pick<FinanceSummary, 'totals'> & { rows: readonly Pick<FinanceLine, 'stripe_fee_sgd' | 'stripe_fees_missing'>[] }): MoneyFlow =>
   flow(
     {
       sales: toCents(totals.gross_sgd) - toCents(totals.discounts_sgd),

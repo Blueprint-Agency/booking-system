@@ -150,6 +150,13 @@ export interface FinanceRow {
   refund_of?: string | null;
   /** The member who paid, or the instructor being paid. */
   user_name: string | null;
+  /**
+   * The member's id, and on a workshop ticket the workshop's: the way to their
+   * pages. Null on money out, and for a member or workshop since deleted.
+   * Optional because the portal and the backend deploy apart: absent is no link.
+   */
+  client_id?: string | null;
+  workshop_id?: string | null;
   location_id: string | null;
   location_name: string | null;
   unattributed: boolean;
@@ -245,9 +252,14 @@ export interface MoneyFlow {
   profit_sgd: number;
 }
 
-/** Every filtered row, and the figures over all of them: never the visible page's. */
+/** The filtered rows, and the figures over all of them: never the visible page's. */
 export interface FinanceResponse extends MoneyFlow {
+  /** Every one, or only the first so many where that was asked (`fetchFinance`). */
   rows: FinanceRow[];
+  /** How many there are, where only the first were asked for. Absent from a backend not deployed yet, which sends them all. */
+  row_count?: number;
+  /** Beside `row_count`: whether any of them, sent or not, is a sale or a refund, and any is pay. */
+  lists?: { sales: boolean; pay: boolean };
   totals: FinanceTotals;
   instructor_totals: FinanceInstructorTotal[];
   /** Sessions with no pay set. Counted, excluded from every total. */
@@ -341,9 +353,13 @@ const toParams = (timezone: string, f: FinanceFilters) => ({
   ...(f.sort ? { sort: f.sort.by, dir: f.sort.down ? "desc" : "asc" } : {}),
 });
 
-/** `timezone` is the studio's: the period's days become its midnights. */
-export async function fetchFinance(api: Api, timezone: string, filters: FinanceFilters): Promise<FinanceResponse> {
-  return withFigures(await api.get<FinanceResponse>("/portal/admin/finance", toParams(timezone, filters)));
+/**
+ * `timezone` is the studio's: the period's days become its midnights. `first`
+ * asks for only so many rows from the top, which is what a list opens on: all of
+ * a year's are 23 MB. The figures are over every row either way.
+ */
+export async function fetchFinance(api: Api, timezone: string, filters: FinanceFilters, first?: number): Promise<FinanceResponse> {
+  return withFigures(await api.get<FinanceResponse>("/portal/admin/finance", { ...toParams(timezone, filters), ...(first ? { rows: first } : {}) }));
 }
 
 /**

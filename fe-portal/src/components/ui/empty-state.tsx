@@ -12,7 +12,7 @@ export interface EmptyStateProps {
 /** A list with nothing in it: one quiet sentence where its rows would be. */
 export function EmptyState({ title, action, bare }: EmptyStateProps) {
   const line = (
-    <div className="px-6 py-10 text-center text-sm text-muted">
+    <div className="px-6 py-6 text-center text-sm text-muted md:py-10">
       <p>{title}</p>
       {action && <div className="mt-3">{action}</div>}
     </div>

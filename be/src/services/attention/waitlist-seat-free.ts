@@ -18,14 +18,14 @@ import type { AttentionContext, AttentionProvider, CountScope, ProviderItem } fr
  *   - Instructors who may Manage rosters, which adding from the waitlist takes:
  *     the classes they are main instructor of, never a colleague's.
  *
- * The seat and line counts are the ones the waitlist itself keeps: confirmed
- * bookings in an `online` seat (`countSeats`), and `waiting` entries on a class
+ * The seat and line counts are the ones the waitlist itself keeps: bookings
+ * holding an `online` seat (`countSeats`), a No-show's included, and `waiting` entries on a class
  * that has not started (`waitingLine`).
  */
 const waitlistOf = (ctx: AttentionContext, classId: string) =>
   `/${ctx.role}/schedule/class/${classId}?tab=attendance&filter=waitlist`
 
-const onlineUsed = sql<number>`(select count(*)::int from ${bookings} where ${bookings.tenantId} = ${classes.tenantId} and ${bookings.classId} = ${classes.id} and ${bookings.state} = 'confirmed' and ${bookings.seat} = 'online')`
+const onlineUsed = sql<number>`(select count(*)::int from ${bookings} where ${bookings.tenantId} = ${classes.tenantId} and ${bookings.classId} = ${classes.id} and ${bookings.state} in ('confirmed', 'no_show') and ${bookings.seat} = 'online')`
 const waiting = sql<number>`(select count(*)::int from ${waitlistEntries} where ${waitlistEntries.tenantId} = ${classes.tenantId} and ${waitlistEntries.classId} = ${classes.id} and ${waitlistEntries.status} = 'waiting')`
 
 async function filter(ctx: AttentionContext, scope: CountScope): Promise<SQL | undefined> {

@@ -3,6 +3,8 @@
  *
  *   npx tsx tools/bench/run.ts counts  <be dir> <out.json>              queries and bytes per request
  *   npx tsx tools/bench/run.ts timed   <out.json> <base dir> <be dir>   latency, throughput and CPU, A/B
+ *   npx tsx tools/bench/run.ts cold    <out.json> <be dir> [<be dir>]   latency on a new database connection, then as it warms
+ *   npx tsx tools/bench/run.ts jobs    <be dir> <out.json>              one idle tick of every scheduled job
  *   npx tsx tools/bench/run.ts profile <be dir> <out dir>               a flamegraph per audience
  *   npx tsx tools/bench/run.ts compare <base dir> <be dir>              the two answer every request alike
  *
@@ -19,7 +21,8 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { Agent, request } from 'node:http'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { BE_DIR, BENCH_DB, headersFor, SCENARIOS, withBenchLogin, type Scenario } from './config'
+import postgres from 'postgres'
+import { BE_DIR, BENCH_DB, benchDatabaseUrl, headersFor, SCENARIOS, withBenchLogin, type Scenario } from './config'
 import { flamegraph, hottest } from './flamegraph'
 import type { Statement } from './server'
 
@@ -207,6 +210,70 @@ async function timed(out: string, dirs: string[]) {
   }
 }
 
+/**
+ * What a request costs on a database connection that was just opened, and on
+ * the same connection afterwards. One request at a time, so one connection
+ * serves them all; between two samples every connection is closed from the
+ * server's side, which is what the driver's own retirement of them amounts to.
+ */
+async function cold(out: string, dirs: string[]) {
+  const WARM = 12
+  const owner = postgres(benchDatabaseUrl('owner'), { max: 1 })
+  const servers = await Promise.all(dirs.map((dir, i) => start(dir, i)))
+  try {
+    const results = scenarios.map(scenario => ({ name: scenario.name, sides: servers.map(() => [] as number[][]) }))
+    for (const s of servers) for (const scenario of scenarios) for (let n = 0; n < 20; n++) await hit(s, scenario)
+    for (let r = 0; r < ROUNDS; r++) {
+      for (const [i, scenario] of scenarios.entries()) {
+        for (const side of r % 2 ? [...servers.keys()].reverse() : servers.keys()) {
+          await owner`select pg_terminate_backend(pid) from pg_stat_activity where usename like 'booking_app_bench_%' and datname = current_database()`
+          await new Promise(resolve => setTimeout(resolve, 100))
+          const times = []
+          for (let n = 0; n < WARM; n++) times.push((await hit(servers[side]!, scenario, r * WARM + n)).ms)
+          results[i]!.sides[side]!.push(times)
+        }
+      }
+    }
+    const median = (numbers: number[]) => round(quantile(numbers.sort((a, b) => a - b), 0.5))
+    const summary = results.map(({ name, sides }) => ({
+      name,
+      sides: sides.map(samples => ({
+        first: median(samples.map(times => times[0]!)),
+        second: median(samples.map(times => times[1]!)),
+        fifth: median(samples.map(times => times[4]!)),
+        warm: median(samples.flatMap(times => times.slice(8))),
+      })),
+    }))
+    writeFileSync(out, JSON.stringify({ dirs, ROUNDS, summary }, null, 1))
+    console.table(
+      Object.fromEntries(
+        summary.map(({ name, sides }) => [
+          name,
+          Object.fromEntries((['first', 'second', 'fifth', 'warm'] as const).map(key => [key, sides.map(s => s[key]).join(' -> ')])),
+        ]),
+      ),
+    )
+  } finally {
+    await owner.end()
+    for (const s of servers) s.child.kill()
+  }
+}
+
+/** One tick of every scheduled job at a moment when there is nothing for it to do, which is nearly all of them. */
+async function jobs(dir: string, out: string) {
+  const s = await start(dir, 0)
+  try {
+    await control(s, '/jobs')
+    await control(s, '/queries/start')
+    const ticks = await control<Array<{ name: string; ms: number; statements: Statement[] }>>(s, '/jobs')
+    await control(s, '/queries/stop')
+    writeFileSync(out, JSON.stringify(ticks, null, 1))
+    console.table(ticks.map(({ name, ms, statements }) => ({ name, queries: statements.length, dbMs: round(busy(statements)), ms: round(ms) })))
+  } finally {
+    s.child.kill()
+  }
+}
+
 async function profile(dir: string, out: string) {
   mkdirSync(out, { recursive: true })
   const s = await start(dir, 0)
@@ -267,9 +334,11 @@ async function main() {
   const [mode, ...args] = process.argv.slice(2)
   if (mode === 'counts') await counts(args[0]!, args[1]!)
   else if (mode === 'timed') await timed(args[0]!, args.slice(1))
+  else if (mode === 'cold') await cold(args[0]!, args.slice(1))
+  else if (mode === 'jobs') await jobs(args[0]!, args[1]!)
   else if (mode === 'profile') await profile(args[0]!, args[1]!)
   else if (mode === 'compare') await compare(args.slice(0, 2))
-  else throw new Error('usage: run.ts counts|timed|profile|compare …')
+  else throw new Error('usage: run.ts counts|timed|cold|jobs|profile|compare …')
 }
 
 withBenchLogin(main)

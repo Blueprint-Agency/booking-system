@@ -75,7 +75,7 @@ export default function NewCorporatePackagePage() {
           e.preventDefault();
           void run(save);
         }}
-        className="space-y-6"
+        className="space-y-part md:space-y-6"
       >
         <FormSection title="Package">
           <FieldGrid>

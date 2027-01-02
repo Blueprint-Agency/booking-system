@@ -27,7 +27,7 @@ export function FilterBar({
   const id = useId();
   const lone = Children.count(children) === 1;
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
+    <div className="flex flex-wrap items-center gap-2 md:gap-2.5">
       {search && <div className="min-w-0 flex-1 basis-32 md:max-w-xs md:basis-52">{search}</div>}
       {lone && children}
       {children && !lone && (
@@ -38,11 +38,12 @@ export function FilterBar({
             aria-expanded={open}
             aria-controls={id}
             onClick={() => setOpen((o) => !o)}
-            className={cn("md:hidden", on > 0 && "border-accent text-accent")}
+            // As tall as the search it stands beside.
+            className={cn("h-11 md:hidden", on > 0 && "border-accent text-accent")}
           >
             {on > 0 ? `Filters (${on})` : "Filters"}
           </Button>
-          <div id={id} className={cn("w-full grid-cols-1 gap-2.5 min-[300px]:grid-cols-2 md:contents", open ? "grid max-md:has-[.filter-wide]:flex max-md:has-[.filter-wide]:flex-wrap max-md:has-[.filter-wide]:*:grow max-md:has-[.filter-wide]:*:basis-2/5" : "hidden")}>
+          <div id={id} className={cn("w-full grid-cols-1 gap-2 min-[300px]:grid-cols-2 md:contents", open ? "grid max-md:has-[.filter-wide]:flex max-md:has-[.filter-wide]:flex-wrap max-md:has-[.filter-wide]:*:grow max-md:has-[.filter-wide]:*:basis-2/5" : "hidden")}>
             {children}
           </div>
         </>
@@ -54,7 +55,7 @@ export function FilterBar({
 /** Under a `FilterBar`: what is listed, as facts side by side, and Clear filters while anything narrows it. */
 export function ListCount({ children, onClear }: { children?: ReactNode; onClear?: () => void }) {
   return (
-    <div className="flex min-h-9 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted">
+    <div className="flex min-h-7 flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted max-md:-my-1 md:min-h-9">
       <p role="status" className="flex flex-wrap gap-x-5 gap-y-1">
         {children}
       </p>
@@ -62,7 +63,7 @@ export function ListCount({ children, onClear }: { children?: ReactNode; onClear
         <button
           type="button"
           onClick={onClear}
-          className="min-h-9 rounded font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="press-area min-h-9 rounded font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           Clear filters
         </button>

@@ -30,13 +30,14 @@ import {
   ListCount,
   LoadFailure,
   NARROW,
+  PAGE_SIZES,
   Pagination,
   SearchField,
   TableCard,
   TableHead,
   TableRow,
 } from "@/components/ui";
-import { Link } from "@/components/ui/link";
+import { NewTabLink } from "@/components/ui/new-tab-link";
 import { fetchActiveLocations, type CatalogLocation } from "@/lib/catalog";
 import type { DateRange } from "@/lib/date-range";
 import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
@@ -69,7 +70,10 @@ import {
 import {
   amountOf,
   cameBack,
+  customerHref,
   inPlace,
+  itemHref,
+  pageShown,
   paidLine,
   paidThroughText,
   paidWhere,
@@ -78,6 +82,7 @@ import {
   plural,
   rowKey,
   signedSgd,
+  staffHref,
   staffLine,
   staffOf,
   staffRole,
@@ -91,7 +96,7 @@ import { useRowBusy } from "@/lib/use-busy";
 import { useRead } from "@/lib/use-read";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
-import { LINK, PayAmount, PayHistory, type PayDrafts } from "./pay-amount";
+import { PayAmount, PayHistory, type PayDrafts } from "./pay-amount";
 import { needsAmount } from "./summary";
 
 /** Date, customer, item, who sold or taught it and the amount; the type and how it was paid have columns where there is room. */
@@ -105,6 +110,9 @@ const ROOMY = "hidden @[940px]:block";
 const COLUMN = "hidden @[640px]:block";
 /** Beside a box 36px high, a line of text stands at its middle; and a figure ends where the box's do. */
 const TEXT = "@[640px]:pt-2 @[640px]:pointer-coarse:pt-3";
+
+/** What a list opens with: its first page at any size, and the next three at the usual one. */
+const FIRST_ROWS = Math.max(...PAGE_SIZES);
 
 const NEWEST: LedgerSort = { by: "date", down: true };
 /** Figures and dates start at the most; words at A. */
@@ -167,6 +175,8 @@ export function Report({
   const [error, setError] = useState<LoadError | null>(null);
   // Set when a reading behind the list failed: the rows still show, and say so.
   const [stale, setStale] = useState(false);
+  /** The page asked for, when the rest of the rows it needs could not be read. */
+  const [unturned, setUnturned] = useState<number | null>(null);
   const data = loaded?.period === period ? loaded.answer : null;
   const current = loaded?.asked === asked;
   /**
@@ -182,16 +192,23 @@ export function Report({
   const latest = useRef(0);
   /** What the list on screen answers; null while there is none, a first read that failed included. */
   const have = useRef<string | null>(null);
+  // The page remembers what it was chosen for: any other list reads from page one.
+  const [paged, setPaged] = useState({ asked, page: 1 });
+  /** A page whose rows are on their way, and the one on screen until then. A ref: whichever read is the newest settles it. */
+  const wanted = useRef<{ asked: string; page: number; from: number } | null>(null);
   const load = useCallback(
     async ({ fresh = false }: { fresh?: boolean } = {}) => {
+      // A list not seen yet opens on its first pages. Asked for again, it is read whole.
+      const first = have.current === asked ? undefined : FIRST_ROWS;
       // The same question again is read behind the rows, and leaves each where it is.
       const same = !fresh && have.current === asked;
       if (!api) return;
       const seq = ++latest.current;
       setStale(false);
+      setUnturned(null);
       setError(null);
       try {
-        const answer = await fetchFinance(api, timezone, { ...toLedger(filter), sort, range, entity });
+        const answer = await fetchFinance(api, timezone, { ...toLedger(filter), sort, range, entity }, first);
         if (seq !== latest.current) return;
         setLoaded((was) => ({
           period,
@@ -199,10 +216,18 @@ export function Report({
           answer: same && was?.asked === asked ? { ...answer, rows: inPlace(was.answer.rows, answer.rows, justSet.current) } : answer,
         }));
         have.current = asked;
+        wanted.current = null;
+        if (first) setPaged({ asked, page: 1 });
       } catch (err) {
+        if (seq !== latest.current) return;
+        // Back to the page on screen: still asked for, the other would turn up
+        // by itself with the next read, under somebody typing.
+        const turn = wanted.current?.asked === asked ? wanted.current : null;
+        wanted.current = null;
+        if (turn) setPaged({ asked, page: turn.from });
         // A `401` or maintenance is answered by the sign-in and the maintenance screen.
-        if (seq !== latest.current || answeredElsewhere(err)) return;
-        if (same) return setStale(true);
+        if (answeredElsewhere(err)) return;
+        if (same) return turn ? setUnturned(turn.page) : setStale(true);
         have.current = null;
         setError(loadError(err));
       }
@@ -233,12 +258,14 @@ export function Report({
   const ready = current && !error && (data?.rows.length ?? 0) > 0;
   useEffect(() => onReady(ready), [onReady, ready]);
 
-  // The page remembers what it was chosen for: any other list reads from page one.
-  const [paged, setPaged] = useState({ asked, page: 1 });
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const rows = data?.rows ?? [];
-  const page = Math.min(paged.asked === asked ? paged.page : 1, Math.max(1, Math.ceil(rows.length / pageSize)));
+  const count = data?.row_count ?? rows.length;
+  const askedPage = Math.min(paged.asked === asked ? paged.page : 1, Math.max(1, Math.ceil(count / pageSize)));
+  const page = pageShown({ asked: askedPage, pageSize, held: rows.length, count });
   const visible = rows.slice((page - 1) * pageSize, page * pageSize);
+  /** Waiting for a page past those the list opened with: it turns when the rest is in. */
+  const turning = askedPage > page;
 
   const [opened, setOpened] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -249,6 +276,19 @@ export function Report({
     box?.focus({ preventScroll: true });
     box?.scrollIntoView({ block: "center" });
   }, [focusFirst, active, current, onFocused]);
+
+  function turnTo(n: number) {
+    // Said here and not by disabling the arrows, which would throw the focus away.
+    if (turning) return;
+    if (pageShown({ asked: n, pageSize, held: rows.length, count }) < n) {
+      // Another list is on its way in place of this one.
+      if (!current) return;
+      wanted.current = { asked, page: n, from: page };
+      void load();
+    }
+    setPaged({ asked, page: n });
+    list.current?.scrollIntoView({ block: "nearest" });
+  }
 
   function narrow(patch: Partial<ReportFilter>) {
     justSet.current = new Set();
@@ -294,7 +334,7 @@ export function Report({
   const other = unlisted(filter);
   const toSet = unsetCount(unset, filter, current ? data?.unpriced_count : undefined);
   const edited = new Set((data?.edited_pay ?? []).map((e) => `${e.pay_kind}:${e.id}:${e.instructor_id}`));
-  const pastMonth = rows.some((r) => r.editable) ? pastMonthNotice(range, today) : null;
+  const pastMonth = (data?.lists?.pay ?? rows.some((r) => r.editable)) ? pastMonthNotice(range, today) : null;
   const head = (by: LedgerSortKey, label: string, className?: string, end?: boolean) => (
     <ColumnHead
       className={className}
@@ -366,7 +406,7 @@ export function Report({
 
       <div>
         <ListCount onClear={narrowed ? () => narrow(NO_FILTER) : undefined}>
-          {data && !error && <Totals data={data} count={rows.length} narrowed={narrowed} />}
+          {data && !error && <Totals data={data} count={count} narrowed={narrowed} />}
         </ListCount>
         {pastMonth && <p className="text-xs text-muted">{pastMonth}</p>}
       </div>
@@ -381,7 +421,7 @@ export function Report({
           <Loader2 aria-label="Loading" className="h-5 w-5 animate-spin" />
         </div>
       ) : (
-        <div ref={list} aria-busy={!current} className={cn("transition-opacity", !current && "opacity-60")}>
+        <div ref={list} aria-busy={!current || turning} className={cn("transition-opacity", (!current || turning) && "opacity-60")}>
           <TableCard>
             {rows.length === 0 ? (
               <p className="px-4 py-10 text-center text-sm text-muted">
@@ -399,7 +439,8 @@ export function Report({
                     {head("conducted_by", "Staff")}
                     {head("amount", "Amount", "pr-3", true)}
                   </TableHead>
-                  <div role="rowgroup">
+                  {/* About to be another page's rows: nothing can be typed in these. */}
+                  <div role="rowgroup" inert={turning}>
                     {visible.map((r) => {
                       const key = rowKey(r);
                       return (
@@ -428,15 +469,27 @@ export function Report({
                     })}
                   </div>
                 </DataTable>
+                {unturned !== null && (
+                  <LoadFailure
+                    what="the rest of the report"
+                    variant="inline"
+                    className="m-3"
+                    onRetry={() => {
+                      // This button goes with its message, and the focus would go with it.
+                      list.current?.querySelector<HTMLElement>('button[aria-label="Next page"]')?.focus();
+                      turnTo(unturned);
+                    }}
+                  />
+                )}
                 <Pagination
                   page={page}
                   pageSize={pageSize}
-                  total={rows.length}
-                  onPageChange={(n) => {
-                    setPaged({ asked, page: n });
-                    list.current?.scrollIntoView({ block: "nearest" });
-                  }}
+                  total={count}
+                  onPageChange={turnTo}
                   onPageSizeChange={(n) => {
+                    wanted.current = null;
+                    // Its number is of pages of the size just left.
+                    setUnturned(null);
                     setPageSize(n);
                     setPaged({ asked, page: 1 });
                   }}
@@ -458,12 +511,13 @@ export { NEWEST };
  * the whole studio's, so a narrowed list has none, and says only what it holds.
  */
 function Totals({ data, count, narrowed }: { data: FinanceResponse; count: number; narrowed: boolean }) {
-  const some = (of: (r: FinanceRow) => boolean) => !narrowed || data.rows.some(of);
+  const sales = !narrowed || (data.lists?.sales ?? data.rows.some((r) => r.pay_kind === null && r.kind !== "fee"));
+  const pay = !narrowed || (data.lists?.pay ?? data.rows.some((r) => r.pay_kind !== null));
   return (
     <>
       <span>{plural(count, "transaction")}</span>
-      {some((r) => r.pay_kind === null && r.kind !== "fee") && <Figure label="Revenue" sgd={data.revenue_sgd} />}
-      {some((r) => r.pay_kind !== null) && <Figure label="Instructor pay" sgd={data.instructor_pay_sgd} />}
+      {sales && <Figure label="Revenue" sgd={data.revenue_sgd} />}
+      {pay && <Figure label="Instructor pay" sgd={data.instructor_pay_sgd} />}
       {(!narrowed || data.stripe_fees_sgd > 0) && <Figure label="Stripe fees" sgd={data.stripe_fees_sgd} />}
       {!narrowed && <Figure label="Profit" sgd={data.profit_sgd} />}
     </>
@@ -512,6 +566,9 @@ function ReportRow({
   const off = row.discount_sgd ?? 0;
   const name = row.user_name ?? (row.kind === "fee" ? "Stripe" : "No name");
   const muted = row.processed_by?.by === "not_set";
+  const linked = (href: string | null, text: React.ReactNode) => (href ? <NewTabLink href={href}>{text}</NewTabLink> : text);
+  const itemName = linked(itemHref(row), item ?? type);
+  const customer = customerHref(row);
   return (
     <>
       <TableRow
@@ -521,31 +578,38 @@ function ReportRow({
       >
         <Cell className={cn(COLUMN, TEXT, "text-muted")}>{when.day}</Cell>
         <Cell className={TEXT}>
-          <button
-            type="button"
-            data-compact
-            aria-expanded={open}
-            aria-label={isPay ? `${byLine ?? name}, ${item ?? type}, ${when.day}` : undefined}
-            onClick={onToggle}
-            // Pressed anywhere on the row but on what acts by itself.
-            className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
-          >
-            <ChevronRight
-              aria-hidden
-              className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-90")}
-            />
-            {/* An instructor is no customer: where there are columns, their name is under Staff. */}
-            <span className={cn("min-w-0 break-words", isPay && NARROW)}>{isPay ? (byLine ?? name) : name}</span>
-            {isPay && <span className={cn(COLUMN, "font-normal text-muted")}>–</span>}
-          </button>
-          <span className={cn(NARROW, "block pl-[22px] text-xs text-muted")}>
-            <span className="block break-words">{[item, type === item ? null : type].filter(Boolean).join(", ")}</span>
+          <div className="flex max-w-full items-start gap-1.5">
+            <button
+              type="button"
+              data-compact
+              aria-expanded={open}
+              aria-label={isPay ? `${byLine ?? name}, ${item ?? type}, ${when.day}` : name}
+              onClick={onToggle}
+              // Pressed anywhere on the row but on what acts by itself.
+              className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-90")}
+              />
+              {/* An instructor is no customer: where there are columns, their name is under Staff. */}
+              {!customer && <span className={cn("min-w-0 break-words", isPay && NARROW)}>{isPay ? (byLine ?? name) : name}</span>}
+              {isPay && <span className={cn(COLUMN, "font-normal text-muted")}>–</span>}
+            </button>
+            {customer && <span className="min-w-0 font-semibold text-ink">{linked(customer, name)}</span>}
+          </div>
+          {/* Far enough under the name that pressing one link never meets the other. */}
+          <span className={cn(NARROW, "mt-2 block pl-[22px] text-xs text-muted")}>
+            <span className="block break-words">
+              {itemName}
+              {item && type !== item && `, ${type}`}
+            </span>
             <span className="block break-words">{[when.day, paidLine(row) ?? row.location_name].filter(Boolean).join(", ")}</span>
             {!isPay && byLine && <span className="block break-words">{byLine}</span>}
           </span>
         </Cell>
         <Cell className={cn(COLUMN, TEXT)}>
-          {item ?? type}
+          {itemName}
           <span className="block text-xs text-muted @[940px]:hidden">{[item && type, paidLine(row)].filter(Boolean).join(", ")}</span>
         </Cell>
         <Cell className={cn(ROOMY, TEXT, "text-muted")}>{type}</Cell>
@@ -553,7 +617,7 @@ function ReportRow({
           {paidWith(row) ?? "–"}
           {paidWhere(row) && <span className="block text-xs">{paidWhere(row)}</span>}
         </Cell>
-        <Cell className={cn(COLUMN, TEXT, muted && "text-muted")}>{by ?? "–"}</Cell>
+        <Cell className={cn(COLUMN, TEXT, muted && "text-muted")}>{by ? linked(staffHref(row), by) : "–"}</Cell>
         {/* Over the row's own press. */}
         <Cell end className={cn(row.editable && "relative z-10")}>
           {row.editable ? (
@@ -618,9 +682,7 @@ function Details({
     [
       "Receipt",
       row.receipt && (
-        <Link href={`/admin/receipts/${row.receipt.id}`} className={LINK}>
-          {row.receipt.number}
-        </Link>
+        <NewTabLink href={`/admin/receipts/${row.receipt.id}`}>{row.receipt.number}</NewTabLink>
       ),
     ],
     ["Paid with", paidLine(row)],
@@ -635,11 +697,12 @@ function Details({
       processed ? (
         <ProcessedByValue
           value={processed}
+          href={staffHref(row)}
           what={row.variant ?? typeOf(row)}
           onChanged={ownSale ? onProcessedBy : undefined}
         />
       ) : (
-        row.instructor_name
+        row.instructor_name && staffHref(row) ? <NewTabLink href={staffHref(row)!}>{row.instructor_name}</NewTabLink> : row.instructor_name
       ),
     ],
     ["PayNow confirmed by", known?.paynow_confirmed_by],

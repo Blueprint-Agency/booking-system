@@ -66,8 +66,8 @@ export async function apiFetch<T = unknown>(
 /**
  * Sends the request now and hands back the way to read its answer. What a
  * refusal sets off (the session ended, the maintenance screen, the `ApiError`)
- * waits for that read, so a request sent ahead of the page (`readAhead` in
- * `lib/portal-auth.ts`) does nothing on its own.
+ * waits for that read, so a request sent before anyone wants its answer
+ * does nothing on its own.
  */
 export function apiStart<T = unknown>(
   path: string,

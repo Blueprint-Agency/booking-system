@@ -309,9 +309,10 @@ sed -i -e 's/^IMAGE_TAG=/SWAP_IMAGE_TAG=/' -e 's/^PREVIOUS_IMAGE_TAG=/IMAGE_TAG=
 docker compose up -d && docker compose ps
 
 # 5. Restore the database — only when a migration broke data, not for a bad deploy.
+#    Production only: staging is not backed up.
 #    Full explanation: the infra repo's docs/backup-restore.md
-docker exec backup restic snapshots --tag booking-staging     # pick the one before the bad deploy
-docker exec backup /app/bin/restore-live.sh booking-staging <id> --confirm booking-staging
+docker exec backup restic snapshots --tag booking-prod     # pick the one before the bad deploy
+docker exec backup /app/bin/restore-live.sh booking-prod <id> --confirm booking-prod
 ```
 
 **Step 4 moves the code, never the data.** The old image runs against the

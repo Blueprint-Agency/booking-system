@@ -82,21 +82,39 @@ export async function getLedger(
   return summarizeLines(sort ? sortLines(rows, sort) : rows)
 }
 
-/** The screen's answer: the rows and figures, what came in and went out, and which rows' pay was edited. */
-export async function readLedger(tenantId: string, filter: LedgerFilter) {
+/**
+ * The screen's answer: the rows and figures, what came in and went out, and which rows' pay was edited.
+ *
+ * With `first`, only that many rows from the top are sent, and how many there
+ * are in all: a year is some twenty thousand, and a page shows twenty-five.
+ * Every figure is over all of them either way.
+ */
+export async function readLedger(tenantId: string, filter: LedgerFilter, first?: number) {
   const summary = await getLedger(tenantId, filter)
   const { through, methods } = filter
-  const [receipts, card_outside] = await Promise.all([receiptsOf(tenantId, summary.rows), cardOutside(tenantId)])
+  const rows = first === undefined ? summary.rows : summary.rows.slice(0, first)
+  const [receipts, card_outside, edited_pay] = await Promise.all([
+    receiptsOf(tenantId, rows),
+    cardOutside(tenantId),
+    editedPay(
+      tenantId,
+      rows.flatMap(r => (r.pay_kind ? [{ kind: r.pay_kind, id: r.id, instructorId: r.instructor_id }] : [])),
+    ),
+  ])
   return {
     ...summary,
-    rows: summary.rows.map(r => ({ ...r, receipt: receipts(r) })),
+    rows: rows.map(r => ({ ...r, receipt: receipts(r) })),
+    ...(first === undefined
+      ? {}
+      : {
+          row_count: summary.rows.length,
+          /** What is among all the rows, sent or not: the screen names a figure only where there is something behind it. */
+          lists: { sales: summary.rows.some(r => !isPay(r) && r.kind !== 'fee'), pay: summary.rows.some(isPay) },
+        }),
     ...(through
       ? flowOfShares(summary.rows, r => sharesPaid(r, { through, methods }), summary.rows.filter(r => feeCounts(r, { through, methods })))
       : moneyFlow(summary)),
     card_outside,
-    edited_pay: await editedPay(
-      tenantId,
-      summary.rows.flatMap(r => (r.pay_kind ? [{ kind: r.pay_kind, id: r.id, instructorId: r.instructor_id }] : [])),
-    ),
+    edited_pay,
   }
 }

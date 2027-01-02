@@ -28,7 +28,18 @@ import {
   type RosterContact,
   type RosterPackage,
 } from './roster-member'
-import { bookingStatusSql, statusOptions, type BookingStatus, type StatusOptions } from './status'
+import { isBlocked } from '../clients/blocked'
+import { packageHolds } from '../packages/ledger'
+import { EMPTY_SEATS, seatFor, type SeatCapacities, type SeatCounts } from './seats'
+import {
+  bookingStatusSql,
+  cancelledOnClassPassSql,
+  creditsBeforeSql,
+  isLive,
+  statusOptions,
+  type BookingStatus,
+  type StatusChoice,
+} from './status'
 import { changeFromEvidence, isImported, latestChanges, type StatusChange } from './status-history'
 
 /** A class or private session whose bookings are read, with what their Status rules need. */
@@ -39,6 +50,8 @@ export interface RosterSession {
   attendanceOpensAt: Date
   /** Not cancelled. */
   active: boolean
+  /** The class's places; null on a private session, whose place is never taken again here. */
+  capacities: SeatCapacities | null
 }
 
 /** One booking, as any attendance read needs it. */
@@ -72,7 +85,8 @@ export interface RosterBooking {
   /** The studio changed the class's start under it. */
   classMoved: boolean
   status: BookingStatus
-  options: StatusOptions
+  /** What its status may be changed to. */
+  options: StatusChoice[]
   /** How it came to its status; null while it is only booked. */
   change: StatusChange | null
   /** Classes and private sessions the member has ever attended here, imported ones included. */
@@ -118,6 +132,10 @@ export async function readRosterBookings(
       bookingCancelledAt: bookings.cancelledAt,
       classMovedAt: bookings.classMovedAt,
       status: bookingStatusSql('bookings', 'cancellations'),
+      creditsBefore: creditsBeforeSql('bookings'),
+      cancelledOnClassPass: cancelledOnClassPassSql('bookings', 'cancellations'),
+      member: { deletedAt: clients.deletedAt, status: clients.status },
+      clientPackageId: bookings.clientPackageId,
       package: rosterPackageColumns,
       method: checkIns.method,
       checkedInAt: checkIns.checkedInAt,
@@ -165,6 +183,24 @@ export async function readRosterBookings(
     tenantId,
     rows.filter(r => r.status === 'no_show' && recorded.get(r.bookingId)?.to !== 'no_show').map(r => r.bookingId),
   )
+  // Only a cancelled booking's credit is ever taken again.
+  const holds = await packageHolds(
+    db,
+    tenantId,
+    [...new Set(rows.flatMap(r => (!isLive(r.status) && r.clientPackageId ? [r.clientPackageId] : [])))],
+  )
+  const liveOn = new Map<string, (typeof rows)[number]>()
+  const seatsUsed = new Map<string, SeatCounts>()
+  for (const r of rows) {
+    if (!r.classId || !isLive(r.status)) continue
+    liveOn.set(`${r.classId}:${r.clientId}`, r)
+    const used = seatsUsed.get(r.classId) ?? { ...EMPTY_SEATS }
+    used[`${r.seat}Used`] += 1
+    used.attending += 1
+    seatsUsed.set(r.classId, used)
+  }
+  const isFull = (s: RosterSession) =>
+    s.capacities !== null && !seatFor(seatsUsed.get(s.id) ?? EMPTY_SEATS, s.capacities, 'instructor', false).ok
   const sessionOf = new Map(sessions.map(s => [s.id, s]))
 
   for (const r of rows) {
@@ -172,6 +208,7 @@ export async function readRosterBookings(
     const pkg = rosterPackage(r.package, opts.timezone, opts.now)
     const latest = recorded.get(r.bookingId)
     const record = cancellationRecord(r)
+    const other = r.classId && !isLive(r.status) ? liveOn.get(`${r.classId}:${r.clientId}`) : undefined
     bySession.get(session.id)!.push({
       bookingId: r.bookingId,
       clientId: r.clientId,
@@ -206,7 +243,18 @@ export async function readRosterBookings(
           startsAt: session.startsAt,
           attendanceOpensAt: session.attendanceOpensAt,
           creditsUsed: r.creditsUsed ?? 0,
-          package: pkg && { voided: pkg.voided, expiresAt: pkg.expiresAt },
+          creditReturned: r.refundOutcome === 'credit_returned',
+          creditsBefore: r.creditsBefore,
+          package: pkg && {
+            voided: pkg.voided,
+            expiresAt: pkg.expiresAt,
+            remaining: pkg.remaining,
+            onHold: holds.has(r.clientPackageId!),
+          },
+          cancelledOnClassPass: r.cancelledOnClassPass,
+          memberBlocked: isBlocked(r.member),
+          classFull: isFull(session),
+          otherBooking: other ? { id: other.bookingId, code: other.code, status: other.status } : null,
         },
         opts,
       ),

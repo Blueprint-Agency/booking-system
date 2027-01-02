@@ -25,7 +25,7 @@
  * never touching the other attendee's balance. A seat whose session Activated
  * its package, cancelled in time, returns the package to Dormant.
  */
-import { and, asc, eq, inArray, notInArray } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, notInArray, or, sql } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
 import { ptRequests, ptSessionClients, ptSessions } from '../../db/schema/schedule'
 import { bookings, cancellations } from '../../db/schema/bookings'
@@ -557,8 +557,18 @@ function assertSeatsStillOpen(
 /** What cancelling a seat did with the one session it paid. */
 type RefundOutcome = Extract<BookingRefundOutcome, 'session_returned' | 'forfeited' | 'n_a'>
 
-/** Confirmed seats on a session, first booked first, each locked. */
+/**
+ * Confirmed seats on a session, first booked first, each locked. Before the start
+ * a No-show staff marked early is a seat like another (`owedStates`).
+ */
 function seatsOn(tx: Tx, tenantId: string, ptSessionId: string) {
+  const held = or(
+    eq(bookings.state, 'confirmed'),
+    and(
+      eq(bookings.state, 'no_show'),
+      sql`exists (select 1 from ${ptSessions} where ${ptSessions.tenantId} = ${tenantId} and ${ptSessions.id} = ${ptSessionId} and ${gt(ptSessions.startsAt, clockNow())})`,
+    ),
+  )
   return tx
     .select({
       id: bookings.id,
@@ -568,7 +578,7 @@ function seatsOn(tx: Tx, tenantId: string, ptSessionId: string) {
       checkInState: bookings.checkInState,
     })
     .from(bookings)
-    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.ptSessionId, ptSessionId), eq(bookings.state, 'confirmed')))
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.ptSessionId, ptSessionId), held))
     .orderBy(asc(bookings.bookedAt), asc(bookings.id))
     .for('update')
 }

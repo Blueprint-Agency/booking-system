@@ -68,25 +68,29 @@ export function contentSecurityPolicy({ apiUrl, faroUrl, dev, nonce }: SecurityH
 }
 
 export const REPORT_ONLY_HEADER = "Content-Security-Policy-Report-Only";
+/** The request's nonce, for the portal's own inline script. */
+export const NONCE_HEADER = "x-nonce";
 
 /**
  * Give a request its nonce, and return the policy naming it for the response.
  *
  * The policy goes on the request too, over anything the caller sent: that is
- * where Next reads the nonce it puts on its own scripts. The portal writes no
- * inline script itself; one it adds takes the nonce from there. `'self'` stays
+ * where Next reads the nonce it puts on its own scripts. The portal's one inline
+ * script (`early-reads.ts`) is given it in `app/layout.tsx`. `'self'` stays
  * beside the nonce, without `'strict-dynamic'`: a page keeps the policy it was
  * opened with, so the chunks a later navigation loads are allowed by origin.
  */
 export function requestPolicy(headers: Headers): string {
+  const nonce = btoa(crypto.randomUUID());
   const policy = contentSecurityPolicy({
     apiUrl: process.env.NEXT_PUBLIC_API_URL,
     faroUrl: process.env.NEXT_PUBLIC_FARO_COLLECTOR_URL,
     dev: process.env.NODE_ENV !== "production",
-    nonce: btoa(crypto.randomUUID()),
+    nonce,
   });
   headers.delete("content-security-policy");
   headers.set(REPORT_ONLY_HEADER, policy);
+  headers.set(NONCE_HEADER, nonce);
   return policy;
 }
 

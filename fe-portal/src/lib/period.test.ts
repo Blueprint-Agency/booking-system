@@ -39,7 +39,9 @@ test("FIN-147 every period there was is still offered, and each reads as what it
   }
 });
 
-test("FIN-147 a period that is no month says its dates, and dates of the reader's own are its name", () => {
+test("FIN-147 a period that is no month says its dates, and dates of the reader's own are its name", (t) => {
+  // A Wednesday: on a Sunday the last 7 days are also This week, which is what they are called.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-16T02:00:00Z") });
   const now = localDay(SG);
   assert.deepEqual(periodLabel(SG, NOVEMBER, TODAY), { name: "November 2026", dates: null });
   assert.deepEqual(periodLabel(SG, null, TODAY), { name: "All time", dates: null });

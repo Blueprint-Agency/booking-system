@@ -11,8 +11,9 @@
  *     booking or, once its member is deleted, off the ticket kept on the Purchase
  *   - everything else                      → none, as its sale has none
  */
-import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm'
+import { and, eq, isNotNull, or, sql } from 'drizzle-orm'
 import { db } from '../../db'
+import { anyOf } from '../../db/any-of'
 import { bookings } from '../../db/schema/bookings'
 import { locations } from '../../db/schema/catalog'
 import { purchases } from '../../db/schema/ledger'
@@ -39,6 +40,7 @@ export async function locationNames(tenantId: string): Promise<Map<string, strin
 export async function saleLocations(
   tenantId: string,
   refunds: readonly { purchaseId: string; planId: string | null }[],
+  names: ReadonlyMap<string, string>,
 ): Promise<(purchaseId: string, planId?: string | null) => SaleLocation> {
   if (refunds.length === 0) return () => NOWHERE
   const purchaseIds = [...new Set(refunds.map(r => r.purchaseId))]
@@ -47,9 +49,8 @@ export async function saleLocations(
   const byPurchase = new Map<string, SaleLocation>()
   const byPlan = new Map<string, SaleLocation>()
 
-  const names = await locationNames(tenantId)
   const at = (id: string | null): SaleLocation => (id == null ? NOWHERE : { locationId: id, locationName: names.get(id) ?? null })
-  const plans = await db
+  const plansRead = db
     .select({
       id: clientPackages.id,
       purchaseId: clientPackages.purchaseId,
@@ -60,30 +61,21 @@ export async function saleLocations(
     .where(
       and(
         eq(clientPackages.tenantId, tenantId),
-        or(
-          inArray(clientPackages.purchaseId, purchaseIds),
-          planIds.length > 0 ? inArray(clientPackages.id, planIds) : undefined,
-        ),
+        or(anyOf(clientPackages.purchaseId, purchaseIds), anyOf(clientPackages.id, planIds)),
       ),
     )
-  for (const p of plans) {
-    // An Add-On sold for the plan and not moved since was sold where the plan is now.
-    byPlan.set(p.id, at(p.nowAt))
-    if (p.purchaseId != null) byPurchase.set(p.purchaseId, at(p.soldAt))
-  }
-  const movedAddOns = await db
+  const movedAddOnsRead = db
     .select({ purchaseId: purchases.id, soldAt: purchases.soldLocationId })
     .from(purchases)
-    .where(and(eq(purchases.tenantId, tenantId), inArray(purchases.id, purchaseIds), isNotNull(purchases.soldLocationId)))
-  for (const a of movedAddOns) byPurchase.set(a.purchaseId, at(a.soldAt))
+    .where(and(eq(purchases.tenantId, tenantId), anyOf(purchases.id, purchaseIds), isNotNull(purchases.soldLocationId)))
 
-  const tickets = await db
+  const ticketsRead = db
     .select({ purchaseId: bookings.purchaseId, locationId: locations.id, locationName: locations.name })
     .from(bookings)
     .innerJoin(workshops, eq(workshops.id, bookings.workshopId))
     .innerJoin(locations, eq(locations.id, workshops.locationId))
-    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.kind, 'workshop'), inArray(bookings.purchaseId, purchaseIds)))
-  const keptTickets = await db
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.kind, 'workshop'), anyOf(bookings.purchaseId, purchaseIds)))
+  const keptTicketsRead = db
     .select({ purchaseId: purchases.id, locationId: locations.id, locationName: locations.name })
     .from(purchases)
     .innerJoin(
@@ -94,7 +86,16 @@ export async function saleLocations(
       ),
     )
     .innerJoin(locations, eq(locations.id, workshops.locationId))
-    .where(and(eq(purchases.tenantId, tenantId), inArray(purchases.id, purchaseIds)))
+    .where(and(eq(purchases.tenantId, tenantId), anyOf(purchases.id, purchaseIds)))
+
+  // Each below overrides the one before it.
+  const [plans, movedAddOns, tickets, keptTickets] = await Promise.all([plansRead, movedAddOnsRead, ticketsRead, keptTicketsRead])
+  for (const p of plans) {
+    // An Add-On sold for the plan and not moved since was sold where the plan is now.
+    byPlan.set(p.id, at(p.nowAt))
+    if (p.purchaseId != null) byPurchase.set(p.purchaseId, at(p.soldAt))
+  }
+  for (const a of movedAddOns) byPurchase.set(a.purchaseId, at(a.soldAt))
   for (const { purchaseId, ...location } of [...tickets, ...keptTickets]) {
     if (purchaseId != null) byPurchase.set(purchaseId, location)
   }

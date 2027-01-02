@@ -35,7 +35,13 @@ function cachedGet<T>(api: Api, path: string): Promise<T> {
   return promise;
 }
 
-/** Test seam — also the hook for future explicit invalidation after writes. */
+/** Whether this read would be answered from here, without a request (`page-reads.ts`). */
+export function catalogHolds(path: string): boolean {
+  const hit = catalogCache.get(path);
+  return hit !== undefined && Date.now() - hit.at < CATALOG_TTL_MS;
+}
+
+/** On sign-in and sign-out (`portal-auth.ts`), and in tests; also the hook for future explicit invalidation after writes. */
 export function clearCatalogCache(): void {
   catalogCache.clear();
 }

@@ -77,19 +77,25 @@ function scale(block: string): Record<string, [size: number, line: number]> {
   return Object.fromEntries(SIZES.filter((name) => block.includes(`--text-${name}:`)).map((name) => [name, value(`text-${name}`)]));
 }
 
-test("ADM-29 a phone has four sizes of text, and a desktop its own", () => {
+test("ADM-29 text is the same four sizes on a phone and on a desktop", () => {
   assert.match(CSS, /html \{[^}]*font-size: 90%/, "one rem is 14.4px");
   const theme = /@theme \{[\s\S]*?\n\}/.exec(CSS)?.[0] ?? "";
   const phone = /@media \(max-width: 767px\) \{\s*:root \{[\s\S]*?\n\}/.exec(CSS)?.[0] ?? "";
   assert.match(theme, /--text-\*: initial;/, "Tailwind's own sizes are cleared");
 
-  const desktop = scale(theme);
-  assert.deepEqual(desktop, { title: [22, 28], base: [16, 24], sm: [14, 20], xs: [12, 16], label: [12, 16] });
-  assert.deepEqual({ ...desktop, ...scale(phone) }, { title: [22, 28], base: [16, 24], sm: [16, 24], xs: [14, 20], label: [12, 16] });
-  assert.match(phone, /--spacing: calc\(4rem \/ 14\.4\);/, "and its spacing steps by 4px");
+  assert.deepEqual(scale(theme), { title: [22, 28], base: [16, 24], sm: [14, 20], xs: [12, 16], label: [12, 16] });
+  assert.match(phone, /--spacing: calc\(4rem \/ 14\.4\);/, "a phone's spacing steps by 4px");
+  assert.deepEqual(
+    [...phone.matchAll(/(--text-[a-z-]+):\s*([^;]+);/g)].map((m) => `${m[1]}: ${m[2]}`),
+    ["--text-xs: var(--text-sm)", "--text-xs--line-height: var(--text-sm--line-height)"],
+    "and it sets no size of its own, but lifts what is pressed or went wrong to the body's",
+  );
+  assert.doesNotMatch(CSS, /--spacing-(?:block|flex|grid|table):/, "a measure named for a display would size every inline one");
+  for (const measure of ["gutter", "part", "tool"]) assert.equal(CSS.match(new RegExp(`--spacing-${measure}:`, "g"))?.length, 1, `--spacing-${measure} is set once`);
 });
 
 test("ADM-29 a size of the scale is kept beside a colour, and gives way to another size", () => {
   assert.equal(cn("text-label", "text-muted"), "text-label text-muted");
   assert.equal(cn("text-title text-ink", "text-sm"), "text-ink text-sm");
+  assert.equal(cn("h-tool px-4", "h-11"), "px-4 h-11", "as a measure of a page does");
 });

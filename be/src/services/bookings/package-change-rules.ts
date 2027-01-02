@@ -52,6 +52,8 @@ export interface ChangeableBooking {
   state: BookingState
   /** What the booking spent; null where that was never recorded. */
   creditsUsed: number | null
+  /** What the credit ledger last charged for it, on any package; 0 where it never did, as for a class that was free. */
+  lastCharged: number
   clientPackageId: string | null
 }
 
@@ -148,11 +150,13 @@ const chargedOn = (bk: ChangeableBooking, paying: HeldPackage): number =>
 /**
  * What the class costs the package it moves to. What the booking was charged,
  * where credits paid: editing a class's credit cost never reaches a booking
- * already made, and nor does moving one. A class an Unlimited Plan paid for was
- * never charged, so it costs what the class costs now.
+ * already made, and nor does moving one. So a class booked free stays free, and
+ * a booking brought back when its package couldn't pay (`./bring-back.ts`) costs
+ * what it was last charged. A class an Unlimited Plan paid for was never charged,
+ * so it costs what the class costs now.
  */
 const costOf = (bk: ChangeableBooking, cls: BookedClass, paying: HeldPackage): number =>
-  paying.kind === 'unlimited' ? cls.creditCost : chargedOn(bk, paying)
+  paying.kind === 'unlimited' ? cls.creditCost : chargedOn(bk, paying) || bk.lastCharged
 
 /** One of the member's other packages, read against the class. */
 export interface PackageOption {

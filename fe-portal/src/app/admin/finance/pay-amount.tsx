@@ -8,7 +8,7 @@
  * other, moves no focus and draws nothing again but itself, so amounts can be
  * typed down the list as fast as somebody can type them.
  */
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -26,14 +26,19 @@ import { formatDateTime } from "@/lib/formatters";
 import { useRead } from "@/lib/use-read";
 import { cn } from "@/lib/utils";
 import {
+  asStored,
+  broughtBack,
   commit,
   conflicted,
   failed,
+  leftTyping,
   payPrefix,
   RESTING,
   saved,
+  seenBy,
   shownAmount,
   typeInto,
+  undo,
   undone,
   unsaved,
   type PayBox,
@@ -77,14 +82,25 @@ export function PayAmount({
 }) {
   const { api } = useWorkspace();
   const key = rowKey(row);
-  const [box, setBox] = useState<PayBox>(() => drafts.get(key) ?? RESTING);
+  const manual = row.pay_kind === "manual";
+  const stored = row.pay_sgd;
+  const [box, setBox] = useState<PayBox>(() => broughtBack(drafts.get(key) ?? RESTING, stored, { manual }));
   // Read by the handlers in place of the state: Enter commits and then moves
   // focus, and the blur that follows must find the save already begun.
   const now = useRef(box);
   const input = useRef<HTMLInputElement>(null);
   const statusId = useId();
-  const manual = row.pay_kind === "manual";
-  const stored = row.pay_sgd;
+
+  // Another amount stored under the box can settle what it says. Before the
+  // browser paints, so that no handler finds the box as it was.
+  const settled = asStored(box, stored, { manual });
+  if (settled !== box) setBox(settled);
+  useLayoutEffect(() => {
+    const next = asStored(now.current, stored, { manual });
+    if (next === now.current) return;
+    now.current = next;
+    drafts.delete(key);
+  }, [box, stored, manual, drafts, key]);
 
   function put(next: PayBox) {
     now.current = next;
@@ -98,32 +114,52 @@ export function PayAmount({
     if (!input.current?.getClientRects().length) toast.error(`Pay for ${what} was not saved. ${why}`, { duration: 12000 });
   }
 
-  async function store(amount: number | null, typed: string, isUndo = false) {
+  // The row can go while somebody types in it: another list lands, and no blur is
+  // heard from a box taken away. Half an amount is not saved as one: it is said,
+  // and is in the box when the row is back.
+  const shownNow = useRef({ what, stored, manual });
+  useEffect(() => {
+    shownNow.current = { what, stored, manual };
+  });
+  useEffect(() => {
+    // Somebody else stored the very amount since: nothing is left to save.
+    if (!unsaved(now.current)) drafts.delete(key);
+    return () => {
+      const { what, stored, manual } = shownNow.current;
+      const left = leftTyping(now.current, stored, { manual });
+      if (!left) return;
+      drafts.set(key, left);
+      toast.warning(`Pay for ${what} was not saved. You had typed ${left.text || "nothing"}.`, { duration: 12000 });
+    };
+  }, [drafts, key]);
+
+  /** `seen` is the amount this one is put in place of: another stored by now is somebody else's, and is not written over. */
+  async function store(amount: number | null, seen: number | null, typed: string, isUndo = false) {
     if (!api) return;
     try {
-      await saveInstructorPay(api, row, amount, stored);
-      put(isUndo ? undone : saved(stored));
+      await saveInstructorPay(api, row, amount, seen);
+      put(isUndo ? { ...undone, after: amount } : saved(seen, amount));
       onStored(row, amount);
     } catch (err) {
       const theirs = payChangedTo(err);
       if (theirs !== undefined) {
-        put(conflicted(typed));
+        put(conflicted(typed, theirs));
         sayIfUnseen(`Someone else changed it to ${amountText(theirs)}.`);
         onStored(row, theirs);
         return;
       }
       const why = financeErrorMessage(err);
-      put(failed(typed, why));
+      put(failed(typed, why, seen));
       sayIfUnseen(why);
       if (financeNeedsReload(err)) onGone(why);
     }
   }
 
   /** Saves what is typed when it is an amount and a new one. False when it is no amount. */
-  function leave(again = false): boolean {
-    const next = commit(now.current, stored, { manual, again });
+  function leave(by: { again?: true; button?: true } = {}): boolean {
+    const next = commit(now.current, stored, { manual, ...by });
     put(next.box);
-    if (next.save) void store(next.save.amount, next.box.text ?? "");
+    if (next.save) void store(next.save.amount, seenBy(next.box, stored), next.box.text ?? "");
     return next.box.status !== "invalid";
   }
 
@@ -133,13 +169,14 @@ export function PayAmount({
     if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
     e.preventDefault();
     // Selected, as Tab would: the next digits typed are its amount, not added to it.
-    if (leave(true)) boxAfter(e.currentTarget, onlyUnset)?.select();
+    if (leave({ again: true })) boxAfter(e.currentTarget, onlyUnset)?.select();
   }
 
-  const undo = () => {
-    const before = box.before ?? null;
-    put({ text: shownAmount(RESTING, before), status: "saving" });
-    void store(before, shownAmount(RESTING, before), true);
+  const undoSave = () => {
+    const next = undo(now.current, stored);
+    if (!next.save) return;
+    put(next.box);
+    void store(next.save.amount, seenBy(next.box, stored), next.box.text ?? "", true);
   };
 
   const status = (() => {
@@ -149,7 +186,7 @@ export function PayAmount({
       case "saved":
         return (
           <span className="text-sage">
-            Saved{box.before != null && `, was ${signedSgd(box.before)}`}. <Act onClick={undo}>Undo</Act>
+            Saved{box.before != null && `, was ${signedSgd(box.before)}`}. <Act onClick={undoSave}>Undo</Act>
           </span>
         );
       case "undone":
@@ -159,14 +196,14 @@ export function PayAmount({
       case "failed":
         return (
           <span className="text-error">
-            Not saved. {box.problem} <Act onClick={() => leave(true)}>Try again</Act>
+            Not saved. {box.problem} <Act onClick={() => leave({ button: true })}>Try again</Act>
           </span>
         );
       case "conflict":
         return (
           <span className="text-error">
             Not saved. Someone else changed this to {amountText(stored)}. <Act onClick={() => put(RESTING)}>Keep theirs</Act>{" "}
-            <Act onClick={() => leave(true)}>Save mine</Act>
+            <Act onClick={() => leave({ button: true })}>Save mine</Act>
           </span>
         );
       default:
@@ -198,7 +235,7 @@ export function PayAmount({
           // the box while its save is on the way.
           readOnly={box.status === "saving"}
           value={shown}
-          onChange={(e) => put(typeInto(e.target.value))}
+          onChange={(e) => put(typeInto(e.target.value, seenBy(now.current, stored)))}
           onBlur={() => leave()}
           onKeyDown={onKeyDown}
           className={cn(

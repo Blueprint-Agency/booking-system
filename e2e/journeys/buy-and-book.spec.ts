@@ -8,7 +8,7 @@ import { signInMember, studio } from '../src/studio'
  * The buyer holds no plan, so the credit they book with can only have come from
  * this purchase. Payment is Stripe's own hosted Checkout, in test mode.
  */
-test('PAY-16 INV-11 a member buys a plan with a test card, opens its Receipt and books a class', async ({ page }) => {
+test('PAY-16 INV-11 INV-126 a member buys a plan with a test card, opens its Receipt, a sheet of A4 on any screen and printed, and books a class', async ({ page }) => {
   const { urls, catalogue, members } = studio()
   await signInMember(page, members.buyer)
 
@@ -36,6 +36,7 @@ test('PAY-16 INV-11 a member buys a plan with a test card, opens its Receipt and
   const receipt = page.getByTitle(/^Receipt R-\d{6}$/).contentFrame()
   await expect(receipt.getByText(`S$${Number(catalogue.packagePriceSgd).toFixed(2)}`).first()).toBeVisible()
   await expect(receipt.getByText(catalogue.packageName, { exact: true })).toBeVisible()
+  await isSheetOfA4(page)
 
   await page.goto(urls.client)
   await openDayOf(page, catalogue.buyClassType)
@@ -53,6 +54,37 @@ test('PAY-16 INV-11 a member buys a plan with a test card, opens its Receipt and
   await closeBookedCelebration(page)
   await expect(row.getByText('Booked', { exact: true }).locator('visible=true')).toBeVisible()
 })
+
+/** The Receipt on the open page is a whole sheet of A4, 210 by 297, on a desktop, on a phone and alone on one printed page. */
+async function isSheetOfA4(page: Page) {
+  const desktop = page.viewportSize()!
+  for (const size of [desktop, { width: 360, height: 740 }]) {
+    await page.setViewportSize(size)
+    await expect(async () => {
+      const sheet = (await page.getByTitle(/^Receipt R-\d{6}$/).boundingBox())!
+      expect(sheet.height / sheet.width).toBeCloseTo(297 / 210, 2)
+      expect(sheet.x + sheet.width).toBeLessThanOrEqual(size.width)
+      const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      expect(sideways).toBe(0)
+    }).toPass({ timeout: 10_000 })
+    const printed = (await page.pdf({ preferCSSPageSize: true })).toString('latin1')
+    expect(printed.match(/\/Type\s*\/Page\b/g)).toHaveLength(1)
+  }
+  await page.setViewportSize(desktop)
+
+  // An app that does not mark the page, as an older one in a tab left open,
+  // cannot scale it: its Receipt asks for no width, so nothing is cut off.
+  const unmarked = await page.getByTitle(/^Receipt R-\d{6}$/).evaluate((frame: HTMLIFrameElement) => {
+    const { body } = frame.contentDocument!
+    const width = () => getComputedStyle(body).minWidth
+    const marked = width()
+    delete body.dataset.framed
+    const without = width()
+    body.dataset.framed = ''
+    return [marked, without]
+  })
+  expect(unmarked).toEqual(['794px', '0px'])
+}
 
 /** Stripe's hosted Checkout page, paid with the card that always succeeds. */
 async function payWithTestCard(page: Page) {

@@ -99,7 +99,7 @@ export default function PaynowPaymentsPage() {
         <ContentLoading label="Loading the PayNow payments" />
       ) : (
         <>
-          <section aria-label="To confirm" className="space-y-5">
+          <section aria-label="To confirm" className="space-y-part md:space-y-5">
             <Figures
               items={[
                 { label: "To confirm", value: String(shown.pending.length) },
@@ -108,7 +108,7 @@ export default function PaynowPaymentsPage() {
             />
             {shown.pending.length === 0 ? (
               <TableCard>
-                <p className="px-6 py-10 text-center text-sm text-muted">Nothing to confirm. You’re up to date.</p>
+                <p className="px-6 py-6 text-center md:py-10 text-sm text-muted">Nothing to confirm. You’re up to date.</p>
               </TableCard>
             ) : (
               <PendingPaynowPayments payments={shown.pending} highlightId={wanted} showCustomer onChanged={retry} />
@@ -159,8 +159,8 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
   }
 
   return (
-    <section aria-labelledby="paynow-decided" className="mt-8">
-      <h2 id="paynow-decided" className="mb-3 text-base font-semibold text-ink">
+    <section aria-labelledby="paynow-decided" className="mt-part md:mt-8">
+      <h2 id="paynow-decided" className="mb-2 text-base md:mb-3 font-semibold text-ink">
         Past payments
       </h2>
       <FilterBar
@@ -192,7 +192,7 @@ function Decided({ payments, onChanged }: { payments: PaynowPayment[]; onChanged
       </div>
       <TableCard>
         {listed.length === 0 ? (
-          <p className="px-6 py-10 text-center text-sm text-muted">Nothing matches these filters.</p>
+          <p className="px-6 py-6 text-center md:py-10 text-sm text-muted">Nothing matches these filters.</p>
         ) : (
           <DataTable label="Past payments">
             <TableHead columns={COLUMNS}>

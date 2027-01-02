@@ -1,7 +1,7 @@
 import type { AttendanceTable, RosterBooking } from '../../services/bookings/attendance-table'
 import { staffCancellationJson } from '../../services/bookings/cancellation-summary'
 import { rosterPackageJson } from '../../services/bookings/roster-member'
-import type { StatusOptions } from '../../services/bookings/status'
+import { choicesForOlderPortal, type StatusChoice } from '../../services/bookings/status'
 import { statusChangeJson } from '../../services/bookings/status-history'
 
 /**
@@ -36,21 +36,32 @@ const rowJson = (b: RosterBooking) => ({
   package: rosterPackageJson(b.package),
   covered_by: b.coveredBy,
   status: b.status,
-  ...optionsJson(b.options),
+  options: b.options.map(optionJson),
+  // What a portal bundle from before `options` reads. `blocked` has held nothing since.
+  choices: choicesForOlderPortal(b.status, b.options).map(olderChoiceJson),
+  blocked: [],
   change: statusChangeJson(b.change),
   attended_at: b.status === 'attended' ? (b.checkedInAt?.toISOString() ?? null) : null,
   // Set on a cancelled booking alone: who cancelled it, when, and where the credit went.
   cancellation: b.cancellation && staffCancellationJson(b.cancellation),
 })
 
-const optionsJson = (o: StatusOptions) => ({
-  choices: o.choices.map(c => ({
-    to: c.to,
-    credit: c.credit,
-    credits: c.credits,
-    frees_place: c.freesPlace,
-    package_ended: c.packageEnded,
-    confirm: c.confirm,
-  })),
-  blocked: o.blocked.map(b => ({ to: b.to, reason: b.reason, at: b.at?.toISOString() ?? null })),
+const olderChoiceJson = (c: StatusChoice) => ({
+  to: c.to,
+  credit: c.credit,
+  credits: c.credits,
+  frees_place: c.freesPlace,
+  package_ended: c.packageEnded,
+  confirm: c.confirm,
+})
+
+const optionJson = (c: StatusChoice) => ({
+  ...olderChoiceJson(c),
+  no_credit: c.noCredit,
+  starts_package: c.startsPackage,
+  takes_place: c.takesPlace,
+  full: c.full,
+  other_booking: c.other && { booking_id: c.other.id, code: c.other.code, status: c.other.status },
+  member_blocked: c.blocked,
+  early: c.early,
 })

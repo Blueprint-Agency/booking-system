@@ -27,7 +27,7 @@ export function CapacityFields({
       <div className="mb-3 text-sm font-semibold text-ink">
         Capacity
       </div>
-      <div className="grid grid-cols-3 gap-3 max-sm:items-end">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(4.2rem,1fr))] gap-3 max-sm:items-end sm:grid-cols-3">
         <Field
           label={waitlistFieldLabel(waitlistsOn)}
           value={value.waitlist}
@@ -69,7 +69,7 @@ function Field({
         step={1}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-10 w-full rounded-md border border-border bg-card px-3 py-2 text-sm"
+        className="h-11 w-full rounded-md md:h-10 border border-border bg-card px-3 py-2 text-sm"
       />
     </div>
   );

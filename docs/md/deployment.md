@@ -340,22 +340,22 @@ row either matches or says why it deliberately does not.
 | Database contents | real studios and members until cutover, plus the Mindbody dry-run import as realistic data | real | Deliberate. No generated data goes into staging; the journeys' `e2e-` studios are removed after every run. The Mindbody dry run lands with #130. |
 | Backend deploy gates | tests, drift, browser journeys (in the runner) | the same, plus **`on-staging`** (staging must already run this commit's backend) and § What only a production deploy checks | Deliberate — production is the second stack to get a commit, never the first. |
 
-### Every deploy snapshots the database before it migrates
+### Every production deploy snapshots the database before it migrates
 
-Immediately before `db:migrate`, the deploy runs the host's backup job for the instance it is
-about to migrate — `docker exec backup /app/bin/backup.sh booking-staging` on `staging`,
-`booking-prod` on `main` — and **stops before migrating** unless that snapshot succeeded. The
-snapshot is encrypted, in R2, and kept at least 7 days, so a migration that breaks data is
+Immediately before `db:migrate`, a deploy of `main` runs the host's backup job —
+`docker exec backup /app/bin/backup.sh booking-prod` — and **stops before migrating** unless that
+snapshot succeeded. The snapshot is encrypted and in R2, so a migration that breaks data is
 reversible:
 
 ```bash
 ssh bp-bpvps2
-docker exec backup restic snapshots --tag booking-staging    # the one just before the bad deploy
-docker exec backup /app/bin/restore-live.sh booking-staging <id> --confirm booking-staging
+docker exec backup restic snapshots --tag booking-prod    # the one just before the bad deploy
+docker exec backup /app/bin/restore-live.sh booking-prod <id> --confirm booking-prod
 ```
 
-Both branches, on purpose: both stacks hold real member data. The backup job, the
-restore command and what it does are the infrastructure repo's
+**Staging is not backed up**, by decision: a migration or an import that breaks its data cannot be
+undone, and the data is imported again. The backup job, how long a snapshot is kept, the restore
+command and what it does are the infrastructure repo's
 [`docs/backup-restore.md`](https://github.com/Blueprint-Agency/infrastructure/blob/main/docs/backup-restore.md).
 A deploy failing with `Pre-migration snapshot FAILED (backup.sh exit 2)` most often met the
 nightly backup (03:30 KL) mid-run: re-run it.
@@ -380,6 +380,10 @@ mode):
    first. Open member apps and portals re-check about every 30 seconds and come back by themselves.
 
 That is three to four minutes closed. A release that changes only the websites needs none.
+
+**If the migrate step fails with `deadlock detected`, re-run the deploy.** Migrations released together run
+in one transaction, so `0170` and `0171` can deadlock with a staff member changing a payment at that moment.
+Postgres undoes the whole migration, nothing has changed, and the old version keeps serving.
 
 While it is on, the super portal and its sign-in, `/health` and `/api/v1/healthz`, the Stripe and
 Resend webhooks (payments taken before the switch still land) and the cron jobs keep running. There

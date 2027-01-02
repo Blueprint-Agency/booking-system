@@ -613,6 +613,38 @@ describe('refunds over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.deepEqual(await ledgerOf(paid.clientPackageId), [])
   })
 
+  test('RFD-101 a class still to come is cancelled by the refund though staff marked it a No-show or Attended early, and is counted before it; one whose doors are open keeps who came', async () => {
+    const gil = await member(one, 'Gil Early')
+    const paid = await buy(one, gil, 'bundle')
+    const mark = async (startsIn: number, to: 'no_show' | 'attended') => {
+      const id = (await book(gil, await addClass(one, startsIn))).body.booking_id as string
+      const res = await post(`/api/v1/portal/admin/bookings/${id}/status`, adminAtOne.headers, { from: 'booked', to })
+      assert.equal(res.status, 200, JSON.stringify(res.body))
+      return id
+    }
+    const missed = await mark(60 * DAY, 'no_show')
+    const came = await mark(61 * DAY, 'attended')
+    const atTheDoor = await mark(62 * DAY, 'attended')
+    await harness.db
+      .update(schema.classes)
+      .set({ startsAt: new Date(Date.now() + 10 * 60_000), endsAt: new Date(Date.now() + HOUR) })
+      .where(eq(schema.classes.id, (await bookingRow(atTheDoor)).classId!))
+
+    const { refundStatesFor } = inTenantContext(await import('../services/billing/refunds'))
+    const state = (await refundStatesFor(one.id, gil.clientId))[paid.clientPackageId]!
+    assert.deepEqual([state.upcomingBookingCount, state.attendedCount], [2, 1], 'an early mark is no class taken yet')
+
+    const from = refundCalls().length
+    assert.equal((await refundPackage(adminAtOne, gil, paid)).status, 200)
+    await settle(from)
+    for (const id of [missed, came]) {
+      const row = await bookingRow(id)
+      assert.deepEqual([row.state, row.checkInState, row.refundOutcome], ['cancelled', 'n_a', 'n_a'])
+      assert.equal((await cancellationsOf(id))[0]?.source, 'system')
+    }
+    assert.equal((await bookingRow(atTheDoor)).state, 'confirmed')
+  })
+
   test('RFD-24 a member cancelling a booking while the Refund that voids its package unwinds: both go through, one after the other', async () => {
     const eli = await member(one, 'Eli Racing')
     const paid = await buy(one, eli, 'bundle')

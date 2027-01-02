@@ -268,7 +268,7 @@ export function SidebarBrand({ href, children }: { href: string; children: React
       href={href}
       onSight
       className={cn(
-        "group flex items-center gap-2.5 py-4 text-sm font-semibold text-ink",
+        "group flex min-w-0 items-center gap-2.5 py-4 text-sm font-semibold text-ink",
         // StudioMark renders the mark then the name; the rail keeps the mark, no wider than itself.
         collapsed ? "justify-center px-0 [&>span+span]:sr-only [&_img]:max-w-12" : "px-4"
       )}

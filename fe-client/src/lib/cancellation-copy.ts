@@ -80,8 +80,8 @@ export function canCancelClass(startsAt: string | Date, now: number = Date.now()
 /**
  * Can the member cancel this class booking here? Not one made on ClassPass:
  * that is cancelled in the ClassPass app, whose cancellation reaches the
- * studio, and the server refuses it here. Nor one they are checked in to.
- * Otherwise until it starts.
+ * studio, and the server refuses it here. Nor one they are checked in to, or
+ * marked a no-show on, which staff may do before it starts. Otherwise until it starts.
  */
 export function memberCanCancel(
   b: { state: string; starts_at: string | Date; source?: "direct" | "classpass"; check_in_state?: string },
@@ -91,6 +91,7 @@ export function memberCanCancel(
     b.state !== "cancelled" &&
     b.source !== "classpass" &&
     b.check_in_state !== "attended" &&
+    b.check_in_state !== "no_show" &&
     canCancelClass(b.starts_at, now)
   );
 }

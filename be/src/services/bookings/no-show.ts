@@ -3,9 +3,9 @@
  * forfeit (credit/session is NOT returned) and does NOT count toward the cancellation cap
  * — so we write no `cancellations` row, only flip the booking state.
  *
- * Guarded by the session start time (mirrors markAttendance): a no-show can only be
- * recorded once the session has started, so staff can't forfeit a member's credit on
- * a class/PT that hasn't happened yet.
+ * From the attendance table staff may mark one at any time, having been asked first
+ * (`./change-status.ts`). The older route asks nothing and is still held to the session's
+ * start, so it can't forfeit a member's credit on a class/PT that hasn't happened yet.
  *
  * An Admin marks any class or private session; an Instructor only the ones they
  * lead, as they check in (`check-in.ts`).
@@ -32,6 +32,11 @@ export interface MarkNoShowInput {
    * out, an attended booking is refused.
    */
   undoMark?: boolean
+  /**
+   * Staff chose No-show on the attendance table, which takes it at any time
+   * (`./change-status.ts`). Left out, one waits for the start.
+   */
+  anyTime?: boolean
 }
 
 export async function markNoShow(tenantId: string, input: MarkNoShowInput): Promise<void> {
@@ -90,8 +95,8 @@ export async function markNoShow(tenantId: string, input: MarkNoShowInput): Prom
     // mistake: the same rule a cancel of an attended booking keeps (cancel.ts).
     if (bk.checkInState === 'attended' && !input.undoMark) throw new ConflictError('booking_attended')
 
-    // A no-show is only meaningful once the session has actually started.
-    if (clockNow() < startsAt) throw new AppError(422, 'session_not_started')
+    // The older route asks nothing, so there a no-show waits for the start.
+    if (!input.anyTime && clockNow() < startsAt) throw new AppError(422, 'session_not_started')
 
     await recordStatusChange(tx, tenantId, [bk.id], 'no_show', byStaff(input.actorStaffId))
     if (input.undoMark) {

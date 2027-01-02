@@ -208,7 +208,7 @@ export default function EditCorporatePackagePage() {
             e.preventDefault();
             void run(save);
           }}
-          className="space-y-6"
+          className="space-y-part md:space-y-6"
         >
           {actionError && <Notice tone="red">{actionError}</Notice>}
 

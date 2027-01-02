@@ -394,6 +394,27 @@ describe('importing a ClassPass cancellation email', { skip: integrationTestsEna
     )
   })
 
+  test('CPS-168 a cancellation for a booking staff marked a No-show or Attended days before the class cancels it, as one nobody marked', async () => {
+    for (const to of ['no_show', 'attended']) {
+      const startsAt = nextStart()
+      await addClass(one, startsAt)
+      const { reservationId, bookingId } = await imported(one, startsAt)
+      await expectStatus(
+        await harness.app.request(`/api/v1/portal/admin/bookings/${bookingId}/status`, {
+          method: 'POST',
+          headers: { ...one.admin.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: 'booked', to }),
+        }),
+        200,
+      )
+      const result = await receive(one, cancellationEmail(one, startsAt, reservationId))
+      assert.equal(result.outcome, 'cancelled', to)
+      const row = await bookingRow(bookingId)
+      assert.deepEqual([row.state, row.checkInState], ['cancelled', 'n_a'])
+      assert.deepEqual((await cancellationsOf(bookingId)).map(c => c.source), ['classpass'])
+    }
+  })
+
   test('CPS-55 the same cancellation email twice, and the same reservation in a second email, cancel once', async () => {
     const startsAt = nextStart()
     await addClass(one, startsAt)

@@ -89,9 +89,9 @@ export default function AdminReceiptPage({ params }: { params: Promise<{ id: str
       )}
 
       {receipt && (
-        // The paper keeps its own width, in the middle of the page.
+        // As wide as the sheet of A4 the Receipt is drawn on, 210 mm, in the middle of the page.
         <div className="flex justify-center">
-          <div className="w-full max-w-2xl">
+          <div className="w-full max-w-[794px]">
             <ReceiptDocument html={receipt.html} title={`Receipt ${receipt.number}`} />
           </div>
         </div>

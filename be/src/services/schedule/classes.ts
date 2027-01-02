@@ -1,10 +1,10 @@
-import { and, eq, gt, gte, lt, ne } from 'drizzle-orm'
+import { and, eq, gt, gte, inArray, lt, ne } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
 import { bookings, classes, clientPackages, clients } from '../../db/schema'
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { resetEarlyCheckIns } from '../bookings/check-in'
 import { reseatIntoOnline, type Reseat } from '../bookings/reseat'
-import { countSeats } from '../bookings/seats'
+import { countSeats, SEAT_HOLDING_STATES } from '../bookings/seats'
 import { assertClassTypeInStudio } from '../catalog/class-types'
 import { assertRoomInLocation } from './room-conflicts'
 import { assertAvailable, eventSubjects, plannedInstructorIds, stillOn } from './occupancy'
@@ -465,7 +465,7 @@ export async function updateClass(
       ? await tx
           .select({ id: bookings.id })
           .from(bookings)
-          .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classId, id), eq(bookings.state, 'confirmed')))
+          .where(and(eq(bookings.tenantId, tenantId), eq(bookings.classId, id), inArray(bookings.state, SEAT_HOLDING_STATES)))
       : []
     const waitingBefore = movesClass ? await waitingLine(tx, tenantId, id, now) : []
 

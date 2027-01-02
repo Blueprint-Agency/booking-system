@@ -18,5 +18,9 @@ export async function blockedMember(
     .from(clients)
     .where(and(eq(clients.tenantId, tenantId), eq(clients.id, clientId)))
     .limit(1)
-  return row && (row.deletedAt || row.status !== 'active') ? { name: row.name } : null
+  return row && isBlocked(row) ? { name: row.name } : null
 }
+
+/** The same test, on a member's row already read. */
+export const isBlocked = (c: Pick<typeof clients.$inferSelect, 'deletedAt' | 'status'>): boolean =>
+  c.deletedAt !== null || c.status !== 'active'

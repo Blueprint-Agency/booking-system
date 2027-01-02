@@ -173,6 +173,7 @@ export async function getClassDetail(
     startsAt: row.startsAt,
     attendanceOpensAt: checkInOpensAt(row.startsAt, await windowMinutes(db, tenantId)),
     active: row.lifecycle === 'active',
+    capacities: { capacityOnline: row.capacityOnline, capacityBuffer: row.capacityBuffer },
   }
   const booked = (await readRosterBookings(tenantId, [session], { now, timezone, ...reader })).get(id)!
   const attendance = attendanceTable(booked)
@@ -470,6 +471,7 @@ export async function getPtSessionDetail(
     startsAt: row.startsAt,
     attendanceOpensAt: checkInOpensAt(row.startsAt, await windowMinutes(db, tenantId)),
     active: row.lifecycle === 'active',
+    capacities: null,
   }
   const booked = await readRosterBookings(tenantId, [session], {
     now: clockNow(),

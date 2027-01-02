@@ -76,7 +76,7 @@ export function StudioMark({
           {pill}
         </div>
       ) : (
-        <span className="group-hover:text-accent">{brand.name}</span>
+        <span className="min-w-0 break-words group-hover:text-accent">{brand.name}</span>
       )}
     </>
   );

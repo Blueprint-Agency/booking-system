@@ -7,8 +7,9 @@ export const buttonStyles = cva(
   // shrink-0 + whitespace-nowrap: in a narrow row a button must keep its own
   // width and push the row to wrap, never let its label collapse to one word
   // per line while the text beside it gets crushed to nothing.
+  // On a phone one wider than the screen wraps, as with its text enlarged.
   // min-h-tap is for a link that looks like one: `globals.css` floors the buttons.
-  "pointer-coarse:min-h-tap inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-colors max-md:font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none [&_svg]:shrink-0",
+  "pointer-coarse:min-h-tap inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap max-md:max-w-full max-md:whitespace-normal max-md:py-1 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -22,10 +23,11 @@ export const buttonStyles = cva(
         danger: "bg-error text-white hover:opacity-90",
       },
       size: {
-        sm: "h-11 px-3 md:h-8",
-        md: "h-11 px-4 md:h-10",
+        // One height on a phone, a little lower than it is pressed (`globals.css`).
+        sm: "press-area max-md:min-h-tool px-3 md:h-8",
+        md: "press-area max-md:min-h-tool px-4 md:h-10",
         lg: "h-12 px-6",
-        icon: "h-11 w-11 md:h-9 md:w-9",
+        icon: "press-area max-md:min-h-tool w-11 md:h-9 md:w-9",
       },
     },
     defaultVariants: { variant: "primary", size: "md" },

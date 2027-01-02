@@ -520,7 +520,7 @@ export function WorkshopEditor({
   );
 
   const form = (
-    <div className="space-y-6">
+    <div className="space-y-part md:space-y-6">
       {initial && <AdminWorkshopAttendees workshopId={initial.id} onShown={showPricing} />}
 
       <FormSection title="Basics">

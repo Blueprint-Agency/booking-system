@@ -36,6 +36,10 @@ export function bookingCreditsLine(input: {
   return `This booking used ${plural(input.used, one, many)} from ${input.packageName}, and ${plural(remaining, one, many)} ${remaining === 1 ? 'remains' : 'remain'} on it.`
 }
 
+/** In place of that line on a ClassPass booking, and on any other that no package paid for. */
+export const CLASSPASS_BOOKED_LINE = 'You booked this class through ClassPass, so no credits were used here.'
+export const NO_CREDITS_LINE = 'No credits were used for this booking.'
+
 /** The rest of "returned to your package", where that package had already ended. */
 const endedPackage = (returned: number) => `, but that package has ended, so ${returned === 1 ? 'it' : 'they'} can’t be used.`
 

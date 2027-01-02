@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { and, eq, gte, isNull, lt } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNull, lt } from 'drizzle-orm'
 import { db } from '../../db'
 import { anyOf } from '../../db/any-of'
 import { now as clockNow } from '../../lib/clock'
@@ -13,7 +13,7 @@ import { NotFoundError } from '../../shared/errors'
 import { liveEntityWithSlug, type EntityRef } from '../catalog/entities'
 import { ENTITY_SLUG_MAX } from '../catalog/entity-rules'
 import { supportingInstructorsByClass, type Tx } from './roster'
-import { countSeats, countSeatsByClass, seatsOf, spotsLeft, type SeatCounts } from '../bookings/seats'
+import { countSeats, countSeatsByClass, SEAT_HOLDING_STATES, seatsOf, spotsLeft, type SeatCounts } from '../bookings/seats'
 import { waitlistSummaries, type WaitlistSummary } from '../waitlist/line'
 import { clashJson, firstClash, heldWindows } from '../bookings/member-time'
 import { namedClassRule, namedRuleJson } from './package-rules'
@@ -360,7 +360,7 @@ export async function getClassDetail(
   }
 }
 
-/** Returns the set of class IDs (from the given list) the client has a confirmed booking for. */
+/** Returns the set of class IDs (from the given list) the client holds a place on, a No-show's included. */
 export async function myBookedClassIds(
   tenantId: string,
   clientId: string,
@@ -374,7 +374,7 @@ export async function myBookedClassIds(
       and(
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
-        eq(bookings.state, 'confirmed'),
+        inArray(bookings.state, SEAT_HOLDING_STATES),
         anyOf(bookings.classId, classIds),
       ),
     )

@@ -27,7 +27,8 @@
  * sale never settled. It closes as **abandoned** rather than refunded — money
  * that was never revenue must not be subtracted from Net as though it had been.
  */
-import { and, count, eq, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
+import { and, count, eq, exists, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { afterCommit, db, retryingTransaction, withTenant } from '../../db'
 import { anyOf } from '../../db/any-of'
 import { isRetryableAbort } from '../../db/retryable-abort'
@@ -52,6 +53,8 @@ import { logger, reportError } from '../../shared/logger'
 import { toCents, toSgd } from '../../shared/money'
 import { BadRequestError, ConflictError, NotFoundError } from '../../shared/errors'
 import { cancelBooking } from '../bookings/cancel'
+import { windowMinutes } from '../bookings/check-in'
+import { markedEarly } from '../bookings/early-marks'
 import { lockForCancel } from '../bookings/lock-for-cancel'
 import type { Tx } from '../schedule/roster'
 import { closeCorporateRequestsForRefund } from '../corporate/requests'
@@ -165,6 +168,9 @@ export async function refundStatesFor(
   tenantId: string,
   clientId: string,
 ): Promise<Record<string, RefundState>> {
+  const startsAt = sql`coalesce(${classes.startsAt}, ${ptSessions.startsAt})`
+  // One marked before its class is still to come, and is counted there instead.
+  const held = sql`not ${markedEarly(startsAt, new Date(), await windowMinutes(db, tenantId))}`
   const rows = await db
     .select({
       id: clientPackages.id,
@@ -176,8 +182,8 @@ export async function refundStatesFor(
       packagePaidSgd: clientPackages.amountPaidSgd,
       crossLocationPaidSgd: clientPackages.crossLocationPaidSgd,
       soldAddOnSgd: clientPackages.soldAddOnSgd,
-      count: sql<number>`count(${bookings.id})::int`,
-      since: sql<string | null>`min(coalesce(${classes.startsAt}, ${ptSessions.startsAt}))`,
+      count: sql<number>`(count(${bookings.id}) filter (where ${held}))::int`,
+      since: sql<string | null>`min(${startsAt}) filter (where ${held})`,
     })
     .from(clientPackages)
     .leftJoin(purchases, eq(purchases.id, clientPackages.purchaseId))
@@ -205,7 +211,7 @@ export async function refundStatesFor(
 
   const pkgIds = rows.map(r => r.id)
   const purchaseIds = rows.map(r => r.purchaseId)
-  const [held, promos, upcoming, separateAddOns] = await Promise.all([
+  const [payments, promos, upcoming, separateAddOns] = await Promise.all([
     heldPaymentsFor(tenantId, purchaseIds),
     promoCodesFor(tenantId, purchaseIds),
     upcomingBookingCounts(tenantId, pkgIds),
@@ -216,7 +222,7 @@ export async function refundStatesFor(
   const out: Record<string, RefundState> = {}
   for (const r of rows) {
     const count = Number(r.count ?? 0)
-    const h = r.purchaseId ? held.get(r.purchaseId) : undefined
+    const h = r.purchaseId ? payments.get(r.purchaseId) : undefined
     // Judged on the package's own price: a trial or a sale a Promo Code took to
     // zero has no payment either, and staff may since have put an Add-On on it.
     const paidElsewhere =
@@ -369,8 +375,13 @@ export interface RefundNeedingAdmin {
   lastAskedAt: Date
 }
 
-/** The Purchases with a payment that is back or that a Refund asked for, found by `stripe_payments_refund_idx`. */
-async function purchasesTouchedByRefund(tenantId: string): Promise<string[]> {
+/**
+ * The Purchases with a payment that is back or that a Refund asked for (found by
+ * `stripe_payments_refund_idx`) and one still held. Most Refunds gave everything
+ * back, and those need nobody however many there come to be.
+ */
+async function purchasesPartlyRefunded(tenantId: string): Promise<string[]> {
+  const held = alias(stripePayments, 'held')
   const rows = await db
     .selectDistinct({ purchaseId: stripePayments.purchaseId })
     .from(stripePayments)
@@ -378,6 +389,18 @@ async function purchasesTouchedByRefund(tenantId: string): Promise<string[]> {
       and(
         eq(stripePayments.tenantId, tenantId),
         sql`(${stripePayments.status} = 'refunded' or ${stripePayments.refundRequestedAt} is not null)`,
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(held)
+            .where(
+              and(
+                eq(held.tenantId, stripePayments.tenantId),
+                eq(held.purchaseId, stripePayments.purchaseId),
+                inArray(held.status, ['succeeded', 'pending']),
+              ),
+            ),
+        ),
       ),
     )
   return rows.map(r => r.purchaseId)
@@ -391,8 +414,8 @@ async function purchasesTouchedByRefund(tenantId: string): Promise<string[]> {
  * has asked for one or one is back; it needs an admin when it is `incomplete`
  * (`refundIncompleteSql`, the twin of `refundProgress`) or has a stale ask.
  *
- * `purchaseIds` are the Purchases a Refund ever touched
- * (`purchasesTouchedByRefund`): no other can be a candidate, and grouping only
+ * `purchaseIds` are the Purchases a Refund gave part of back
+ * (`purchasesPartlyRefunded`): no other can be a candidate, and grouping only
  * those spares reading every payment the studio ever took.
  */
 function refundCandidates(tenantId: string, now: Date, purchaseIds: readonly string[]) {
@@ -446,9 +469,9 @@ export async function countRefundsNeedingAdmin(
   now: Date,
   which: 'incomplete' | 'stale',
 ): Promise<number> {
-  const touched = await purchasesTouchedByRefund(tenantId)
-  if (touched.length === 0) return 0
-  const candidates = refundCandidates(tenantId, now, touched).as('refund_candidates')
+  const partly = await purchasesPartlyRefunded(tenantId)
+  if (partly.length === 0) return 0
+  const candidates = refundCandidates(tenantId, now, partly).as('refund_candidates')
   const [row] = await db
     .select({ n: count() })
     .from(candidates)
@@ -457,7 +480,7 @@ export async function countRefundsNeedingAdmin(
 }
 
 export async function refundsNeedingAdmin(tenantId: string, now: Date): Promise<RefundNeedingAdmin[]> {
-  const rows = await refundCandidates(tenantId, now, await purchasesTouchedByRefund(tenantId))
+  const rows = await refundCandidates(tenantId, now, await purchasesPartlyRefunded(tenantId))
   const out: RefundNeedingAdmin[] = []
   for (const r of rows) {
     if (!r.purchaseId || !r.clientId) continue
@@ -504,6 +527,9 @@ async function promoCodesFor(
   return new Map(rows.map(r => [r.purchaseId, r.code]))
 }
 
+/** Booked, and nobody has marked it. */
+const unmarked = and(eq(bookings.state, 'confirmed'), eq(bookings.checkInState, 'pending'))
+
 /**
  * The bookings still ahead on each package — what `cancelFutureBookings` will
  * cancel when its Refund lands, and on the same terms.
@@ -513,6 +539,7 @@ async function upcomingBookingCounts(
   clientPackageIds: string[],
 ): Promise<Map<string, number>> {
   if (clientPackageIds.length === 0) return new Map()
+  const startsAt = sql`coalesce(${classes.startsAt}, ${ptSessions.startsAt})`
   const rows = await db
     .select({ id: bookings.clientPackageId, n: sql<number>`count(*)::int` })
     .from(bookings)
@@ -522,9 +549,8 @@ async function upcomingBookingCounts(
       and(
         eq(bookings.tenantId, tenantId),
         inArray(bookings.clientPackageId, clientPackageIds),
-        eq(bookings.state, 'confirmed'),
-        eq(bookings.checkInState, 'pending'),
-        sql`coalesce(${classes.startsAt}, ${ptSessions.startsAt}) > now()`,
+        or(unmarked, markedEarly(startsAt, new Date(), await windowMinutes(db, tenantId))),
+        sql`${startsAt} > now()`,
       ),
     )
     .groupBy(bookings.clientPackageId)
@@ -2132,7 +2158,13 @@ async function cancelFutureBookings(
   for (const t of await futureBookingsOn(tenantId, clientPackageId)) {
     try {
       // A Voided package takes nothing back whichever way `credit` points: `n_a`.
-      await cancelBooking(tenantId, { bookingId: t.id, source: 'system', credit: 'return', packageVoided: true })
+      await cancelBooking(tenantId, {
+        bookingId: t.id,
+        source: 'system',
+        credit: 'return',
+        packageVoided: true,
+        undoMark: t.markedEarly,
+      })
       cancelled.push({ name: t.name, startsAt: t.startsAt })
     } catch (err) {
       if (isRetryableAbort(err)) throw err
@@ -2147,14 +2179,17 @@ async function cancelFutureBookings(
   return cancelled
 }
 
+/** One marked a No-show or Attended before its time is still ahead, like any other (`bookings/early-marks.ts`). */
 async function futureBookingsOn(
   tenantId: string,
   clientPackageId: string,
-): Promise<Array<{ id: string; name: string; startsAt: Date }>> {
+): Promise<Array<{ id: string; name: string; startsAt: Date; markedEarly: boolean }>> {
   const now = new Date()
+  const minutes = await windowMinutes(db, tenantId)
+  const [early, earlyPt] = [markedEarly(classes.startsAt, now, minutes), markedEarly(ptSessions.startsAt, now, minutes)]
   const [classRows, ptRows] = await Promise.all([
     db
-      .select({ id: bookings.id, name: classTypes.name, startsAt: classes.startsAt })
+      .select({ id: bookings.id, name: classTypes.name, startsAt: classes.startsAt, markedEarly: early })
       .from(bookings)
       .innerJoin(classes, eq(classes.id, bookings.classId))
       .innerJoin(classTypes, eq(classTypes.id, classes.classTypeId))
@@ -2162,28 +2197,26 @@ async function futureBookingsOn(
         and(
           eq(bookings.tenantId, tenantId),
           eq(bookings.clientPackageId, clientPackageId),
-          eq(bookings.state, 'confirmed'),
-          eq(bookings.checkInState, 'pending'),
+          or(unmarked, early),
           gt(classes.startsAt, now),
         ),
       ),
     db
-      .select({ id: bookings.id, startsAt: ptSessions.startsAt })
+      .select({ id: bookings.id, startsAt: ptSessions.startsAt, markedEarly: earlyPt })
       .from(bookings)
       .innerJoin(ptSessions, eq(ptSessions.id, bookings.ptSessionId))
       .where(
         and(
           eq(bookings.tenantId, tenantId),
           eq(bookings.clientPackageId, clientPackageId),
-          eq(bookings.state, 'confirmed'),
-          eq(bookings.checkInState, 'pending'),
+          or(unmarked, earlyPt),
           gt(ptSessions.startsAt, now),
         ),
       ),
   ])
 
   return [
-    ...classRows.map(r => ({ id: r.id, name: String(r.name), startsAt: r.startsAt })),
-    ...ptRows.map(r => ({ id: r.id, name: 'Private session', startsAt: r.startsAt })),
+    ...classRows.map(r => ({ ...r, name: String(r.name) })),
+    ...ptRows.map(r => ({ ...r, name: 'Private session' })),
   ].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
 }

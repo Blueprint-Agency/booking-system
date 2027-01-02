@@ -95,7 +95,7 @@ export default function InstructorProfilePage() {
             e.preventDefault();
             void run(save);
           }}
-          className="space-y-6"
+          className="space-y-part md:space-y-6"
         >
           <FormSection title="Account">
             <AccountFacts

@@ -440,7 +440,7 @@ function ClassEditor({
   return (
     <section
       id="edit-class"
-      className="mt-6 scroll-mt-6 rounded-xl border border-border bg-card p-4 sm:p-5"
+      className="mt-part scroll-mt-6 rounded-xl md:mt-6 border border-border bg-card p-4 sm:p-5"
     >
       <h2 className="mb-4 text-base font-semibold text-ink">Edit class</h2>
       {started && (
@@ -824,7 +824,7 @@ function PtEditor({
   }
 
   return (
-    <section className="mt-6 rounded-xl border border-border bg-card p-4 sm:p-5">
+    <section className="mt-part rounded-xl md:mt-6 border border-border bg-card p-4 sm:p-5">
       {unsaved.dialog}
       <h2 className="mb-4 text-base font-semibold text-ink">Edit private session</h2>
       <div className="grid gap-4 sm:grid-cols-2">

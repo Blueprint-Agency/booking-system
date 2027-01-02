@@ -439,7 +439,7 @@ function StaffView() {
             <ContentLoading label="Loading the staff list" />
           )
         ) : (
-          <div className="space-y-8">
+          <div className="space-y-part md:space-y-8">
             {pendingInvites.length > 0 && (
               <Section title="Pending invitations">
                 <InvitationTable

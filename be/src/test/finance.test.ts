@@ -43,6 +43,8 @@ type Line = {
   occurred_at: string
   variant: string | null
   user_name: string | null
+  client_id: string | null
+  workshop_id: string | null
   location_id: string | null
   location_name: string | null
   unattributed: boolean
@@ -750,12 +752,14 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(addOn.user_name, mia.name)
   })
 
-  test('FIN-13 a paid workshop ticket is a Workshop row with its money', async () => {
+  test('FIN-13, FIN-167 a paid workshop ticket is a Workshop row with its money, and says whose and for which workshop',async () => {
     const l = await ledger(adminAtOne, PERIOD)
     const row = one_(l, ids.ticket, 'workshop_ticket')
     assert.equal(row.type, 'workshop')
     assert.equal(row.variant, WORKSHOP_NAME)
     assert.equal(row.user_name, noor.name)
+    assert.equal(row.client_id, noor.clientId)
+    assert.equal(row.workshop_id, ids.workshop)
     assert.equal(row.list_price_sgd, 90)
     assert.equal(row.paid_sgd, 81)
     assert.equal(row.discount_sgd, 9)
@@ -1347,6 +1351,28 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.deepEqual(known, [...known].sort((a, b) => a - b))
     assert.equal(amounts.at(-1), null, 'a session with no amount is last, not nought')
     assert.equal((await get(adminAtOne, '', { ...PERIOD, sort: 'colour' })).status, 400)
+  })
+
+  test('FIN-165 a list asked for only its first rows gets those, how many there are and the same figures, whatever the filter and order', async () => {
+    type Short = Omit<Ledger, 'rows'> & { rows: Line[]; row_count: number; lists: { sales: boolean; pay: boolean }; edited_pay: { pay_kind: string; id: string; instructor_id: string }[] }
+    const filters: Record<string, string>[] = [
+      {}, { sort: 'amount', dir: 'asc' }, { sort: 'customer' }, { side: 'pay' }, { side: 'refunds' }, { side: 'sales', category: 'classes' },
+      { through: 'stripe' }, { needs_pay: 'true' }, { q: 'nobody by this name' },
+    ]
+    for (const filter of filters) {
+      const label = JSON.stringify(filter)
+      const { rows, edited_pay, ...figures } = (await ledger(adminAtOne, { ...PERIOD, ...filter })) as Short
+      const { rows: top, edited_pay: topEdited, row_count, lists, ...topFigures } = (await ledger(adminAtOne, { ...PERIOD, ...filter, rows: '3' })) as Short
+      assert.deepEqual(top, rows.slice(0, 3), label)
+      assert.deepEqual(topFigures, figures, label)
+      assert.equal(row_count, rows.length, label)
+      const pay = (r: Line) => r.kind === 'instructor_pay' || r.kind === 'manual'
+      assert.deepEqual(lists, { sales: rows.some(r => !pay(r) && r.kind !== 'fee'), pay: rows.some(pay) }, label)
+      const sent = new Set(top.map(r => `${r.id}:${r.instructor_id}`))
+      assert.deepEqual(topEdited, edited_pay.filter(e => sent.has(`${e.id}:${e.instructor_id}`)), label)
+    }
+    assert.equal('row_count' in (await ledger(adminAtOne, PERIOD)), false, 'a portal from before this is answered as it was')
+    for (const rows of ['0', '-1', '1.5', 'all', '100000']) assert.equal((await get(adminAtOne, '', { ...PERIOD, rows })).status, 400, rows)
   })
 
   test('FIN-142 an amount edited a moment ago is in the next export, which is never kept by a browser', async () => {

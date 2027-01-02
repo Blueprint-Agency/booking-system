@@ -18,9 +18,11 @@ import { StatusDialog, StatusMenu, type PendingChange } from "@/components/atten
 import { WaitlistRows } from "@/components/attendance/waitlist-rows";
 import { AddMember } from "@/components/schedule/add-member";
 import {
+  askAgain,
   changeRefusal,
   changeStatus,
   filterPills,
+  hasStarted,
   keepOrder,
   methodLabel,
   NONE,
@@ -42,6 +44,7 @@ import {
 import type { StaffRole } from "@/lib/class-seats";
 import type { ClassWaitlist } from "@/lib/class-waitlist";
 import { expirationDate, packageLine, paymentType, remainingText, telHref } from "@/lib/roster-package";
+import { timeClashOf, timeClashRefusal, withClashConfirm } from "@/lib/time-clash";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -108,6 +111,7 @@ export function ClientList({
   const { api } = useWorkspace();
   const isClass = session.kind === "class";
   const unit: Unit = isClass ? "credit" : "session";
+  const timezone = useStudioZone();
 
   const [filter, setFilter] = useState<AttendanceFilter>(
     // A cancelled class opens on who was booked.
@@ -186,12 +190,15 @@ export function ClientList({
     if (error && !error.inDialog) show(section.current?.querySelector("[data-testid=attendance-error]"));
   }, [error]);
 
+  // A change refused because something had just changed is asked again as the list now has it.
+  const asked = pending && error?.inDialog ? askAgain(pending, byId.get(pending.row.booking_id)) : pending;
+
   async function save({ row, choice }: PendingChange) {
     if (!api || savingId) return;
     setSavingId(row.booking_id);
     setError(null);
     try {
-      const res = await changeStatus(api, role, row, choice.to);
+      const res = await withClashConfirm("class", timezone, (extra) => changeStatus(api, role, row, choice, extra));
       setSaved({ id: row.booking_id });
       setPending(null);
       setAnnounced(`${row.name} is now ${STATUS_LABEL[res.status]}.`);
@@ -199,7 +206,9 @@ export function ClientList({
     } catch (e) {
       const inDialog = choice.confirm;
       if (!inDialog) setSaved({ id: row.booking_id });
-      setError({ id: row.booking_id, text: inDialog ? changeRefusal(e) : `${row.name}: ${changeRefusal(e)}`, inDialog });
+      const clash = timeClashOf(e);
+      const text = clash ? timeClashRefusal(clash, timezone) : changeRefusal(e);
+      setError({ id: row.booking_id, text: inDialog ? text : `${row.name}: ${text}`, inDialog });
       onStale();
     } finally {
       setSavingId(null);
@@ -208,8 +217,9 @@ export function ClientList({
 
   function change(row: AttendanceRow, choice: StatusChoice) {
     setError(null);
-    if (choice.confirm) setPending({ row, choice });
-    else void save({ row, choice });
+    const asking = { row, choice, started: hasStarted(session.starts_at) };
+    if (choice.confirm) setPending(asking);
+    else void save(asking);
   }
   const status = (row: AttendanceRow) => (
     <StatusMenu
@@ -241,15 +251,15 @@ export function ClientList({
     <section
       ref={section}
       // Edge to edge on a phone, where a card's own sides would only take room.
-      className="@container min-w-0 scroll-mt-16 border-y border-border bg-card max-md:-mx-4 md:rounded-xl md:border"
+      className="@container min-w-0 scroll-mt-16 border-y border-border bg-card max-md:-mx-gutter md:rounded-xl md:border"
       aria-label={`Clients of ${session.name}`}
       data-testid="client-list"
     >
       {(isClass || canAdd) && (
         // One wrapping row: Add's search and what it says each take a whole line of it.
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 md:px-6">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 md:px-6 md:py-3">
           {plain && (
-            <p className="min-w-0 flex-1 text-xs font-medium text-muted md:hidden">
+            <p className="min-w-0 flex-1 text-sm font-medium text-muted md:hidden">
               {everyone.length > 0 && `${everyone.length} client${everyone.length === 1 ? "" : "s"}`}
             </p>
           )}
@@ -317,7 +327,7 @@ export function ClientList({
           onChanged={onStale}
         />
       ) : found.length === 0 ? (
-        <p className="px-4 py-9 text-center text-sm text-muted">
+        <p className="px-4 py-6 text-center md:py-9 text-sm text-muted">
           {term ? `No one matches “${term}”.` : session.cancelled ? `This ${isClass ? "class" : "session"} was cancelled.` : "No clients"}
         </p>
       ) : (
@@ -364,11 +374,22 @@ export function ClientList({
       )}
 
       <StatusDialog
-        pending={pending}
+        pending={asked}
+        role={role}
         unit={unit}
         busy={savingId !== null}
         error={error?.inDialog ? error.text : null}
-        onConfirm={() => pending && void save(pending)}
+        onConfirm={() => {
+          if (!asked) return;
+          setPending(asked);
+          void save(asked);
+        }}
+        onShow={(code) => {
+          setPending(null);
+          setError(null);
+          choose("all");
+          setQuery(code);
+        }}
         onClose={() => {
           setPending(null);
           setError(null);

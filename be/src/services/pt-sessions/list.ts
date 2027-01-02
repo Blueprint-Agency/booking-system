@@ -681,19 +681,19 @@ export interface ListPtRequestsForAdminOpts {
 /** The filter the queue and its count share, so a badge never disagrees with the list behind it. */
 function queueConds(tenantId: string, opts: ListPtRequestsForAdminOpts) {
   const conds = [eq(ptRequests.tenantId, tenantId)]
-  if (opts.status) conds.push(eq(ptRequests.status, opts.status))
+  // `pending` is what the bell counts on every page: written out, it is served
+  // by `pt_requests_expires_at_pending_idx` instead of every request ever made.
+  if (opts.status === 'pending') conds.push(sql`${ptRequests.status} = 'pending'`)
+  else if (opts.status) conds.push(eq(ptRequests.status, opts.status))
   if (opts.locationIds && opts.locationIds.length) {
     conds.push(inArray(ptRequests.locationId, opts.locationIds))
   }
   if (opts.visibleToInstructorId) {
     // Unbound, or bound to them. `IS NULL` covers both the open package and a
-    // request with no package to read — neither is somebody else's.
-    conds.push(
-      or(
-        isNull(clientPackages.boundInstructorId),
-        eq(clientPackages.boundInstructorId, opts.visibleToInstructorId),
-      )!,
-    )
+    // request with no package to read — neither is somebody else's. Looked up
+    // per request: as a join it read every package the studio has sold.
+    const boundTo = sql`(select ${clientPackages.boundInstructorId} from ${clientPackages} where ${clientPackages.id} = ${ptRequests.debitedClientPackageId})`
+    conds.push(or(isNull(boundTo), eq(boundTo, opts.visibleToInstructorId))!)
   }
   return and(...conds)
 }
@@ -715,11 +715,7 @@ export async function countPtRequestsForAdmin(
   tenantId: string,
   opts: Pick<ListPtRequestsForAdminOpts, 'status' | 'locationIds' | 'visibleToInstructorId'> = {},
 ): Promise<number> {
-  const [row] = await db
-    .select({ n: count() })
-    .from(ptRequests)
-    .leftJoin(clientPackages, eq(clientPackages.id, ptRequests.debitedClientPackageId))
-    .where(queueConds(tenantId, opts))
+  const [row] = await db.select({ n: count() }).from(ptRequests).where(queueConds(tenantId, opts))
   return row?.n ?? 0
 }
 

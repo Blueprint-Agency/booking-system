@@ -292,6 +292,12 @@ export const auditLog = pgTable(
     targetIdx: index('audit_log_target_idx').on(table.tenantId, table.targetTable, table.targetId, table.createdAt),
     actorIdx: index('audit_log_actor_idx').on(table.tenantId, table.actorStaffId, table.createdAt),
     actionIdx: index('audit_log_action_idx').on(table.tenantId, table.action, table.createdAt),
+    // Only the rows that changed an instructor's pay, for the mark Finance puts
+    // on them. Used because `editedPay` (services/payroll/history.ts) says
+    // exactly this in its own text: change the two together.
+    payChangeIdx: index('audit_log_pay_change_idx')
+      .on(table.tenantId, table.targetId)
+      .where(sql`${table.payload}->'detail'->'pay'->'from_sgd' is distinct from ${table.payload}->'detail'->'pay'->'to_sgd'`),
   }),
 )
 
@@ -468,6 +474,12 @@ export const stripePayments = pgTable(
     feeMissingIdx: index('stripe_payments_fee_missing_idx')
       .on(table.tenantId, table.createdAt)
       .where(sql`${table.provider} = 'stripe' AND ${table.feeSgd} IS NULL`),
+    // Two questions the bell asks on every page, each about a handful of
+    // payments: the ones in a dispute, and the ones whose refund came back.
+    disputedIdx: index('stripe_payments_disputed_idx').on(table.tenantId).where(sql`${table.disputeStatus} IS NOT NULL`),
+    reversedIdx: index('stripe_payments_reversed_idx')
+      .on(table.tenantId)
+      .where(sql`${table.refundReversals} <> '[]'::jsonb`),
   }),
 )
 
