@@ -184,6 +184,12 @@ export async function studioTimezone(request: APIRequestContext): Promise<string
   return zone
 }
 
+/** An address from the benchmarking range. */
+function benchmarkAddress(): string {
+  const n = randomBytes(2)
+  return `198.18.${n[0]}.${n[1]}`
+}
+
 /**
  * Give this page's API calls an address of its own, as a member or staff
  * member on their own device has.
@@ -199,8 +205,7 @@ export async function studioTimezone(request: APIRequestContext): Promise<string
  * from (be/src/e2e/studio.ts).
  */
 async function ownAddress(page: Page): Promise<void> {
-  const n = randomBytes(2)
-  const address = `198.18.${n[0]}.${n[1]}`
+  const address = benchmarkAddress()
   await page.route(`${studio().urls.api}/**`, route =>
     route.fallback({ headers: { ...route.request().headers(), 'x-forwarded-for': address } }),
   )
@@ -256,8 +261,10 @@ export async function staffHeaders(
 ): Promise<Record<string, string>> {
   const { slug, urls, staff } = studio()
   const headers = { Origin: urls.portal, 'X-Tenant-Slug': slug }
+  // From an address of its own, as a browser has (`ownAddress`): sign-ins are
+  // limited per address, and these would otherwise all share one.
   const signedIn = await request.post(`${urls.api}/auth/staff/sign-in/email`, {
-    headers,
+    headers: { ...headers, 'x-forwarded-for': benchmarkAddress() },
     data: { email: staff[who].email, password: staff.password },
   })
   if (!signedIn.ok()) throw new Error(`${who} sign-in refused (${signedIn.status()}): ${await signedIn.text()}`)
