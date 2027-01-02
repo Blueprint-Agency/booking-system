@@ -272,9 +272,9 @@ export async function beginPackageCheckout(input: PackageCheckoutInput): Promise
     if (!pkg) throw new NotFoundError('pt_package_not_found')
     if (pkg.status !== 'active') throw new BadRequestError('pt_package_not_active')
     assertPurchasableLocation('pt', locationId)
-    // The binding rule, run before the provider. The grant runs it again on the
-    // roster as it stands then; this is the run that stops a member paying for
-    // a purchase that was never going to land.
+    // The binding rule, run before the provider: what stops a member paying for
+    // sessions with an instructor the studio does not offer. The grant of a paid
+    // sale does not ask again.
     await resolveBoundInstructor(tenantId, 'pt', pkg.instructorBound, instructorId)
     // A PT trial: for a member new to its session type in its Entity, once.
     // Before any charge; a free one then takes the zero-total path below.

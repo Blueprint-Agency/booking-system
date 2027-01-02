@@ -111,7 +111,7 @@ describe('class booking and the credit ledger over HTTP', { skip: integrationTes
     const classType = await classTypesSvc.createClassType(tenant.id, { name: CLASS_TYPE_NAME })
     const admin = await staffAt(tenant, 'admin', 'admin')
     const instructor = await staffAt(tenant, 'instructor', 'instructor')
-    await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: instructor.id })
+    await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: instructor.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
 
     const [classPackage] = await harness.db
       .insert(schema.classPackages)

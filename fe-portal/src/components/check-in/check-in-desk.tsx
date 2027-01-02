@@ -72,7 +72,7 @@ function Day({
   params: DeskParams;
   scan: ReturnType<typeof useScanPanel>;
 }) {
-  const { api, accessibleLocations, activeLocationId, may } = useWorkspace();
+  const { api, accessibleLocations, activeLocationId } = useWorkspace();
   // A mark can finish a session the bell counts, so the bell is read again too.
   const { refresh: refreshAttention } = useAttention();
   const timezone = useStudioZone();
@@ -208,9 +208,9 @@ function Day({
                 cancelled: false,
               }}
               table={selected.attendance}
-              canAdd={offersAddMember({ kind: selected.kind, cancelled: false, managesRosters: may("manage_rosters") })}
+              canAdd={offersAddMember({ kind: selected.kind, cancelled: false })}
               waiting={selected.waitlist?.map((w) => w.entry_id)}
-              canWorkWaitlist={may("manage_rosters")}
+              canWorkWaitlist
               onChanged={(table) => showTable(selectedKey, table)}
               onStale={reread}
             />

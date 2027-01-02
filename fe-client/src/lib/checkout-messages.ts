@@ -27,6 +27,16 @@ export function promoCodeNotNeeded(itemPriceCents: number): string | null {
   return itemPriceCents === 0 ? "This is already free, so you don't need a promo code." : null;
 }
 
+/**
+ * Why a package sold with one instructor can't be bought when the studio offers
+ * nobody: `reason` where the picker would be, `label` on the Pay button.
+ */
+export const NO_INSTRUCTOR_OFFERED = {
+  reason:
+    "No instructor is taking private sessions right now, so you can't buy this package yet. Contact the studio to find out when you can.",
+  label: "No instructor available right now",
+};
+
 const MESSAGES: Partial<Record<ErrorCode, string>> = {
   [ERROR_CODES.workshop_full]: "This workshop is full.",
   [ERROR_CODES.already_booked]: "You're already booked on this workshop.",

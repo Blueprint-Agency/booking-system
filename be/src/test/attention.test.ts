@@ -98,13 +98,13 @@ describe('Staff attention', { skip: integrationTestsEnabled ? false : SKIP_REASO
     return { headers, id: row!.id, email }
   }
 
-  const inviteInstructor = async (studio: Studio, admin: Staff, name: string, permissions?: string[]): Promise<Staff> => {
+  const inviteInstructor = async (studio: Studio, admin: Staff, name: string, permissions = ALL): Promise<Staff> => {
     const email = `${name}@${studio.slug}.test`
     await json(
       await send('/portal/admin/staff/invite', admin.headers, 'POST', {
         email,
         role: 'instructor',
-        ...(permissions ? { permissions } : {}),
+        permissions,
       }),
       201,
     )

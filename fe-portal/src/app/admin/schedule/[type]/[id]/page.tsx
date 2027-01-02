@@ -83,6 +83,7 @@ import {
   ptCancelConfirm,
   sessionActionErrorMessage,
 } from "@/lib/pt-manual";
+import { NO_PT_INSTRUCTORS, ptMainChoices } from "@/lib/pt-requests";
 import { CancelPtDialog } from "@/components/pt-requests/cancel-pt-dialog";
 import {
   DetailField,
@@ -99,6 +100,7 @@ import {
   fetchActiveClassTypes,
   fetchActiveInstructors,
   fetchActiveRooms,
+  fetchPtInstructors,
   type CatalogClassType,
   type CatalogInstructor,
   type CatalogRoom,
@@ -140,7 +142,7 @@ const classError = (err: unknown) => detailError(err, "Class not found.");
 
 /** What the Edit private session form's pickers list. */
 const readPtOptions = async (api: Api) => {
-  const [instructors, rooms] = await Promise.all([fetchActiveInstructors(api), fetchActiveRooms(api)]);
+  const [instructors, rooms] = await Promise.all([fetchPtInstructors(api), fetchActiveRooms(api)]);
   return { instructors, rooms };
 };
 
@@ -181,7 +183,7 @@ function ClassDetail({ id }: { id: string }) {
       data={data}
       stale={stale}
       edited={edited}
-      canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters: true })}
+      canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled" })}
       waitlist={data}
       canWorkWaitlist={data.lifecycle === "active"}
       onChanged={changed}
@@ -858,8 +860,9 @@ function PtEditor({
             value={mainInstructorId}
             disabled={disabled || saving}
             onChange={setMainInstructorId}
-            options={instructors.map((i) => instructorOption(i, onLeave, startTime))}
+            options={ptMainChoices(instructors, [...(data.instructor ? [data.instructor] : []), ...data.supporting_instructors]).map((i) => instructorOption(i, onLeave, startTime))}
           />
+          {!disabled && instructors.length === 0 && <p className="text-xs text-warning-ink">{NO_PT_INSTRUCTORS}</p>}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="pt-main-pay">Main instructor pay (S$)</Label>
@@ -887,6 +890,7 @@ function PtEditor({
           startTime={startTime}
           disabled={disabled}
           saving={saving}
+          alreadyOn={data.supporting_instructors}
         />
         <LocationRoomFields
           idPrefix="pt"

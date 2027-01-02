@@ -78,7 +78,7 @@ describe('instructor scheduling for themselves', { skip: integrationTestsEnabled
       .values({ tenantId: one.id, email, name: `${handle} ${run}`, role, status: 'active', authUserId: user!.id })
       .returning()
     if (role === 'instructor') {
-      await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: row!.id })
+      await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: row!.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
     }
     return { headers, id: row!.id }
   }

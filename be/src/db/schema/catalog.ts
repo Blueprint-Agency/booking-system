@@ -231,13 +231,15 @@ export const instructors = pgTable('instructors', {
   // That dual-write ends when a later deploy drops this column.
   photoR2Key: text('photo_r2_key'),
   // The Instructor Permissions an Admin has granted (be/docs/adr/0012). The
-  // default is all three, and it lives here so every path that makes an
-  // instructors row — invitation, role change, provisioning, import, restore of
-  // an archive taken before the column — gets all three without knowing it.
+  // default is a new Instructor's start, PT not among it (be/docs/adr/0019), and
+  // it lives here so every path that makes an instructors row — invitation,
+  // role change, provisioning — gets it without knowing. It is
+  // `DEFAULT_INSTRUCTOR_PERMISSIONS`. `manage_rosters` is held whether or not it
+  // is here.
   permissions: instructorPermissionEnum('permissions')
     .array()
     .notNull()
-    .default(sql`'{schedule_classes,take_pt_bookings,manage_rosters}'::instructor_permission[]`),
+    .default(sql`'{schedule_classes,manage_rosters}'::instructor_permission[]`),
   // Assigned Days are not here: leave belongs to a staff member, admins
   // included, so they live on `staff_users` (be/docs/adr/0009).
 }, table => ({

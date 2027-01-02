@@ -379,7 +379,7 @@ export async function createManualPtSession(
       startsAt: input.startsAt,
       endsAt: input.endsAt,
     })
-    await ensureInstructors(tenantId, [input.instructorId], tx)
+    await ensureInstructors(tenantId, [input.instructorId], tx, { forPt: true })
     // Before the request row, whose client foreign key an unknown id would
     // otherwise reach: every member is this studio's, or none is seated.
     for (const member of input.members) await assertMember(tx, tenantId, member.clientId)

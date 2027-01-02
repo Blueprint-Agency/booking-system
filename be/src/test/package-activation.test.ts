@@ -169,7 +169,7 @@ describe('package activation', { skip: integrationTestsEnabled ? false : SKIP_RE
     staffId = staff!.id
     await harness.db
       .insert(schema.instructors)
-      .values({ tenantId, staffUserId: staffId })
+      .values({ tenantId, staffUserId: staffId, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
       .onConflictDoNothing()
 
     const bundle = await classPackagesSvc.createClassPackage(tenantId, {

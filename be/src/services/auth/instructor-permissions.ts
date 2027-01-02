@@ -1,30 +1,51 @@
 /**
- * **Instructor Permissions** (be/CONTEXT.md § Staff, be/docs/adr/0012): three
- * switches an Admin sets per Instructor, stored as an enum array on the
- * `instructors` profile row, defaulting to all three.
+ * **Instructor Permissions** (be/CONTEXT.md § Staff, be/docs/adr/0012 and 0019):
+ * two switches an Admin sets per Instructor, stored as an enum array on the
+ * `instructors` profile row. A new Instructor starts with Schedule classes on
+ * and Manage PT sessions off (`DEFAULT_INSTRUCTOR_PERMISSIONS`).
  *
  * The rule lives here and in `middleware/require-permission.ts`, and nowhere
  * else: an Admin holds every permission and is never gated by one; an
- * Instructor holds what their row grants.
+ * Instructor holds what their row grants, and `manage_rosters` always.
  */
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, arrayContains, eq, inArray } from 'drizzle-orm'
 import { db } from '../../db'
-import { ALL_INSTRUCTOR_PERMISSIONS, type InstructorPermission, type StaffRole } from '../../db/enums'
+import {
+  ALL_INSTRUCTOR_PERMISSIONS,
+  DEFAULT_INSTRUCTOR_PERMISSIONS,
+  type InstructorPermission,
+  type StaffRole,
+} from '../../db/enums'
 import { instructors } from '../../db/schema/catalog'
 import { BadRequestError } from '../../shared/errors'
 
 type StaffLike = { id: string; tenantId: string; role: StaffRole }
 
 /**
+ * `granted` with `manage_rosters`, which every Instructor holds whatever their
+ * row or a request says. Written as well as read: the release before this one
+ * still gates on the stored value, during a deploy and after a rollback.
+ */
+export function withRosters(granted: readonly InstructorPermission[]): InstructorPermission[] {
+  return ALL_INSTRUCTOR_PERMISSIONS.filter(k => k === 'manage_rosters' || granted.includes(k))
+}
+
+/**
+ * An `instructors` row with Manage PT sessions on: who PT may be given to, by a
+ * member or by staff (be/docs/adr/0019). Beside it, ask that they are active.
+ */
+export const managesPt = () => arrayContains(instructors.permissions, ['take_pt_bookings'])
+
+/**
  * The permissions this staff member holds right now. An Admin: all of them,
  * with no read. An Instructor: their profile row's array. An Instructor with
  * no profile row yet (an admin demoted before the row was made) holds the
- * default, which is also all three — the same answer the row would give.
+ * default — the same answer the row would give.
  */
 export async function resolveInstructorPermissions(staff: StaffLike): Promise<ReadonlySet<InstructorPermission>> {
   if (staff.role === 'admin') return new Set(ALL_INSTRUCTOR_PERMISSIONS)
   const granted = await readInstructorPermissions(staff.tenantId, [staff.id])
-  return new Set(granted.get(staff.id) ?? ALL_INSTRUCTOR_PERMISSIONS)
+  return new Set(withRosters(granted.get(staff.id) ?? DEFAULT_INSTRUCTOR_PERMISSIONS))
 }
 
 /**
@@ -74,8 +95,9 @@ export async function writeInstructorPermissions(
   tx: Pick<typeof db, 'insert'>,
   tenantId: string,
   staffUserId: string,
-  permissions: InstructorPermission[],
+  granted: InstructorPermission[],
 ): Promise<void> {
+  const permissions = withRosters(granted)
   await tx
     .insert(instructors)
     .values({ tenantId, staffUserId, permissions })
@@ -108,7 +130,7 @@ export function permissionsView(
   stored: InstructorPermission[] | undefined,
 ): InstructorPermission[] | null {
   if (role === 'admin') return null
-  return [...(stored ?? ALL_INSTRUCTOR_PERMISSIONS)]
+  return withRosters(stored ?? DEFAULT_INSTRUCTOR_PERMISSIONS)
 }
 
 /**

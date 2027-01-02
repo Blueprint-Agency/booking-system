@@ -47,7 +47,7 @@ interface AuthMePayload {
   role: StaffRole;
   status: "pending" | "active" | "archived";
   photo_url: string | null;
-  /** The Instructor Permissions held: all three for an Admin (be/docs/adr/0012). */
+  /** The Instructor Permissions held: every one for an Admin (be/docs/adr/0012). */
   permissions?: string[];
   locations: Array<{ id: string; name: string; address: string | null }>;
 }

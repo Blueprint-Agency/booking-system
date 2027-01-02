@@ -158,7 +158,7 @@ describe('complimentary package', { skip: integrationTestsEnabled ? false : SKIP
     staffId = staff!.id
     await harness.db
       .insert(schema.instructors)
-      .values({ tenantId, staffUserId: staffId })
+      .values({ tenantId, staffUserId: staffId, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
       .onConflictDoNothing()
 
     bundleCatalogId = (

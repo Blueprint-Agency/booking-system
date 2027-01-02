@@ -1,7 +1,10 @@
 # An Instructor has three permissions an Admin switches, not a role of their own
 
 **Status**: accepted (2026-09-27) — supersedes the "no finer-grained permissions" consequence of
-`0006-two-staff-roles.md`. The two roles, their rank and the last-admin guard stand.
+`0006-two-staff-roles.md`. The two roles, their rank and the last-admin guard stand. Superseded in
+part by `0019-two-instructor-permissions-and-who-takes-pt.md` (2027-01-03): Manage rosters is no
+longer a switch, Take PT bookings is Manage PT sessions, which also says who PT may be given to, and a
+new Instructor starts with it off.
 
 ## Context
 

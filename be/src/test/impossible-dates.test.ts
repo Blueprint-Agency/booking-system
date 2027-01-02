@@ -153,7 +153,7 @@ describe('impossible dates and times are refused', { skip: integrationTestsEnabl
       .values({ tenantId: one.id, email, name, role, status: 'active', authUserId: authUser!.id })
       .returning({ id: schema.staffUsers.id })
     if (role === 'instructor') {
-      await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: row!.id })
+      await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: row!.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
     }
     return { staffId: row!.id, headers }
   }

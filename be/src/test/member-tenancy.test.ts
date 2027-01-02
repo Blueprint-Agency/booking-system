@@ -98,7 +98,7 @@ describe('a member sees and touches only their own studio', { skip: integrationT
       .insert(schema.staffUsers)
       .values({ tenantId: tenant.id, email, name: `${NAME} ${role}`, role, status: 'active', authUserId: user!.id })
       .returning({ id: schema.staffUsers.id })
-    if (role === 'instructor') await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: row!.id })
+    if (role === 'instructor') await harness.db.insert(schema.instructors).values({ tenantId: tenant.id, staffUserId: row!.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
     return { id: row!.id, headers }
   }
 

@@ -11,7 +11,6 @@ import {
   knownPermissions,
   type InstructorPermission,
 } from "@/lib/instructor-permissions";
-import { PermissionSwitches } from "./permission-switches";
 import { PendingEmailNotice, StaffEmailChange } from "./staff-email-change";
 import {
   Avatar,
@@ -24,6 +23,9 @@ import {
   StatusTag,
   Textarea,
 } from "@/components/ui";
+import { useStudioZone } from "@/components/brand/brand-provider";
+import { EARLIEST_DATE, formatPlainDay, todayIso } from "@/lib/formatters";
+import { joinedDay } from "@/lib/staff-joined";
 import { useBusy } from "@/lib/use-busy";
 
 const GENDER_OPTIONS = [
@@ -78,6 +80,9 @@ export interface StaffEditableFields {
   status: "pending" | "active" | "archived";
   /** An Instructor's granted Instructor Permissions; null for an Admin. */
   permissions: string[] | null;
+  accepted_at: string | null;
+  /** The day they joined, when an admin has set it (`joinedDay`). */
+  joined_on?: string | null;
   /** Assigned Days — every staff member's, admins included. */
   annual_leave_days?: number;
   medical_leave_days?: number;
@@ -104,8 +109,8 @@ export interface StaffEditPatch {
   bio?: string | null;
   languages?: string[];
   role?: StaffEditableFields["role"];
-  /** The whole grant, replacing what is stored. An Instructor's only. */
-  permissions?: InstructorPermission[];
+  /** Null goes back to the day they accepted their invitation. */
+  joined_on?: string | null;
   annual_leave_days?: number;
   medical_leave_days?: number;
   study_leave_days?: number;
@@ -267,7 +272,6 @@ export function StaffEditDialog({
             onChangeEmail={emailChangeable ? changeEmail : undefined}
             onPendingEmailChange={setPendingEmail}
             submitting={submitting}
-            onPermissionsTouched={() => setProfileTouched(true)}
             onSubmit={save}
             onCancel={() => setEditing(false)}
           />
@@ -318,6 +322,8 @@ function StaffProfileView({
   onEdit: () => void;
   onClose: () => void;
 }) {
+  const timezone = useStudioZone();
+  const joined = joinedDay(timezone, staff);
   const gender = staff.gender
     ? (GENDER_OPTIONS.find(o => o.value === staff.gender)?.label ?? staff.gender)
     : null;
@@ -360,6 +366,9 @@ function StaffProfileView({
         <Field label="Role">{ROLE_LABEL[staff.role]}</Field>
         <Field label="Status">
           {staff.status === "active" ? "Active" : <StatusTag status={staff.status} />}
+        </Field>
+        <Field label="Joined" full>
+          {joined && formatPlainDay(joined, "d MMM yyyy")}
         </Field>
         {staff.role === "instructor" && (
           <Field label="Permissions" full>
@@ -549,7 +558,6 @@ function StaffProfileForm({
   onChangeEmail,
   onPendingEmailChange,
   submitting,
-  onPermissionsTouched,
   onSubmit,
   onCancel,
 }: {
@@ -559,19 +567,16 @@ function StaffProfileForm({
   onChangeEmail?: () => void;
   onPendingEmailChange: (pending: PendingEmail | null) => void;
   submitting: boolean;
-  /** The switches are buttons, so the dialog hears of a change from here. */
-  onPermissionsTouched: () => void;
   onSubmit: (patch: StaffEditPatch) => void | Promise<void>;
   onCancel: () => void;
 }) {
+  const timezone = useStudioZone();
   const [role, setRole] = useState(staff.role);
-  const storedPermissions = knownPermissions(staff.permissions);
-  const [permissions, setPermissions] = useState(storedPermissions);
-  // Switches only for an Instructor who stays one. A promotion takes none (they
-  // are refused on an Admin); a demotion keeps the grant the backend holds —
-  // all three, or what they had before — which this row, an Admin's, cannot show.
-  const editsPermissions = canChangeRole && staff.role === "instructor" && role === "instructor";
-  const permissionsChanged = permissions.join() !== storedPermissions.join();
+  // Starts on the day shown, whoever it came from; only a change is sent, so a
+  // save of something else never fixes the accepted day in place.
+  const shownJoined = joinedDay(timezone, staff) ?? "";
+  const [joined, setJoined] = useState(shownJoined);
+  const acceptedDay = joinedDay(timezone, { accepted_at: staff.accepted_at });
   const [firstName, setFirstName] = useState(staff.first_name ?? "");
   const [lastName, setLastName] = useState(staff.last_name ?? "");
   const [phone, setPhone] = useState(staff.phone ?? "");
@@ -625,7 +630,7 @@ function StaffProfileForm({
         .filter(Boolean),
       // Only a real change: the server refuses `role` from anyone but an admin.
       ...(canChangeRole && role !== staff.role ? { role } : {}),
-      ...(editsPermissions && permissionsChanged ? { permissions } : {}),
+      ...(joined !== shownJoined ? { joined_on: joined || null } : {}),
       // Every leave field goes only if the admin moved it off what the server
       // sent — never off a placeholder.
       ...(assigned && annualLeave !== staff.annual_leave_days
@@ -710,21 +715,6 @@ function StaffProfileForm({
         </div>
       )}
 
-      {editsPermissions && (
-        <div className="space-y-2">
-          <Label>Permissions</Label>
-          <PermissionSwitches
-            idPrefix="edit-perm"
-            value={permissions}
-            onChange={next => {
-              setPermissions(next);
-              onPermissionsTouched();
-            }}
-            disabled={submitting}
-          />
-        </div>
-      )}
-
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="edit-phone">Phone</Label>
@@ -744,6 +734,26 @@ function StaffProfileForm({
           />
         </div>
       </div>
+
+      {/* A backend from before it does not send it, and would drop what was typed. */}
+      {staff.joined_on !== undefined && (
+        <div className="space-y-1.5">
+          <Label htmlFor="edit-joined">Joined</Label>
+          <Input
+            id="edit-joined"
+            type="date"
+            min={EARLIEST_DATE}
+            max={todayIso(timezone)}
+            value={joined}
+            onChange={e => setJoined(e.target.value)}
+          />
+          {acceptedDay && (
+            <p className="text-xs text-muted">
+              Blank goes back to {formatPlainDay(acceptedDay, "d MMM yyyy")}, when they accepted their invitation.
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="space-y-1.5">
         <Label htmlFor="edit-address">Address</Label>

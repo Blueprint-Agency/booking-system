@@ -134,7 +134,7 @@ describe('tenant isolation', { skip: integrationTestsEnabled ? false : SKIP_REAS
     assert.ok(staff)
     await harness.db
       .insert(schema.instructors)
-      .values({ tenantId, staffUserId: staff.id })
+      .values({ tenantId, staffUserId: staff.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
       .onConflictDoNothing()
 
     const startsAt = SOON()

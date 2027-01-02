@@ -160,7 +160,7 @@ const getClassTypes = async () => {
   return res.class_types;
 };
 
-/** An active instructor of this studio, as the public roster states them. */
+/** An instructor the studio offers for private sessions, as the public roster states them. */
 export interface ApiInstructorLite {
   id: string;
   name: string;
@@ -174,16 +174,19 @@ const getInstructors = async () => {
 };
 
 /**
- * The studio's active instructors — the checkout picker for an Instructor-Bound
- * PT package. Deliberately the same listing the backend's binding rule checks a
- * pick against, so the picker can never offer somebody the purchase would then
- * be refused for.
+ * The instructors the studio offers for private sessions — the checkout picker
+ * for an Instructor-Bound PT package. Deliberately the same listing the
+ * backend's binding rule checks a pick against, so the picker can never offer
+ * somebody the purchase would then be refused for. `data` is null while it has
+ * not been read, a failed read included; empty is a studio offering nobody.
  */
 export function useInstructors(): {
   data: ApiInstructorLite[] | null;
   loading: boolean;
+  refresh: () => Promise<void>;
 } {
-  return useCachedList("public:instructors", getInstructors);
+  const { data, loading, refresh } = useCachedResource("public:instructors", getInstructors);
+  return { data, loading, refresh };
 }
 
 export function useLocations(options?: { optional?: boolean }): {
