@@ -131,15 +131,15 @@ function Revenue({ overview, onOpen }: { overview: FinanceOverview; onOpen: Open
       <Line label="Refunds" sgd={0 - totals.refunds_sgd} onOpen={() => onOpen({ show: "refunds" })} />
       <Total label="Total" sgd={overview.revenue_sgd} />
       <Group>By how it was paid</Group>
-      <Line label="Through Stripe" sgd={paid.stripe_sgd} onOpen={() => onOpen({ show: "customers", paid: "stripe" })} />
-      <Line label="Not through Stripe" sgd={paid.not_stripe_sgd} onOpen={() => onOpen({ show: "customers", paid: "not_stripe" })} />
+      <Line label="Through Stripe" sgd={paid.stripe_sgd} onOpen={() => onOpen({ paid: "stripe" })} />
+      <Line label="Not through Stripe" sgd={paid.not_stripe_sgd} onOpen={() => onOpen({ paid: "not_stripe" })} />
       {paid.not_stripe.map((m) => (
         <Line
           key={m.method ?? "none"}
           part
           label={m.method ? METHOD_CATEGORY_LABEL[m.method] : "Not recorded"}
           sgd={m.amount_sgd}
-          onOpen={() => onOpen({ show: "customers", paid: m.method ? `not_stripe:${m.method}` : "not_recorded" })}
+          onOpen={() => onOpen({ paid: m.method ? `not_stripe:${m.method}` : "not_recorded" })}
         />
       ))}
       <Total label="Total" sgd={overview.revenue_sgd} />

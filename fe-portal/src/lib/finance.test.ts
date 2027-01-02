@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
 import {
-  NO_ENTITY,
-  UNATTRIBUTED,
   createManualEntry,
   downloadFinanceCsv,
   entityFilterOptions,
@@ -84,12 +82,12 @@ test("unset filters are omitted, not sent blank", async () => {
   });
 });
 
-// Unattributed is a real filter value, not the absence of one — it must survive
-// the same "empty means all" trimming that drops a blank Location.
-test("the Unattributed bucket is sent as a value", async () => {
+test("a Location is sent, and a blank one is not", async () => {
   const seen: { query?: unknown } = {};
-  await fetchFinance(spyApi(seen), SG, { location: UNATTRIBUTED, range: null });
-  assert.strictEqual((seen.query as { location?: string }).location, UNATTRIBUTED);
+  await fetchFinance(spyApi(seen), SG, { location: "l-1", range: null });
+  assert.strictEqual((seen.query as { location?: string }).location, "l-1");
+  await fetchFinance(spyApi(seen), SG, { location: "", range: null });
+  assert.strictEqual((seen.query as { location?: string }).location, undefined);
 });
 
 test("FIN-149 an answer from a backend of before these figures is a failed read, never figures that are not there", async () => {
@@ -109,20 +107,15 @@ test("FIN-130 through Stripe or not is sent beside the method, and a blank one i
 });
 
 // The Entity is the one filter that narrows the summary as well as the table, so
-// the same value has to reach all three reads. "none" is a value, like
-// Unattributed; a blank one (the picker's "All entities") is not sent.
+// the same value has to reach all three reads. A blank one (the picker's "All entities") is not sent.
 test("FIN-65 the Entity filter is sent to the ledger, the overview and the export alike, and a blank one is omitted", async () => {
   const ledger: { path?: string; query?: unknown } = {};
   const summary: { path?: string; query?: unknown } = {};
-  await fetchFinance(spyApi(ledger), SG, { entity: NO_ENTITY, range: null });
-  await fetchFinanceOverview(spyApi(summary), SG, null, NO_ENTITY);
-  assert.strictEqual((ledger.query as { entity?: string }).entity, "none");
-  assert.strictEqual((summary.query as { entity?: string }).entity, "none");
+  await fetchFinance(spyApi(ledger), SG, { entity: "e-1", range: null });
+  await fetchFinanceOverview(spyApi(summary), SG, null, "e-1");
+  assert.strictEqual((ledger.query as { entity?: string }).entity, "e-1");
+  assert.strictEqual((summary.query as { entity?: string }).entity, "e-1");
   assert.strictEqual(summary.path, "/portal/admin/finance/overview");
-
-  const live: { query?: unknown } = {};
-  await fetchFinanceOverview(spyApi(live), SG, null, "e-1");
-  assert.strictEqual((live.query as { entity?: string }).entity, "e-1");
 
   const blank: { query?: unknown } = {};
   const blankOverview: { query?: unknown } = {};
@@ -152,7 +145,7 @@ test("FIN-78 the CSV is saved as the bytes the backend sent, its byte-order mark
 
   await downloadFinanceCsv(async () => "token", SG, {
     type: "",
-    entity: NO_ENTITY,
+    entity: "e-1",
     range: { from: "2026-08-01", to: "2026-08-31" },
   });
 
@@ -166,19 +159,19 @@ test("FIN-78 the CSV is saved as the bytes the backend sent, its byte-order mark
   assert.deepStrictEqual(Object.fromEntries(url.searchParams), {
     from: "2026-07-31T16:00:00.000Z",
     to: "2026-08-31T15:59:59.999Z",
-    entity: "none",
+    entity: "e-1",
   });
 });
 
-test("FIN-65 the Entity filter offers each Entity and the rows filed under none", () => {
+test("FIN-65 the Entity filter offers all of them, then each Entity, and nothing for the rows filed under none", () => {
   const entities = [
     { id: "e-1", name: "Yoga" },
     { id: "e-2", name: "Pilates" },
   ];
   assert.deepStrictEqual(entityFilterOptions(entities), [
+    { value: "", label: "All entities" },
     { value: "e-1", label: "Yoga" },
     { value: "e-2", label: "Pilates" },
-    { value: NO_ENTITY, label: "No entity" },
   ]);
 });
 

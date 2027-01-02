@@ -42,7 +42,7 @@ export function FilterBar({
           >
             {on > 0 ? `Filters (${on})` : "Filters"}
           </Button>
-          <div id={id} className={cn("w-full grid-cols-1 gap-2.5 min-[300px]:grid-cols-2 md:contents", open ? "grid" : "hidden")}>
+          <div id={id} className={cn("w-full grid-cols-1 gap-2.5 min-[300px]:grid-cols-2 md:contents", open ? "grid max-md:has-[.filter-wide]:flex max-md:has-[.filter-wide]:flex-wrap max-md:has-[.filter-wide]:*:grow max-md:has-[.filter-wide]:*:basis-2/5" : "hidden")}>
             {children}
           </div>
         </>
@@ -78,6 +78,8 @@ export function FilterSelect({
   onChange,
   options,
   rest = "",
+  unlisted,
+  search,
 }: {
   /** For a screen reader. */
   label: string;
@@ -86,8 +88,14 @@ export function FilterSelect({
   options: readonly SelectMenuOption[];
   /** The value that narrows nothing. */
   rest?: string;
+  /** What it is set to where that is none of the options: an older address, a line of a summary. */
+  unlisted?: string;
+  /** A search box over the list. Left out, a long list has one; `false` shows the whole list, as tall as there is room for. */
+  search?: boolean;
 }) {
   const on = value !== rest;
+  const option = options.find((o) => o.value === value);
+  const said = option ? option.chosen : unlisted;
   return (
     <SelectMenu
       ariaLabel={label}
@@ -95,11 +103,14 @@ export function FilterSelect({
       onChange={onChange}
       options={options}
       typeToPick={false}
-      className="md:w-auto"
+      search={search}
+      // What it says is longer than half a phone: it has a row to itself, and whoever that leaves alone widens too.
+      className={cn("md:w-auto", said && "filter-wide max-md:basis-full!")}
       triggerClassName={on ? "border-accent bg-accent/5 text-accent" : undefined}
       triggerContent={
-        <span className={cn("block truncate md:max-w-44", on ? "font-semibold" : "font-medium text-ink")}>
-          {options.find((o) => o.value === value)?.label ?? label}
+        // Words made for this button say what the list does not, so they are not cut to the width of a name.
+        <span className={cn("block truncate", !said && "md:max-w-44", on ? "font-semibold text-accent" : "font-medium text-ink")}>
+          {said ?? option?.label ?? label}
         </span>
       }
     />

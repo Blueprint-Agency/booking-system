@@ -61,6 +61,7 @@ import { feeOf, inOneShare, NO_FEE, NOT_RECORDED, shareOut, type Paid, type Stri
  * 'unattributed' narrows to the rows that record no Location at all — see
  * be/CONTEXT.md §Money for why that is a value and not a null hole.
  */
+// The portal stopped offering it in January 2027; a tab open from before still sends it.
 export const UNATTRIBUTED = 'unattributed'
 
 export interface FinanceFilter {
@@ -90,7 +91,7 @@ export interface FinanceFilter {
    */
   methods?: readonly MethodCategory[]
   /**
-   * Narrow to what one person **Conducted**: CUSTOMER, a staff id, or NOT_SET. A
+   * Narrow to what one person **Sold**: CUSTOMER, a staff id, or NOT_SET. A
    * Refund goes with its sale, and Instructor Pay with the instructor.
    */
   processedBy?: string
@@ -1124,7 +1125,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       occurredAt: r.createdAt,
       variant: nameOf(r.purchaseId),
       party: r.clientName,
-      stripeFee: feeOf({ through: 'stripe', method: null, feeSgd: r.feeSgd }),
+      stripeFee: feeOf({ through: 'stripe', method: null, in_app: true, feeSgd: r.feeSgd }),
     })
   }
 
@@ -1226,8 +1227,9 @@ async function paymentMethods(
     // Who took it, never what the method is called: Stripe takes PayNow too.
     const payment: Payment = {
       ...(p.provider === 'stripe'
-        ? { through: 'stripe', method: m?.category ?? null }
-        : { through: 'not_stripe', method: m?.category ?? (p.provider === 'paynow' ? 'paynow' : null) }),
+        ? { through: 'stripe', method: p.method === 'card' ? 'card' : (m?.category ?? null), in_app: true }
+        : // PayNow staff confirmed was paid in the app; what they typed in was not.
+          { through: 'not_stripe', method: m?.category ?? (p.provider === 'paynow' ? 'paynow' : null), in_app: p.provider === 'paynow' }),
       amountSgd: p.amountSgd,
       feeSgd: p.feeSgd,
     }
@@ -1254,7 +1256,7 @@ async function paymentMethods(
 
   const offlineTenderOf = (purchaseId: string | null): Tender => {
     const m = purchaseId == null ? undefined : offlineByPurchase.get(purchaseId)
-    return m ? { through: 'not_stripe', method: m.category } : NOT_RECORDED
+    return m ? { through: 'not_stripe', method: m.category, in_app: false } : NOT_RECORDED
   }
   /** One sale's rows, each with its shares of what paid for it and of what Stripe kept. */
   const shareOf = (purchaseId: string | null, amounts: readonly string[]): Paid[] =>
@@ -1266,7 +1268,7 @@ async function paymentMethods(
     offlineTenderOf,
     tenderOf: (paymentId: string): Tender => {
       const p = tenders.get(paymentId)
-      return p ? { through: p.through, method: p.method } : NOT_RECORDED
+      return p ? { through: p.through, method: p.method, in_app: p.in_app } : NOT_RECORDED
     },
     feeOfPayment: (paymentId: string): StripeFee => {
       const p = tenders.get(paymentId)

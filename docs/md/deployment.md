@@ -368,13 +368,18 @@ one switch in the super portal (`admin.portal.reservetoday.app`, or `admin.porta
 staging), at the top of the Studios page, with an editable message (be/CONTEXT.md § Maintenance
 mode):
 
-1. **Before merging**, turn it on in that environment's super portal. Within a few seconds every
-   studio's member app and portal show the message and nothing else; every tenant-facing API call
-   answers `503 maintenance`.
-2. Merge. Let the backend deploy (`deploy-be.yml`) and the Vercel builds finish.
-3. **Once the backend deploy has finished** — the smoke test passed and `booking-be` is healthy on
-   the new sha — turn it off. Open member apps and portals re-check about every 30 seconds and come
-   back by themselves.
+1. Merge, with maintenance **off**, and watch the run. Production keeps serving the old version
+   through every test, about six minutes, and a failed test never closes a studio.
+2. **When the run's `deploy` job starts**, turn it on in that environment's super portal: every test
+   has passed by then, and building the image (about 40 seconds) comes before anything changes.
+   Within a few seconds every studio's member app and portal show the message and nothing else;
+   every tenant-facing API call answers `503 maintenance`.
+3. **Once the new version is live**, turn it off: the smoke test passed, `booking-be` is healthy on
+   the new sha, and both Vercel deployments have succeeded. On production Vercel holds the websites
+   until `production-ready` is green, so they follow the backend by seconds. Look at the live site
+   first. Open member apps and portals re-check about every 30 seconds and come back by themselves.
+
+That is three to four minutes closed. A release that changes only the websites needs none.
 
 While it is on, the super portal and its sign-in, `/health` and `/api/v1/healthz`, the Stripe and
 Resend webhooks (payments taken before the switch still land) and the cron jobs keep running. There

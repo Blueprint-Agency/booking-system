@@ -81,9 +81,9 @@ const listQuery = z.object({
   needs_pay: z.enum(['true', 'false']).optional(),
   /** How it was paid, by category. Money out is never paid any way, so it drops out. */
   method: z.enum(METHOD_CATEGORIES).optional(),
-  /** Through Stripe, not through it, or not through it with no method recorded. Money out drops out. */
+  /** In the app or outside it; or through Stripe, not through it, or that with no method recorded. Money out drops out. */
   through: z.enum(PAID_THROUGH).optional(),
-  /** Who conducted it: the customer, a staff id, or nobody recorded. A Refund goes with its sale, instructor pay with the instructor. */
+  /** Who sold it: the customer, a staff id, or nobody recorded. A Refund goes with its sale, instructor pay with the instructor. */
   processed_by: z.union([z.enum([CUSTOMER, NOT_SET]), z.string().uuid().toLowerCase()]).optional(),
   from: dateTime('A from time').optional(),
   to: dateTime('A to time').optional(),
@@ -204,7 +204,7 @@ const app = new Hono()
     const staff = await processorChoices(tenantId(c))
     return c.json({ staff: staff.map(s => ({ id: s.id, name: s.name, left: s.left, has_sales: s.hasSales })) })
   })
-  // What a sale's details say beside its row: who added it, and who confirmed its PayNow.
+  // What a sale's details say beside its row: who recorded it (read only by a portal from before January 2027), and who confirmed its PayNow.
   .get('/sales/:of/:id', zValidator('param', saleParam), async c => {
     const { addedBy, paynowConfirmedBy } = await saleDetails(tenantId(c), c.req.valid('param'))
     return c.json({ added_by: addedBy, paynow_confirmed_by: paynowConfirmedBy })

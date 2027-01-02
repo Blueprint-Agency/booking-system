@@ -129,16 +129,115 @@ test('FIN-149 an answer without the figures is a list that could not load, still
   await expect(box(page, 'Hatha')).toBeVisible()
 })
 
+test('FIN-159 an address that asks for the rows with no entity opens on all of them, and the filter does not offer it', async ({ page }) => {
+  await threeToSet(page)
+  const asked: (string | null)[] = []
+  page.on('request', r => {
+    const url = new URL(r.url())
+    if (/\/portal\/admin\/finance(\/overview)?$/.test(url.pathname)) asked.push(url.searchParams.get('entity'))
+  })
+  for (const name of ['report', 'summary']) {
+    await openReport(page, `tab=${name}&entity=none`)
+    const entity = page.getByRole('combobox', { name: 'Entity' })
+    await expect(entity).toContainText('All entities')
+    await entity.click()
+    const choices = page.getByRole('listbox').getByRole('option')
+    await expect(choices.first()).toHaveText('All entities')
+    expect(await choices.count()).toBeGreaterThan(2)
+    await expect(choices.filter({ hasText: 'No entity' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    if (name === 'report') await expect(box(page, 'Hatha')).toBeVisible()
+    else await expect(page.getByRole('region', { name: 'Expenses' })).toBeVisible()
+    await expect(page.getByText(/Couldn.t load/)).toHaveCount(0)
+  }
+  expect(asked.length).toBeGreaterThan(1)
+  expect(asked.filter(Boolean)).toEqual([])
+})
+
+test('FIN-160 an older address asking for the rows with no location opens on any location, drops it, and does not offer it', async ({ page }) => {
+  await threeToSet(page)
+  const asked: (string | null)[] = []
+  page.on('request', r => {
+    const url = new URL(r.url())
+    if (url.pathname.endsWith('/portal/admin/finance')) asked.push(url.searchParams.get('location'))
+  })
+  await openReport(page, 'tab=report&location=unattributed')
+  await expect(box(page, 'Hatha')).toBeVisible()
+  const location = page.getByRole('combobox', { name: 'Location' })
+  await expect(location).toContainText('Any location')
+  await expect(page).not.toHaveURL(/location=/)
+  await location.click()
+  const choices = page.getByRole('listbox').getByRole('option')
+  await expect(choices.first()).toHaveText('Any location')
+  expect(await choices.count()).toBeGreaterThan(1)
+  await expect(choices.filter({ hasText: 'No location' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  expect(asked.length).toBeGreaterThan(0)
+  expect(asked.filter(Boolean)).toEqual([])
+  // The rows themselves still say it.
+  await page.getByRole('button', { name: /Hatha/ }).click()
+  await expect(page.getByRole('definition').filter({ hasText: 'No location' })).toBeVisible()
+})
+
+test('FIN-161, FIN-162, FIN-164 two dropdowns say what is listed and where it was paid, and a backend that does not know the second is a list that could not load', async ({ page }) => {
+  const asked: URLSearchParams[] = []
+  // As a backend from before these choices answers.
+  await page.route('**/portal/admin/finance?**', route => {
+    const query = new URL(route.request().url()).searchParams
+    asked.push(query)
+    return ['in_app', 'outside'].includes(query.get('through') ?? '') ? route.fulfill({ status: 400, json: { error: 'invalid_request' } }) : route.fallback()
+  })
+  await openReport(page)
+  const show = page.getByRole('combobox', { name: 'Show' })
+  const paid = page.getByRole('combobox', { name: 'Paid with' })
+  await expect(show).toContainText('Everything')
+  await expect(page.getByRole('combobox', { name: 'Type' })).toHaveCount(0)
+  await show.click()
+  await page.getByRole('option', { name: 'Merch', exact: true }).click()
+  await expect(show).toContainText('Merch')
+  await expect.poll(() => asked.at(-1)?.get('category')).toBe('merch')
+  expect(asked.at(-1)!.get('side')).toBe('sales')
+
+  await paid.click()
+  const outside = page.getByRole('group', { name: /^Outside the app/ })
+  await expect(outside).toContainText('Staff typed it in, or it came from the old system')
+  await outside.getByRole('option', { name: 'PayNow', exact: true }).click()
+  await expect(paid).toContainText('PayNow, outside the app')
+  await expect(page.getByText('Couldn\'t load the report.')).toBeVisible()
+  expect([asked.at(-1)!.get('through'), asked.at(-1)!.get('method')]).toEqual(['outside', 'paynow'])
+  await expect(page.getByText(/^Showing:/)).toHaveCount(0)
+})
+
+test('FIN-163 a line of the summary that is no choice of the filters is named over the list, and cleared there', async ({ page }) => {
+  await threeToSet(page)
+  await openReport(page, 'tab=summary')
+  await page.getByRole('region', { name: 'Revenue' }).getByRole('button', { name: /^Not through Stripe/ }).click()
+  const paid = page.getByRole('combobox', { name: 'Paid with' })
+  const showing = page.getByText('Showing: Not through Stripe')
+  await expect(showing).toBeVisible()
+  await expect(paid).toContainText('Not through Stripe')
+  await expect(page).toHaveURL(/paid=not_stripe/)
+  await page.getByRole('button', { name: 'Clear Not through Stripe' }).click()
+  await expect(showing).toHaveCount(0)
+  await expect(paid).toContainText('Any payment')
+  await expect(page).not.toHaveURL(/paid=/)
+
+  // An address from when Credit was a choice.
+  await openReport(page, 'tab=report&type=type:credit')
+  await expect(page.getByText('Showing: Credit')).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Show' })).toContainText('Credit')
+})
+
 test('FIN-152 Back returns from a line of the summary, and a link followed on the page is followed', async ({ page }) => {
   await threeToSet(page)
   await page.goto(`${studio().urls.portal}/admin/finance?from=2026-12-01&to=2026-12-31`)
   await page.getByRole('region', { name: 'Expenses' }).getByRole('button', { name: /^Instructor pay/ }).click()
-  await expect(page.getByRole('combobox', { name: 'Show' })).toContainText('Instructor pay')
+  await expect(page.getByRole('combobox', { name: 'Show' })).toContainText('All instructor pay')
   await page.goBack()
   await expect(tab(page, 'Summary')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('button', { name: /^Period: December 2026/ })).toBeVisible()
   await page.goForward()
-  await expect(page.getByRole('combobox', { name: 'Show' })).toContainText('Instructor pay')
+  await expect(page.getByRole('combobox', { name: 'Show' })).toContainText('All instructor pay')
 
   // As the bell's link does, from the page it is for.
   await page.evaluate(() =>

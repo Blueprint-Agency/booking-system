@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { inOneShare, NOT_RECORDED, revenueByPayment, shareOut, sharesPaid, type Share } from './paid-through'
+import { inOneShare, NOT_RECORDED, paidWhere, revenueByPayment, shareOut, sharesPaid, type Share, type Tender } from './paid-through'
 
-const card = { through: 'stripe', method: 'card' } as const
-const paynow = { through: 'not_stripe', method: 'paynow' } as const
-const share = (tender: typeof card | typeof paynow, amount_sgd: number): Share => ({ ...tender, amount_sgd })
+const card = { through: 'stripe', method: 'card', in_app: true } as const
+const paynow = { through: 'not_stripe', method: 'paynow', in_app: true } as const
+const share = (tender: Tender, amount_sgd: number): Share => ({ ...tender, amount_sgd })
 const row = (paid_through: readonly Share[], complimentary = false) => ({ paid_through, complimentary })
 
 const sharesOf = (...args: Parameters<typeof shareOut>) => shareOut(...args).map(r => r.shares)
@@ -66,4 +66,19 @@ test('FIN-130 one payment has to answer both how and through what', () => {
   assert.deepEqual(sharesPaid(mixed, { through: 'not_recorded' }), [])
   assert.equal(sharesPaid(row(inOneShare('5.00')), { through: 'not_recorded' }).length, 1)
   assert.equal(sharesPaid(row(inOneShare('5.00')), { through: 'not_stripe' }).length, 1)
+})
+
+test('FIN-161 in the app or outside is where the customer paid, whoever held the money, and a sale paid both ways is in both', () => {
+  const desk = { through: 'not_stripe', method: 'paynow', in_app: false } as const
+  // PayNow staff confirmed in the app, and PayNow they typed in, are never one share.
+  const [both] = sharesOf(['60.00'], [{ ...card, amountSgd: '10.00' }, { ...paynow, amountSgd: '20.00' }, { ...desk, amountSgd: '30.00' }])
+  assert.deepEqual(both, [share(card, 10), share(paynow, 20), share(desk, 30)])
+  const paid = (through: 'in_app' | 'outside', methods?: ('card' | 'paynow')[]) => sharesPaid(row(both!), { through, methods }).map(s => s.amount_sgd)
+  assert.deepEqual([paid('in_app'), paid('outside')], [[10, 20], [30]])
+  assert.deepEqual([paid('in_app', ['card']), paid('in_app', ['paynow']), paid('outside', ['paynow']), paid('outside', ['card'])], [[10], [20], [30], []])
+
+  assert.equal(paidWhere(both!), 'both')
+  assert.equal(paidWhere([share(paynow, 5)]), 'in_app')
+  assert.equal(paidWhere(inOneShare('5.00')), 'outside', 'the app writes down every payment it takes')
+  assert.equal(paidWhere([]), null)
 })

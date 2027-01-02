@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
 import { after, before, describe, test } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
 import { harnessAddress, integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from '../test/harness'
@@ -67,7 +68,15 @@ describe('e2e studio', { skip: integrationTestsEnabled ? false : SKIP_REASON }, 
       assert.equal(cancellerPackages.status, 200)
       assert.ok(JSON.stringify(await cancellerPackages.json()).includes(made.catalogue.packageName))
 
-      for (const person of [made.staff.admin, made.staff.instructor]) {
+      // The journeys share the load between several admins, each their own person.
+      assert.equal(made.staff.admins[0]!.email, made.staff.admin.email)
+      const everyAdmin = [...made.staff.admins, made.staff.spareAdmin]
+      const journeys = readdirSync(new URL('../../../e2e/journeys', import.meta.url)).filter(f => f.endsWith('.spec.ts'))
+      assert.ok(made.staff.admins.length >= journeys.length, 'an admin for every journey file')
+      assert.equal(new Set(everyAdmin.map(a => a.email)).size, everyAdmin.length)
+      assert.ok(everyAdmin.every(a => everyAdmin.every(b => a === b || !b.name.includes(a.name))), 'no name within another')
+
+      for (const person of [...everyAdmin, made.staff.instructor]) {
         const signedIn = await harness.app.request('/api/v1/auth/staff/sign-in/email', {
           method: 'POST',
           headers: {
@@ -171,7 +180,7 @@ describe('e2e studio', { skip: integrationTestsEnabled ? false : SKIP_REASON }, 
       const users = await harness.db.select().from(schema.clientAuthUsers).where(eq(schema.clientAuthUsers.email, email))
       assert.equal(users.length, 0, `${email} left behind`)
     }
-    for (const person of [made.staff.admin, made.staff.instructor]) {
+    for (const person of [...made.staff.admins, made.staff.spareAdmin, made.staff.instructor]) {
       const users = await harness.db
         .select()
         .from(schema.staffAuthUsers)

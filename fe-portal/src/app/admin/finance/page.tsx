@@ -205,7 +205,7 @@ function FinanceScreen() {
               value={entity}
               onChange={setEntity}
               rest={ALL_ENTITIES}
-              options={[{ value: ALL_ENTITIES, label: "All entities" }, ...entityFilterOptions(entities)]}
+              options={entityFilterOptions(entities)}
             />
           </div>
         )}

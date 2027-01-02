@@ -7,6 +7,7 @@ import type { DateRange } from "./date-range";
 import { FINANCE_TYPE_LABEL, type FinanceRow } from "./finance";
 import { formatPlainDay, formatSgd, formatTime } from "./formatters";
 import { localDay } from "./local-day";
+import { sellerName } from "./processed-by";
 import { startOfMonth } from "./studio-time";
 
 /** A row's own key: a session paying several people lists them all under one id. */
@@ -37,9 +38,19 @@ export function typeOf(row: Pick<FinanceRow, "type" | "pay_kind" | "pay_sgd" | "
   return row.type === "pt_session" && row.session_type ? `${label}, ${row.session_type === "2on1" ? "2-on-1" : "1-on-1"}` : label;
 }
 
-/** Who conducted a row: a sale's own, and on instructor pay the instructor. */
-export const conductedBy = (row: Pick<FinanceRow, "processed_by" | "instructor_name">): string | null =>
-  row.processed_by?.name ?? row.instructor_name;
+/** Who a row is down to: whoever sold it, and on instructor pay the instructor. */
+export const staffOf = (row: Pick<FinanceRow, "processed_by" | "instructor_name">): string | null =>
+  row.processed_by ? sellerName(row.processed_by) : row.instructor_name;
+
+/** What they did. Extra pay and a deduction are for no teaching. */
+export const staffRole = (row: Pick<FinanceRow, "pay_kind">): "Sold by" | "Taught by" | "Instructor" =>
+  row.pay_kind === null ? "Sold by" : row.pay_kind === "manual" ? "Instructor" : "Taught by";
+
+/** The two in one line: "Sold by Jo", "Taught by Anya". A self-purchase says it alone. */
+export function staffLine(row: Pick<FinanceRow, "processed_by" | "instructor_name" | "pay_kind">): string | null {
+  const name = staffOf(row);
+  return name && row.processed_by?.by !== "customer" ? `${staffRole(row)} ${name}` : name;
+}
 
 /**
  * The rows as they stand after a change among them, each where it was, so an
@@ -68,6 +79,20 @@ export function paidThroughText(row: Pick<FinanceRow, "paid_through">): string |
   if (!own) return "Through Stripe";
   if (!stripe) return "Not through Stripe";
   return `${signedSgd(stripe / 100)} through Stripe, ${signedSgd(own / 100)} not`;
+}
+
+const WHERE = { in_app: "In the app", outside: "Outside the app", both: "In the app and outside" } as const;
+/** Where the customer paid: "In the app". Null where nothing was paid, or nobody said. The CSV says the same. */
+export const paidWhere = (row: Pick<FinanceRow, "paid_where">): string | null => (row.paid_where ? WHERE[row.paid_where] : null);
+
+/** What a row was paid with: "Visa ··4242", or "Not recorded" where money was taken and nobody wrote down how. */
+export const paidWith = (row: Pick<FinanceRow, "method_label" | "paid_through">): string | null =>
+  row.method_label ?? ((row.paid_through?.length ?? 0) > 0 ? "Not recorded" : null);
+
+/** The two in one line: "PayNow, in the app". */
+export function paidLine(row: Pick<FinanceRow, "method_label" | "paid_through" | "paid_where">): string | null {
+  const where = paidWhere(row);
+  return [paidWith(row), where && where[0]!.toLowerCase() + where.slice(1)].filter(Boolean).join(", ") || null;
 }
 
 /** What a row was for, under the name of who it is with. A Refund says what it gave back, when known. */

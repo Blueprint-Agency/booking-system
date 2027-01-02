@@ -297,7 +297,7 @@ export const offlinePaymentMethodEnum = pgEnum('offline_payment_method', [
 ])
 
 /**
- * Who **Conducted** a sale: the customer it was sold to, or a staff member, whom
+ * Who **Sold** a sale: the customer it was sold to, or a staff member, whom
  * the row beside it names (be/CONTEXT.md § Money). Null is nobody said.
  */
 export const saleProcessorEnum = pgEnum('sale_processor', ['customer', 'staff'])

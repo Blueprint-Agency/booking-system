@@ -4,12 +4,13 @@
  * form only has to know when to ask how it was paid.
  */
 
-export type AddOnMethod = "card" | "paynow" | "cash";
+export type AddOnMethod = "card" | "paynow" | "cash" | "bank_transfer";
 
 export const ADD_ON_METHODS: { value: AddOnMethod; label: string }[] = [
   { value: "card", label: "Card" },
   { value: "paynow", label: "PayNow" },
   { value: "cash", label: "Cash" },
+  { value: "bank_transfer", label: "Bank transfer" },
 ];
 
 export interface AddOnForm {

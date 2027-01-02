@@ -26,7 +26,7 @@ import {
 } from './events'
 import type { ProcessedByView } from '../billing/sale-processor'
 import { methodLabel, type MethodCategory } from './methods'
-import { inOneShare, type Share } from './paid-through'
+import { inOneShare, paidWhere, type PaidWhere, type Share } from './paid-through'
 
 /** One way a Money Event was paid, as the endpoints serialize it. */
 export interface FinanceMethod {
@@ -80,6 +80,8 @@ export interface FinanceLine {
   method_label: string | null
   /** How much of `paid_sgd` went through Stripe and how much did not, by method. Adds up to it; empty on money out and on a comp. */
   paid_through: readonly Share[]
+  /** Where the customer paid: in the app, outside it, or some of each. */
+  paid_where: PaidWhere
   /** What Stripe kept of it; null where none of it went through Stripe, or no fee was recorded. */
   stripe_fee_sgd: number | null
   /** Its payments through Stripe whose fee is not recorded. */
@@ -142,6 +144,7 @@ const num = (v: string | null) => (v == null ? null : Number(v))
 const isUnpriced = (e: MoneyEvent) => e.kind === 'instructor_pay' && e.paySgd == null
 
 function serialize(e: MoneyEvent): FinanceLine {
+  const shares = e.complimentary || !Number(e.paidSgd) ? [] : (e.paidThrough ?? inOneShare(e.paidSgd!))
   const list = e.listPriceSgd == null ? null : toCents(e.listPriceSgd)
   const paid = e.paidSgd == null ? null : toCents(e.paidSgd)
   return {
@@ -177,7 +180,8 @@ function serialize(e: MoneyEvent): FinanceLine {
       label: m.label,
     })),
     method_label: methodLabel(e.methods ?? []),
-    paid_through: e.complimentary || !paid ? [] : (e.paidThrough ?? inOneShare(e.paidSgd!)),
+    paid_through: shares,
+    paid_where: paidWhere(shares),
     stripe_fee_sgd: e.complimentary ? null : (e.stripeFee?.sgd ?? null),
     stripe_fees_missing: e.complimentary ? 0 : (e.stripeFee?.missing ?? 0),
     processed_by: e.processedBy ?? null,
@@ -335,12 +339,13 @@ export const moneyFlow = ({ totals, rows }: Pick<FinanceSummary, 'totals' | 'row
 /**
  * The same for rows narrowed to how they were paid: only the part of each that
  * was paid that way counts, so a sale paid half by Stripe is half in each. The
- * fee is Stripe's, so it is none of what did not go through it.
+ * fee is Stripe's, so it is none of what did not go through it: `withFees` are the
+ * rows whose fee is in it.
  */
 export function flowOfShares(
   rows: readonly FinanceLine[],
   sharesOf: (r: FinanceLine) => readonly Share[],
-  ofStripe: boolean,
+  withFees: readonly FinanceLine[],
 ): MoneyFlow {
   let sales = 0
   let refunds = 0
@@ -350,5 +355,5 @@ export function flowOfShares(
     if (isMoneyIn(r.kind)) sales += cents
     else refunds -= cents
   }
-  return flow({ sales, refunds, pay: 0 }, ofStripe ? rows : [])
+  return flow({ sales, refunds, pay: 0 }, withFees)
 }

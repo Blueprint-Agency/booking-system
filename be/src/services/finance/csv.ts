@@ -10,9 +10,9 @@
 import { zoneFormat } from '../../lib/studio-time'
 import { csvCell } from '../../shared/csv'
 import { tenantTimezone } from '../tenants/tenants'
-import { conductedBy, itemOf, typeLabel } from './labels'
+import { itemOf, paidWhereLabel, paidWithLabel, staffOf, typeLabel } from './labels'
 import { getLedger, type LedgerFilter } from './ledger'
-import { addedByOf, receiptsOf } from './receipts'
+import { receiptsOf, recordedByOf } from './receipts'
 import { amountOf } from './sort'
 import { toCents, type FinanceLine, type FinanceSummary } from './totals'
 
@@ -26,7 +26,7 @@ const studioTime = (timezone: string) =>
 /** What the rows do not carry themselves. */
 interface Beside {
   receiptNumber: (r: FinanceLine) => string | null
-  addedBy: (r: FinanceLine) => string | null
+  recordedBy: (r: FinanceLine) => string | null
 }
 
 /** How much of a row was paid one way; blank where none of it was paid at all. */
@@ -38,7 +38,7 @@ const through = (r: FinanceLine, side: 'stripe' | 'not_stripe') =>
 export function financeCsv(
   summary: Pick<FinanceSummary, 'rows'>,
   timezone: string,
-  { receiptNumber, addedBy }: Beside = { receiptNumber: () => null, addedBy: () => null },
+  { receiptNumber, recordedBy }: Beside = { receiptNumber: () => null, recordedBy: () => null },
 ): string {
   const dateOn = studioDate(timezone)
   const timeOn = studioTime(timezone)
@@ -51,7 +51,8 @@ export function financeCsv(
     ['Type', typeLabel],
     ['Location', r => (r.unattributed ? 'No location' : r.location_name)],
     ['Entity', r => r.entity_name ?? 'No entity'],
-    ['Paid with', r => r.method_label],
+    ['Paid with', paidWithLabel],
+    ['Paid in the app or outside', paidWhereLabel],
     ['Amount through Stripe', r => through(r, 'stripe')],
     ['Amount not through Stripe', r => through(r, 'not_stripe')],
     ['List price', r => r.list_price_sgd],
@@ -61,12 +62,12 @@ export function financeCsv(
     // session with no amount yet says so, and a spreadsheet's sum passes it by.
     ['Amount', r => (r.unpriced ? 'Not set' : amountOf(r))],
     ['Stripe fee', r => r.stripe_fee_sgd ?? (r.stripe_fees_missing > 0 ? 'Not recorded' : null)],
-    ['Conducted by', conductedBy],
-    ['Added by', addedBy],
+    ['Staff', staffOf],
     ['Refunded', r => (r.refunded ? 'yes' : '')],
     // A gift is S$0 against a real List Price, which in a spreadsheet looks the
     // same as a sale discounted to nothing.
     ['Free', r => (r.complimentary ? 'yes' : '')],
+    ['Recorded by', recordedBy],
   ]
   return [
     columns.map(([heading]) => csvCell(heading)).join(','),
@@ -77,10 +78,10 @@ export function financeCsv(
 /** The file for a filter, read afresh. */
 export async function exportLedger(tenantId: string, filter: LedgerFilter): Promise<string> {
   const summary = await getLedger(tenantId, filter)
-  const [timezone, receiptOf, addedBy] = await Promise.all([
+  const [timezone, receiptOf, recordedBy] = await Promise.all([
     tenantTimezone(tenantId),
     receiptsOf(tenantId, summary.rows),
-    addedByOf(tenantId, summary.rows),
+    recordedByOf(tenantId, summary.rows),
   ])
-  return financeCsv(summary, timezone, { receiptNumber: r => receiptOf(r)?.number ?? null, addedBy })
+  return financeCsv(summary, timezone, { receiptNumber: r => receiptOf(r)?.number ?? null, recordedBy })
 }

@@ -760,7 +760,7 @@ describe('Finance by Entity over HTTP', { skip: integrationTestsEnabled ? false 
       const file = await csv(admin, query)
       assert.equal(file.lines.length, screen.rows.length, JSON.stringify(filter))
       screen.rows.forEach((r, i) => {
-        assert.equal(file.lines[i]!.Customer || file.lines[i]!['Conducted by'], r.user_name ?? '')
+        assert.equal(file.lines[i]!.Customer || file.lines[i]!.Staff, r.user_name ?? '')
         assert.equal(file.lines[i]!.Entity, r.entity_name ?? 'No entity')
       })
     }

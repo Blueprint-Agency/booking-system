@@ -45,9 +45,8 @@ const NOT_ROOMY = "@[900px]:hidden";
 
 const money = (sgd: string) => formatSgd(Number(sgd), { cents: true });
 
-/** What the lists need to say who conducted each sale, and to change it. */
+/** What the lists need to change who sold each sale. */
 export interface Processing {
-  customerName: string;
   /** Left out for a read-only viewer. */
   onChanged?: () => void;
 }
@@ -57,7 +56,7 @@ export function ProcessedByLine({ value, what, processing }: { value?: Processed
   return (
     value && (
       <div className="flex flex-wrap items-baseline gap-x-1 text-xs text-muted">
-        Conducted by
+        {value.by !== "customer" && "Sold by "}
         <ProcessedByValue value={value} what={what} {...processing} />
       </div>
     )

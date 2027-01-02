@@ -32,8 +32,9 @@ import { heldPackageEntityId } from '../catalog/entities'
 import type { MoneyEvent } from './events'
 
 /**
- * The Entity filter's "No entity" — the rows filed under none. Alongside an
- * Entity id, the way `UNATTRIBUTED` sits beside a Location id.
+ * The rows filed under none, where a filter would name an Entity, the way
+ * `UNATTRIBUTED` sits beside a Location id. The portal stopped offering it in
+ * January 2027; a tab open from before still sends it.
  */
 export const NO_ENTITY = 'none'
 

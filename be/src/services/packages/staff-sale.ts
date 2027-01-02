@@ -5,7 +5,7 @@
  * It is a sale like any other: a Purchase, a Receipt emailed to the member, a
  * line in Finance, and a package granted by the same `grantPackage`. What
  * differs is who took the money. By card (the studio's own card machine), by
- * PayNow or in cash, the studio did, so the payment is recorded as `manual`: nothing
+ * PayNow, in cash or by bank transfer, the studio did, so the payment is recorded as `manual`: nothing
  * charges it through the provider, and a Refund is given back by hand.
  *
  * A **gift** is a sale at S$0, and a sale at S$0 is a gift. It carries the
@@ -53,7 +53,7 @@ import { classPackageTerms, ptPackageTerms, soldTermsMetadata, type SoldTerms } 
 import type { PackageKind } from './validity'
 
 /** How it was paid, as the package's history says it: "Package added, paid in cash, S$180.00". */
-const HOW_PAID: Record<Exclude<StaffSaleMethod, 'gift'>, string> = { card: 'by card', paynow: 'by PayNow', cash: 'in cash' }
+const HOW_PAID: Record<Exclude<StaffSaleMethod, 'gift'>, string> = { card: 'by card', paynow: 'by PayNow', cash: 'in cash', bank_transfer: 'by bank transfer' }
 
 export interface StaffSaleInput {
   /**

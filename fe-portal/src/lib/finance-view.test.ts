@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FinanceRow } from "./finance";
-import { amountOf, cameBack, conductedBy, inPlace, manualEntryAdded, paidThroughText, pastMonthNotice, rowKey, signedSgd, typeOf, whatFor, whenOf } from "./finance-view";
+import { amountOf, cameBack, inPlace, manualEntryAdded, paidLine, paidThroughText, paidWhere, paidWith, pastMonthNotice, rowKey, signedSgd, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
 
 const pay = (id: string, who: string, paySgd: number | null, more: Partial<FinanceRow> = {}): FinanceRow => ({
   kind: "instructor_pay",
@@ -49,7 +49,7 @@ test("FIN-91 a row is under the studio's day, not the browser's or UTC's, with t
   assert.equal(whenOf("Asia/Singapore", { ...late, pay_kind: "manual" }, "2026-12-30").time, null);
 });
 
-test("FIN-143 pay is never mistaken for a sale, and is the instructor's under Conducted by", () => {
+test("FIN-143 pay is never mistaken for a sale, and is the instructor's under Staff", () => {
   const sale = pay("1", "Mia", null, { kind: "workshop_ticket", type: "workshop", pay_kind: null, instructor_name: null });
   const processed_by = { by: "staff" as const, staff_id: "s", name: "Jo", sale: { of: "purchase", id: "p" } };
   assert.equal(typeOf(sale), "Workshop");
@@ -58,8 +58,8 @@ test("FIN-143 pay is never mistaken for a sale, and is the instructor's under Co
   assert.equal(typeOf(pay("4", "Anya", 90, { type: "pt_session", pay_kind: "pt", session_type: "2on1" })), "PT session pay, 2-on-1");
   assert.equal(typeOf(pay("5", "Anya", 30, { type: "manual", pay_kind: "manual" })), "Extra pay");
   assert.equal(typeOf(pay("6", "Anya", -30, { type: "manual", pay_kind: "manual" })), "Deduction");
-  assert.equal(conductedBy({ ...sale, processed_by }), "Jo");
-  assert.equal(conductedBy(pay("3", "Anya", 90)), "Anya");
+  assert.equal(staffOf({ ...sale, processed_by }), "Jo");
+  assert.equal(staffOf(pay("3", "Anya", 90)), "Anya");
 });
 
 test("FIN-130 a sale says how it was paid, and how much each way where it was both", () => {
@@ -110,4 +110,29 @@ test("a statement's minus is a minus, and money is to the cent", () => {
   assert.equal(signedSgd(-65), "−S$65.00");
   assert.equal(signedSgd(0), "S$0.00");
   assert.equal(signedSgd(1234.5), "S$1,234.50");
+});
+
+test("FIN-155 a sale was sold by somebody, a session was taught by its instructor, and extra pay was neither", () => {
+  const sold = (by: "customer" | "staff" | "not_set", name: string) => ({ pay_kind: null, instructor_name: null, processed_by: { by, staff_id: null, name, sale: { of: "purchase", id: "p" } } });
+  const paid = (pay_kind: "class" | "pt" | "workshop" | "manual") => ({ pay_kind, instructor_name: "Anya", processed_by: null });
+  assert.deepEqual([staffRole(sold("staff", "Jo")), staffLine(sold("staff", "Jo"))], ["Sold by", "Sold by Jo"]);
+  for (const kind of ["class", "pt", "workshop"] as const) assert.deepEqual([staffRole(paid(kind)), staffLine(paid(kind))], ["Taught by", "Taught by Anya"], kind);
+  assert.deepEqual([staffRole(paid("manual")), staffLine(paid("manual"))], ["Instructor", "Instructor Anya"]);
+  assert.equal(staffLine(sold("not_set", "Not set")), "Sold by Not set");
+});
+
+test("FIN-156 a sale the customer made themselves is a self-purchase, and never says their name again", () => {
+  const own = { pay_kind: null, instructor_name: null, processed_by: { by: "customer" as const, staff_id: null, name: "Ada", sale: { of: "purchase", id: "p" } } };
+  assert.deepEqual([staffOf(own), staffLine(own)], ["Self-purchase", "Self-purchase"]);
+});
+
+test("FIN-161 a row says what it was paid with and where, and nothing where nothing was paid", () => {
+  const paid = { paid_through: [{ through: "not_stripe" as const, method: null, amount_sgd: 5 }] };
+  assert.equal(paidLine({ ...paid, method_label: "PayNow", paid_where: "in_app" }), "PayNow, in the app");
+  assert.equal(paidLine({ ...paid, method_label: "Visa ··4242 + Cash", paid_where: "both" }), "Visa ··4242 + Cash, in the app and outside");
+  assert.equal(paidLine({ ...paid, method_label: null, paid_where: "outside" }), "Not recorded, outside the app");
+  assert.deepEqual([paidWith({ method_label: "Gift", paid_through: [] }), paidWhere({ paid_where: null })], ["Gift", null]);
+  assert.equal(paidLine({ method_label: null, paid_through: [], paid_where: null }), null);
+  // A backend from before it says where: the method alone.
+  assert.equal(paidLine({ ...paid, method_label: "PayNow" }), "PayNow");
 });

@@ -6,6 +6,11 @@
  * method's name, because Stripe takes PayNow too. A sale with no payment behind
  * it never went through Stripe.
  *
+ * Or, as staff ask it: in the app, where the customer paid by themselves
+ * (Stripe's checkout, or PayNow there, which staff confirm), or outside it, where
+ * staff typed it in or it came from the old system. The app writes a payment for
+ * all it takes, so a sale with none was paid outside it.
+ *
  * Every row that moved money carries its own shares, and a row's shares add up
  * to its amount, so the breakdown, the filter and the totals are sums over one
  * set of rows and cannot disagree.
@@ -17,8 +22,10 @@ const fromCents = (cents: number) => cents / 100
 
 export interface Tender {
   through: 'stripe' | 'not_stripe'
-  /** Null where no method was recorded. */
+  /** Null where no method was recorded. A card in Apple or Google Pay is a card. */
   method: MethodCategory | null
+  /** The customer paid it by themselves. Always so through Stripe. */
+  in_app: boolean
 }
 
 /** Part of a row's amount and how that part was paid. Negative on a Refund. */
@@ -26,13 +33,17 @@ export interface Share extends Tender {
   amount_sgd: number
 }
 
-/** What the filter takes. `not_recorded` is the money `not_stripe` holds with no method written down. */
-export const PAID_THROUGH = ['stripe', 'not_stripe', 'not_recorded'] as const
+/**
+ * What the filter takes: where the customer paid, in the app or outside it, as
+ * the portal's own filter asks; or through Stripe or not, as the summary's lines
+ * do. `not_recorded` is the money `not_stripe` holds with no method written down.
+ */
+export const PAID_THROUGH = ['stripe', 'not_stripe', 'not_recorded', 'in_app', 'outside'] as const
 export type PaidThrough = (typeof PAID_THROUGH)[number]
 
-export const NOT_RECORDED: Tender = { through: 'not_stripe', method: null }
+export const NOT_RECORDED: Tender = { through: 'not_stripe', method: null, in_app: false }
 
-const sameTender = (a: Tender, b: Tender) => a.through === b.through && a.method === b.method
+const sameTender = (a: Tender, b: Tender) => a.through === b.through && a.method === b.method && a.in_app === b.in_app
 
 /** What Stripe kept of a row's payments. */
 export interface StripeFee {
@@ -72,6 +83,7 @@ export function shareOut(
   const left = payments.map(p => ({
     through: p.through,
     method: p.method,
+    in_app: p.in_app,
     total: toCents(p.amountSgd),
     cents: toCents(p.amountSgd),
     fee: p.through === 'stripe' && p.feeSgd != null ? toCents(p.feeSgd) : null,
@@ -82,10 +94,10 @@ export function shareOut(
   const rows = amounts.map(amount => {
     const shares: (Tender & { cents: number })[] = []
     const row = { shares, fee: null as number | null, missing: 0 }
-    const add = ({ through, method }: Tender, cents: number) => {
-      const same = shares.find(s => sameTender(s, { through, method }))
+    const add = ({ through, method, in_app }: Tender, cents: number) => {
+      const same = shares.find(s => sameTender(s, { through, method, in_app }))
       if (same) same.cents += cents
-      else shares.push({ through, method, cents })
+      else shares.push({ through, method, in_app, cents })
     }
     let owing = toCents(amount)
     for (const p of left) {
@@ -129,16 +141,28 @@ interface PaidRow {
   complimentary: boolean
 }
 
+const PAID: Record<PaidThrough, (s: Share) => boolean> = {
+  stripe: s => s.through === 'stripe',
+  not_stripe: s => s.through === 'not_stripe',
+  not_recorded: s => sameTender(s, NOT_RECORDED),
+  in_app: s => s.in_app,
+  outside: s => !s.in_app,
+}
+
+/** Where a row was paid. Null where nothing was: pay, a gift, a free item. */
+export type PaidWhere = 'in_app' | 'outside' | 'both' | null
+export function paidWhere(shares: readonly Share[]): PaidWhere {
+  const inApp = shares.some(s => s.in_app)
+  const outside = shares.some(s => !s.in_app)
+  return inApp && outside ? 'both' : inApp ? 'in_app' : outside ? 'outside' : null
+}
+
 /** The shares of a row that were paid this way. */
 export function sharesPaid(
   row: PaidRow,
   { through, methods }: { through: PaidThrough; methods?: readonly MethodCategory[] },
 ): readonly Share[] {
-  return row.paid_through.filter(
-    s =>
-      (through === 'not_recorded' ? sameTender(s, NOT_RECORDED) : s.through === through) &&
-      (!methods?.length || (s.method !== null && methods.includes(s.method))),
-  )
+  return row.paid_through.filter(s => PAID[through](s) && (!methods?.length || (s.method !== null && methods.includes(s.method))))
 }
 
 export interface RevenueByPayment {

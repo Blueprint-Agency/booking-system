@@ -381,7 +381,6 @@ function ClientProfile({ id }: { id: string }) {
   const blocked = Boolean(profile.deleted_at);
   const mayChange = canEdit && !blocked;
   const processing: Processing = {
-    customerName: profile.name,
     onChanged: canEdit ? () => void load() : undefined,
   };
   const paynow = profile.paynow_pending ?? [];
@@ -703,7 +702,6 @@ function ClientProfile({ id }: { id: string }) {
       {canEdit && crossLocationFor && (
         <CrossLocationDialog
           packageName={crossLocationFor.package_name}
-          memberName={profile.name}
           currentPaidSgd={crossLocationFor.cross_location_paid_sgd}
           onSave={(payload) =>
             runEdit(

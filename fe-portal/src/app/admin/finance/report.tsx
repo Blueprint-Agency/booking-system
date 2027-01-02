@@ -46,34 +46,41 @@ import {
   financeErrorMessage,
   financeNeedsReload,
   NO_ENTITY_LABEL,
-  UNATTRIBUTED,
   type FinanceResponse,
   type FinanceRow,
   type LedgerSort,
   type LedgerSortKey,
 } from "@/lib/finance";
 import {
-  conductedByOptions,
+  locationOptions,
   narrowedBy,
+  narrowTo,
   NEEDS_AMOUNT,
   NO_FILTER,
-  PAID_OPTIONS,
-  SHOW_OPTIONS,
+  paidOptions,
+  staffOptions,
   toLedger,
-  TYPE_OPTIONS,
+  unlisted,
   unsetCount,
+  WHAT_OPTIONS,
+  whatOf,
   type ReportFilter,
 } from "@/lib/finance-report";
 import {
   amountOf,
   cameBack,
-  conductedBy,
   inPlace,
+  paidLine,
   paidThroughText,
+  paidWhere,
+  paidWith,
   pastMonthNotice,
   plural,
   rowKey,
   signedSgd,
+  staffLine,
+  staffOf,
+  staffRole,
   typeOf,
   whatFor,
   whenOf,
@@ -87,7 +94,7 @@ import { useWorkspace } from "@/lib/workspace-context";
 import { LINK, PayAmount, PayHistory, type PayDrafts } from "./pay-amount";
 import { needsAmount } from "./summary";
 
-/** Date, customer, item, who conducted it and the amount; the type and how it was paid have columns where there is room. */
+/** Date, customer, item, who sold or taught it and the amount; the type and how it was paid have columns where there is room. */
 const COLUMNS = cn(
   "@[640px]:grid-cols-[4.5rem_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,1fr)_9rem]",
   "@[940px]:grid-cols-[4.5rem_minmax(0,1.2fr)_minmax(0,1.5fr)_6.5rem_7.5rem_minmax(0,1fr)_9rem]",
@@ -281,8 +288,10 @@ export function Report({
   }
 
   const onlyUnset = filter.show === NEEDS_AMOUNT;
-  const selects = [filter.show, filter.type, filter.paid, filter.by, filter.location].filter(Boolean).length;
+  const selects = [whatOf(filter), filter.paid, filter.by, filter.location].filter(Boolean).length;
   const narrowed = narrowedBy(filter) > 0;
+  const other = unlisted(filter);
+  const showing = [other.what, other.paid].filter(Boolean).join("; ");
   const toSet = unsetCount(unset, filter, current ? data?.unpriced_count : undefined);
   const edited = new Set((data?.edited_pay ?? []).map((e) => `${e.pay_kind}:${e.id}:${e.instructor_id}`));
   const pastMonth = rows.some((r) => r.editable) ? pastMonthNotice(range, today) : null;
@@ -316,31 +325,55 @@ export function Report({
         on={selects}
         search={<SearchField label="Search the report" placeholder="Search customer, instructor or item" value={filter.q} onSearch={search} />}
       >
-        <FilterSelect label="Show" value={filter.show} onChange={(show) => narrow({ show })} options={SHOW_OPTIONS} />
-        <FilterSelect label="Type" value={filter.type} onChange={(type) => narrow({ type })} options={TYPE_OPTIONS} />
+        <FilterSelect
+          label="Show"
+          value={whatOf(filter)}
+          onChange={(value) => narrow(narrowTo(value))}
+          options={WHAT_OPTIONS}
+          unlisted={other.what ?? undefined}
+          search={false}
+        />
         {/* A sale paid two ways is under both, and only its own part is counted in each. */}
-        <FilterSelect label="Paid with" value={filter.paid} onChange={(paid) => narrow({ paid })} options={PAID_OPTIONS} />
+        <FilterSelect
+          label="Paid with"
+          value={filter.paid}
+          onChange={(paid) => narrow({ paid })}
+          options={paidOptions(data?.card_outside, filter.paid)}
+          unlisted={other.paid ?? undefined}
+          search={false}
+        />
         {/* A refund goes with the sale it returned, and instructor pay with the instructor. */}
         <FilterSelect
-          label="Conducted by"
+          label="Staff"
           value={filter.by}
           onChange={(by) => narrow({ by })}
-          options={conductedByOptions(processors.status === "loaded" ? processors.data : [], filter.by, nameOf)}
+          options={staffOptions(processors.status === "loaded" ? processors.data : [], filter.by, nameOf)}
         />
         <FilterSelect
           label="Location"
           value={filter.location}
           onChange={(location) => narrow({ location })}
-          options={[
-            { value: "", label: "Any location" },
-            ...(locations.status === "loaded" ? locations.data.map((l) => ({ value: l.id, label: l.name })) : []),
-            // Not a null hole: most purchases record no Location at all.
-            { value: UNATTRIBUTED, label: "No location" },
-          ]}
+          options={locationOptions(locations.status === "loaded" ? locations.data : [])}
         />
       </FilterBar>
+      {/* Narrowed by what is no choice above: a line of Summary, or an older address. */}
+      {showing && (
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-ink">
+          <span className="min-w-0 break-words">
+            Showing: <span className="font-semibold">{showing}</span>
+          </span>
+          <button
+            type="button"
+            aria-label={`Clear ${showing}`}
+            onClick={() => narrow({ ...(other.what && { show: "", type: "" }), ...(other.paid && { paid: "" }) })}
+            className="min-h-9 rounded font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            Clear
+          </button>
+        </p>
+      )}
       {processors.status === "failed" && (
-        <LoadFailure what="your staff" variant="inline" detail="The Conducted by filter is incomplete." onRetry={retryProcessors} />
+        <LoadFailure what="your staff" variant="inline" detail="The Staff filter is incomplete." onRetry={retryProcessors} />
       )}
       {locations.status === "failed" && (
         <LoadFailure what="the locations" variant="inline" detail="The Location filter is incomplete." onRetry={retryLocations} />
@@ -379,7 +412,7 @@ export function Report({
                     {head("item", "Item")}
                     {head("type", "Type", "@max-[940px]:hidden")}
                     {head("method", "Paid with", "@max-[940px]:hidden")}
-                    {head("conducted_by", "Conducted by")}
+                    {head("conducted_by", "Staff")}
                     {head("amount", "Amount", "pr-3", true)}
                   </TableHead>
                   <div role="rowgroup">
@@ -489,7 +522,8 @@ function ReportRow({
   const isPay = row.pay_kind !== null;
   const item = whatFor(row);
   const type = typeOf(row);
-  const by = conductedBy(row);
+  const by = staffOf(row);
+  const byLine = staffLine(row);
   const amount = amountOf(row);
   const off = row.discount_sgd ?? 0;
   const name = row.user_name ?? (row.kind === "fee" ? "Stripe" : "No name");
@@ -507,7 +541,7 @@ function ReportRow({
             type="button"
             data-compact
             aria-expanded={open}
-            aria-label={isPay ? `${name}, ${item ?? type}, ${when.day}` : undefined}
+            aria-label={isPay ? `${byLine ?? name}, ${item ?? type}, ${when.day}` : undefined}
             onClick={onToggle}
             // Pressed anywhere on the row but on what acts by itself.
             className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
@@ -516,22 +550,25 @@ function ReportRow({
               aria-hidden
               className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-90")}
             />
-            {/* An instructor is no customer: where there are columns, their name is under Conducted by. */}
-            <span className={cn("min-w-0 break-words", isPay && NARROW)}>{name}</span>
+            {/* An instructor is no customer: where there are columns, their name is under Staff. */}
+            <span className={cn("min-w-0 break-words", isPay && NARROW)}>{isPay ? (byLine ?? name) : name}</span>
             {isPay && <span className={cn(COLUMN, "font-normal text-muted")}>–</span>}
           </button>
           <span className={cn(NARROW, "block pl-[22px] text-xs text-muted")}>
             <span className="block break-words">{[item, type === item ? null : type].filter(Boolean).join(", ")}</span>
-            <span className="block break-words">{[when.day, row.method_label ?? row.location_name].filter(Boolean).join(", ")}</span>
-            {!isPay && by && <span className="block break-words">Conducted by {by}</span>}
+            <span className="block break-words">{[when.day, paidLine(row) ?? row.location_name].filter(Boolean).join(", ")}</span>
+            {!isPay && byLine && <span className="block break-words">{byLine}</span>}
           </span>
         </Cell>
         <Cell className={cn(COLUMN, TEXT)}>
           {item ?? type}
-          <span className="block text-xs text-muted @[940px]:hidden">{[item && type, row.method_label].filter(Boolean).join(", ")}</span>
+          <span className="block text-xs text-muted @[940px]:hidden">{[item && type, paidLine(row)].filter(Boolean).join(", ")}</span>
         </Cell>
         <Cell className={cn(ROOMY, TEXT, "text-muted")}>{type}</Cell>
-        <Cell className={cn(ROOMY, TEXT, "text-muted")}>{row.method_label ?? "–"}</Cell>
+        <Cell className={cn(ROOMY, TEXT, "text-muted")}>
+          {paidWith(row) ?? "–"}
+          {paidWhere(row) && <span className="block text-xs">{paidWhere(row)}</span>}
+        </Cell>
         <Cell className={cn(COLUMN, TEXT, muted && "text-muted")}>{by ?? "–"}</Cell>
         {/* Over the row's own press. */}
         <Cell end className={cn(row.editable && "relative z-10")}>
@@ -579,7 +616,7 @@ function Details({
   onProcessedBy: () => void;
 }) {
   const processed = row.processed_by;
-  // A refund says whose sale it returned; who added that sale is on the sale.
+  // A refund says who sold what it returned; who confirmed the money is on the sale.
   const ownSale = processed && row.kind !== "refund" && row.kind !== "fee" ? processed : null;
   const { read: details, retry } = useRead<SaleDetails>(`sale-details:${ownSale?.sale.id}`, (api) => fetchSaleDetails(api, ownSale!), {
     enabled: ownSale !== null,
@@ -602,7 +639,7 @@ function Details({
         </Link>
       ),
     ],
-    ["Paid with", row.method_label],
+    ["Paid with", paidLine(row)],
     ["Paid through", through],
     ["List price", row.list_price_sgd !== null && signedSgd(row.list_price_sgd)],
     ["Discount", row.discount_sgd ? signedSgd(0 - row.discount_sgd) : null],
@@ -610,19 +647,17 @@ function Details({
     ["Stripe fee", fee !== null ? signedSgd(fee) : row.stripe_fees_missing ? "Not recorded" : null],
     ["You receive", fee !== null && through === "Through Stripe" && !row.stripe_fees_missing && (row.paid_sgd ?? 0) > 0 && signedSgd((Math.round(row.paid_sgd! * 100) - Math.round(fee * 100)) / 100)],
     [
-      "Conducted by",
+      staffRole(row),
       processed ? (
         <ProcessedByValue
           value={processed}
           what={row.variant ?? typeOf(row)}
-          customerName={row.user_name ?? "Customer"}
           onChanged={ownSale ? onProcessedBy : undefined}
         />
       ) : (
         row.instructor_name
       ),
     ],
-    ["Added by", known?.added_by],
     ["PayNow confirmed by", known?.paynow_confirmed_by],
     ["Changes to this amount", isPay && edited && <PayHistory row={row} />],
   ];
@@ -642,7 +677,7 @@ function Details({
             ),
         )}
       </dl>
-      {details.status === "failed" && <LoadFailure what="who added this sale" variant="inline" onRetry={retry} />}
+      {details.status === "failed" && row.method_label?.includes("PayNow") && <LoadFailure what="who confirmed the PayNow" variant="inline" onRetry={retry} />}
       {row.pay_kind === "manual" && row.editable && (
         <button type="button" onClick={onDelete} className="min-h-9 rounded font-semibold text-error hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-error">
           Delete this entry

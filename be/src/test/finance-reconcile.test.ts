@@ -43,6 +43,7 @@ const FEES_MONTH = span(1100, 1130)
 const EXPORT_MONTH = span(1200, 1230)
 const CORRECTED_FEE_MONTH = span(1300, 1330)
 const RETURNED_FEE_MONTH = span(1400, 1430)
+const PAID_WHERE_MONTH = span(1500, 1530)
 
 type Line = {
   kind: string
@@ -59,7 +60,8 @@ type Line = {
   promo_code: string | null
   refunded: boolean
   method_label: string | null
-  paid_through: { through: string; method: string | null; amount_sgd: number }[]
+  paid_through: { through: string; method: string | null; in_app: boolean; amount_sgd: number }[]
+  paid_where: string | null
   stripe_fee_sgd: number | null
   stripe_fees_missing: number
   receipt: { id: string; number: string } | null
@@ -75,7 +77,7 @@ type Flow = {
   expenses_sgd: number
   profit_sgd: number
 }
-type Ledger = Flow & { rows: Line[]; totals: Totals }
+type Ledger = Flow & { rows: Line[]; totals: Totals; card_outside: boolean }
 type Overview = Flow & {
   totals: Totals
   revenue_by_payment: {
@@ -753,10 +755,10 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
 
     const all = await ledger(PAID_THROUGH_MONTH)
     assert.deepEqual(only(all, bothPlan, 'purchase').paid_through, [
-      { through: 'stripe', method: 'card', amount_sgd: 200 },
-      { through: 'not_stripe', method: 'paynow', amount_sgd: 100 },
+      { through: 'stripe', method: 'card', in_app: true, amount_sgd: 200 },
+      { through: 'not_stripe', method: 'paynow', in_app: true, amount_sgd: 100 },
     ])
-    assert.deepEqual(only(all, bothPlan, 'addon').paid_through, [{ through: 'not_stripe', method: 'paynow', amount_sgd: 60 }])
+    assert.deepEqual(only(all, bothPlan, 'addon').paid_through, [{ through: 'not_stripe', method: 'paynow', in_app: true, amount_sgd: 60 }])
     for (const r of all.rows) {
       assert.equal(Math.round(r.paid_through.reduce((s, p) => s + p.amount_sgd, 0) * 100), Math.round((r.paid_sgd ?? 0) * 100), r.id)
     }
@@ -791,6 +793,80 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
 
     const unknownSide = await harness.app.request('/api/v1/portal/admin/finance?through=paypal', { headers: admin })
     assert.equal(unknownSide.status, 400)
+  })
+
+  test('FIN-161 each payment choice lists its own rows, in the app or outside it, and the two halves add up to Revenue', async () => {
+    const sam = await member('paid-where')
+    const day = (n: number) => at(1500 + n)
+    const ids: Record<string, string> = {}
+    const sale = async (what: string, n: number, price: string, payments: [string, Parameters<typeof payment>[5] & { wallet?: string }][], offline?: string) => {
+      const id = await purchase(sam, 'class_package', price, { status: 'paid', createdAt: day(n) })
+      ids[what] = await plan(sam, day(n), price, { purchaseId: id })
+      // An hour apart: a sale's methods are listed in the order they were paid.
+      for (const [i, [amount, { wallet, ...opts }]] of payments.entries()) {
+        const paymentId = await payment(sam, id, 'class_package', amount, new Date(day(n).getTime() + i * HOUR), opts)
+        if (wallet) await harness.db.update(schema.stripePayments).set({ wallet }).where(eq(schema.stripePayments.id, paymentId))
+      }
+      if (offline) await harness.db.update(schema.purchases).set({ offlineMethod: offline as 'cash' }).where(eq(schema.purchases.id, id))
+    }
+    await sale('card in the app', 1, '100.00', [['100.00', { method: 'card', fee: '3.90' }]])
+    await sale('Apple Pay in the app', 2, '50.00', [['50.00', { method: 'card', wallet: 'apple_pay', fee: '2.20' }]])
+    await sale('GrabPay in the app', 3, '11.00', [['11.00', { method: 'grabpay' }]])
+    await sale('a method Stripe never told', 4, '12.00', [['12.00', {}]])
+    await sale('PayNow confirmed in the app', 5, '80.00', [['80.00', { provider: 'paynow', method: 'paynow', partRefunds: [{ at: day(20).toISOString(), amount_sgd: '30.00' }] }]])
+    await sale('PayNow at the desk', 6, '70.00', [['70.00', { provider: 'manual', method: 'paynow' }]])
+    await sale('cash at the desk', 7, '20.00', [['20.00', { provider: 'manual', method: 'cash' }]])
+    await sale('a transfer at the desk', 8, '30.00', [['30.00', { provider: 'manual', method: 'bank_transfer' }]])
+    await sale('a card at the desk', 9, '40.00', [['40.00', { provider: 'manual', method: 'card' }]])
+    await sale('an old card', 10, '41.00', [], 'card')
+    await sale('an old PayNow', 11, '42.00', [], 'paynow')
+    await sale('old, paid several ways', 12, '43.00', [], 'other')
+    await sale('old, and nothing says how', 13, '44.00', [])
+    await sale('part each way', 14, '90.00', [['60.00', { method: 'card', fee: '2.50' }], ['30.00', { provider: 'manual', method: 'cash' }]])
+    await sale('free', 15, '0.00', [])
+
+    const all = await ledger(PAID_WHERE_MONTH)
+    const name = new Map(Object.entries(ids).map(([what, id]) => [id, what]))
+    const asked = async (query: Record<string, string>) => {
+      const l = await ledger({ ...PAID_WHERE_MONTH, ...query })
+      return { rows: l.rows.filter(r => r.kind === 'purchase').map(r => name.get(r.id)).sort(), refunds: l.rows.filter(r => r.kind === 'refund').length, revenue: l.revenue_sgd, fees: l.stripe_fees_sgd }
+    }
+    const IN_APP = ['Apple Pay in the app', 'GrabPay in the app', 'PayNow confirmed in the app', 'a method Stripe never told', 'card in the app', 'part each way']
+    const OUTSIDE = ['PayNow at the desk', 'a card at the desk', 'a transfer at the desk', 'an old PayNow', 'an old card', 'cash at the desk', 'old, and nothing says how', 'old, paid several ways', 'part each way']
+    assert.deepEqual(await asked({ through: 'in_app' }), { rows: IN_APP, refunds: 1, revenue: 283, fees: 8.6 })
+    assert.deepEqual(await asked({ through: 'in_app', method: 'card' }), { rows: ['Apple Pay in the app', 'card in the app', 'part each way'], refunds: 0, revenue: 210, fees: 8.6 })
+    assert.deepEqual(await asked({ through: 'in_app', method: 'paynow' }), { rows: ['PayNow confirmed in the app'], refunds: 1, revenue: 50, fees: 0 })
+    assert.deepEqual(await asked({ through: 'outside' }), { rows: OUTSIDE, refunds: 0, revenue: 360, fees: 0 })
+    assert.deepEqual(await asked({ through: 'outside', method: 'paynow' }), { rows: ['PayNow at the desk', 'an old PayNow'], refunds: 0, revenue: 112, fees: 0 })
+    assert.deepEqual(await asked({ through: 'outside', method: 'cash' }), { rows: ['cash at the desk', 'part each way'], refunds: 0, revenue: 50, fees: 0 })
+    assert.deepEqual(await asked({ through: 'outside', method: 'bank_transfer' }), { rows: ['a transfer at the desk'], refunds: 0, revenue: 30, fees: 0 })
+    assert.deepEqual(await asked({ through: 'outside', method: 'card' }), { rows: ['a card at the desk', 'an old card'], refunds: 0, revenue: 81, fees: 0 })
+
+    // The halves add up to the whole, which is the summary's.
+    const o = await overviewOf(PAID_WHERE_MONTH)
+    assert.equal(all.revenue_sgd, 283 + 360)
+    assert.deepEqual([o.revenue_sgd, o.stripe_fees_sgd], [all.revenue_sgd, 8.6])
+    assert.equal(o.revenue_by_payment.stripe_sgd + o.revenue_by_payment.not_stripe_sgd, 283 + 360)
+
+    // A row says where it was paid; a sale paid both ways says both, and a free one nothing.
+    const where = (what: string) => only(all, ids[what]!, 'purchase').paid_where
+    for (const what of IN_APP.slice(0, -1)) assert.equal(where(what), 'in_app', what)
+    for (const what of OUTSIDE.slice(0, -1)) assert.equal(where(what), 'outside', what)
+    assert.deepEqual([where('part each way'), where('free')], ['both', null])
+    assert.equal(all.rows.find(r => r.kind === 'refund')!.paid_where, 'in_app', 'a refund goes back the way it came')
+
+    const res = await harness.app.request(`/api/v1/portal/admin/finance/export?${new URLSearchParams({ ...PAID_WHERE_MONTH, through: 'outside' })}`, { headers: admin })
+    const [header, ...lines] = (await res.text()).replace(/^\uFEFF/, '').split('\r\n')
+    const at_ = header!.split(',').indexOf('Paid with')
+    assert.equal(header!.split(',')[at_ + 1], 'Paid in the app or outside')
+    assert.deepEqual(
+      lines.map(l => l.split(',').slice(at_, at_ + 2).join(': ')).sort(),
+      ['Bank transfer', 'Card', 'Card', 'Cash', 'Not recorded', 'Other', 'PayNow', 'PayNow'].map(m => `${m}: Outside the app`).concat('Card + Cash: In the app and outside').sort(),
+    )
+
+    assert.equal(all.card_outside, true)
+    const { cardOutside } = await import('../services/finance/card-outside')
+    assert.equal(await cardOutside(randomUUID()), false, 'a studio that never took one')
   })
 
   test('FIN-144 what Stripe kept is an expense on the day it was paid: once a payment, kept on a Refund, said to be missing where it is, and there without a sale too', async () => {
@@ -901,10 +977,11 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     const res = await harness.app.request(`/api/v1/portal/admin/finance/export?${new URLSearchParams(EXPORT_MONTH)}`, { headers: admin })
     const [header, line, ...rest] = (await res.text()).replace(/^\uFEFF/, '').split('\r\n')
     assert.deepEqual(rest, [])
+    assert.equal(header!.split(',').at(-1), 'Recorded by')
     const cells = Object.fromEntries(line!.split(',').map((cell, i) => [header!.split(',')[i]!, cell]))
     assert.deepEqual(
-      ['Receipt no.', 'Customer', 'Paid with', 'Amount through Stripe', 'Amount not through Stripe', 'Amount', 'Stripe fee', 'Conducted by', 'Added by'].map(h => cells[h]),
-      [number, `export ${run}`, 'Card + PayNow', '100', '50', '150', '3.9', `export ${run}`, staff!.name],
+      ['Receipt no.', 'Customer', 'Paid with', 'Amount through Stripe', 'Amount not through Stripe', 'Amount', 'Stripe fee', 'Staff', 'Recorded by'].map(h => cells[h]),
+      [number, `export ${run}`, 'Card + PayNow', '100', '50', '150', '3.9', 'Self-purchase', staff!.name],
     )
   })
 })

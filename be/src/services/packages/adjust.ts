@@ -207,7 +207,7 @@ export interface SetCrossLocationInput {
 }
 
 /** How staff can say an Add-On they attach was paid. */
-export const ADD_ON_METHODS = ['card', 'paynow', 'cash'] as const
+export const ADD_ON_METHODS = ['card', 'paynow', 'cash', 'bank_transfer'] as const
 export type AddOnMethod = (typeof ADD_ON_METHODS)[number]
 
 /**

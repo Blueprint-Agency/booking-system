@@ -13,7 +13,7 @@ import { memberFixtures, type Staff, type Tenant } from './member-fixtures'
  * Over HTTP, as staff press it. A member's own purchases are written as the
  * checkout leaves them: a settled Purchase and the payment that settled it.
  */
-describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
+describe('Who sold a sale', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
   const run = Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36)
   const NAME = `processed-${run}`
   const DAY = 86_400_000
@@ -224,19 +224,19 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
     await harness.close()
   })
 
-  test('FIN-117 no sale is added until staff say who conducted it: every form is refused without it, and records nothing', async () => {
+  test('FIN-117 no sale is added until staff say who sold it: every form is refused without it, and records nothing', async () => {
     for (const what of sales()) {
       const who = await member()
       for (const missing of [{}, { processed_by: null }]) {
         const { body } = await refused(sell(who, what, missing), 400, 'processed_by_required')
-        assert.equal(body.message, 'Choose who conducted this sale. If the form does not ask, reload the page and try again.', what[0])
+        assert.equal(body.message, 'Choose who sold this. If the form does not ask, reload the page and try again.', what[0])
       }
       const recorded = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.clientId, who.clientId))
       assert.deepEqual(recorded, [], what[0])
     }
   })
 
-  test('FIN-117 a sale is conducted by its own customer or by somebody on this studio’s staff now, and by nobody else', async () => {
+  test('FIN-117 a sale is sold by its own customer or by somebody on this studio’s staff now, and by nobody else', async () => {
     const who = await member()
     const another = await member()
     const past = await fixtures.staffAt(one, fixtures.at('past'), 'admin')
@@ -253,8 +253,10 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
       ] as const) {
         const res = await sell(who, what, { processed_by: id })
         assert.deepEqual([res.status, res.body.error], [400, 'processed_by_invalid'], `${what[0]}: ${whose}`)
+        assert.equal(res.body.message, 'Sold by must be the customer or someone on your staff. Reload the page and choose again.')
       }
-      await refused(sell(who, what, { processed_by: 'me' }), 400, 'invalid_request')
+      const { body } = await refused(sell(who, what, { processed_by: 'me' }), 400, 'invalid_request')
+      assert.equal(body.message, 'Sold by must be the customer or someone on your staff.')
     }
     const recorded = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.clientId, who.clientId))
     assert.deepEqual(recorded, [])
@@ -320,7 +322,7 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
     ])
   })
 
-  test('FIN-119 the filter narrows the rows, In and Out and the CSV together: a Refund goes with its sale, and instructor pay drops out', async () => {
+  test('FIN-119, FIN-156 the filter narrows the rows, In and Out and the CSV together: a Refund goes with its sale, and instructor pay drops out', async () => {
     const month = aMonth()
     const who = await member()
     await bought(who, month.on(1), '100.00', 'stripe')
@@ -350,11 +352,11 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
       const csv = await call(admin.headers, 'GET', `/portal/admin/finance/export?${new URLSearchParams(query)}`)
       assert.equal(csv.status, 200, csv.text)
       const [header, ...lines] = csv.text.replace(/^\uFEFF/, '').split('\r\n')
-      const column = header!.split(',').indexOf('Conducted by')
+      const column = header!.split(',').indexOf('Staff')
       assert.ok(column > 0, header)
       assert.deepEqual(
         lines.map(l => l.split(',')[column]),
-        rows.map((r: any) => r.processed_by?.name ?? r.instructor_name ?? ''),
+        rows.map((r: any) => (r.processed_by?.by === 'customer' ? 'Self-purchase' : (r.processed_by?.name ?? r.instructor_name ?? ''))),
         'the CSV has the same rows, saying the same',
       )
       return { count: rows.length, in: in_sgd, out: out_sgd, pay: totals.instructor_pay_sgd }
@@ -372,7 +374,7 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal((await call(admin.headers, 'GET', '/portal/admin/finance?processed_by=anyone')).status, 400)
   })
 
-  test('FIN-120, FIN-142 who conducted any sale can be corrected, however it was made, and the filter, the audit log and a later Refund follow', async () => {
+  test('FIN-120, FIN-142 who sold any sale can be corrected, however it was made, and the filter, the audit log and a later Refund follow', async () => {
     const month = aMonth()
     const who = await member()
     const own = await bought(who, month.on(1), '100.00', 'stripe')
@@ -442,7 +444,7 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.deepEqual(rows.map((r: any) => r.type).sort(), ['credit', 'merch', 'merch', 'workshop'])
   })
 
-  test('FIN-121 only the studio’s own Admins may read or change who conducted a sale', async () => {
+  test('FIN-121 only the studio’s own Admins may read or change who sold a sale', async () => {
     const who = await member()
     const { purchaseId } = await bought(who, aMonth().on(1), '100.00', 'stripe')
     const sale = { of: 'purchase', id: purchaseId }
@@ -476,7 +478,7 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
     }
   })
 
-  test('FIN-122 a sale’s details say who added it and who confirmed its PayNow, apart from who conducted it', async () => {
+  test('FIN-122 a sale’s details say who recorded it and who confirmed its PayNow, apart from who sold it', async () => {
     const month = aMonth()
     const who = await member()
     for (const what of sales()) {
@@ -494,6 +496,98 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
       added_by: null,
       paynow_confirmed_by: `Seller ${run}`,
     })
+  })
+
+  const confirmedBy = async (purchaseId: string) =>
+    (await ok(call(admin.headers, 'GET', `/portal/admin/finance/sales/purchase/${purchaseId}`))).paynow_confirmed_by
+  const purchaseOf = async (who: Member) => {
+    const [sale, ...others] = await harness.db.select().from(schema.purchases).where(eq(schema.purchases.clientId, who.clientId))
+    assert.deepEqual(others, [])
+    return sale!.id
+  }
+
+  test('FIN-157 PayNow taken at the desk was confirmed by whoever recorded the sale, given back since or not; card, cash and a gift by nobody', async () => {
+    for (const what of sales()) {
+      const who = await member()
+      await ok(sell(who, what, { payment_method: 'paynow', processed_by: seller.row.id }), 201)
+      const id = await purchaseOf(who)
+      assert.equal(await confirmedBy(id), `Typist ${run}`, what[0])
+      await harness.db.update(schema.stripePayments).set({ status: 'refunded', refundedAt: new Date() }).where(eq(schema.stripePayments.purchaseId, id))
+      assert.equal(await confirmedBy(id), `Typist ${run}`, `${what[0]}, refunded`)
+
+      for (const over of [{ payment_method: 'card' }, { payment_method: 'cash' }, { payment_method: 'gift', price_sgd: '0.00', total_sgd: '0.00', note: 'A present' }]) {
+        const other = await member()
+        await ok(sell(other, what, { processed_by: seller.row.id, ...over }), 201)
+        assert.equal(await confirmedBy(await purchaseOf(other)), null, `${what[0]}, ${over.payment_method}`)
+      }
+    }
+  })
+
+  test('FIN-157 an Add-On sold by PayNow before its sale left an audit entry is named from the plan’s history, in its details and the export', async () => {
+    const who = await member()
+    const planId = await plan(who, new Date(), '300.00', undefined, {
+      kind: 'unlimited', sourceClassPackageId: unlimitedId, locationId, durationMonths: 1, validityDays: null, creditsOrSessionsRemaining: null,
+    })
+    await ok(
+      call(admin.headers, 'POST', `/portal/admin/clients/${who.clientId}/packages/${planId}/cross-location`, {
+        paid_sgd: 50, reason: 'Counter', method: 'paynow', processed_by: seller.row.id,
+      }),
+    )
+    const id = await purchaseOf(who)
+    assert.equal(await confirmedBy(id), `Typist ${run}`)
+    // As the release before the entry left it. A correction by somebody else since is not the sale.
+    const withoutEntry = await harness.db
+      .update(schema.auditLog)
+      .set({ payload: {} })
+      .where(and(eq(schema.auditLog.targetId, planId), eq(schema.auditLog.action, 'add_on_sold')))
+      .returning({ id: schema.auditLog.id })
+    assert.equal(withoutEntry.length, 1)
+    await ok(call(seller.headers, 'POST', `/portal/admin/clients/${who.clientId}/packages/${planId}/cross-location`, { paid_sgd: 37, reason: 'Typed wrong' }))
+    assert.equal(await confirmedBy(id), `Typist ${run}`)
+
+    const period = { from: new Date(Date.now() - DAY).toISOString(), to: new Date(Date.now() + DAY).toISOString() }
+    const file = await call(admin.headers, 'GET', `/portal/admin/finance/export?${new URLSearchParams({ ...period, type: 'addon', processed_by: seller.row.id })}`)
+    const [header, ...lines] = file.text.replace(/^\uFEFF/, '').split('\r\n')
+    assert.equal(header!.split(',').at(-1), 'Recorded by')
+    const amount = header!.split(',').indexOf('Amount')
+    assert.deepEqual(lines.map(l => l.split(',')).filter(l => l[amount] === '37').map(l => l.at(-1)), [`Typist ${run}`], file.text)
+  })
+
+  test('FIN-157 a sale paid several ways names each who confirmed a PayNow part, and one nobody is known for names nobody', async () => {
+    const month = aMonth()
+    const who = await member()
+    const pay = (purchaseId: string, provider: 'stripe' | 'manual', method: string) =>
+      harness.db.insert(schema.stripePayments).values({
+        tenantId: one.id, clientId: who.clientId, purchaseId, paymentIntentId: `pi_${randomUUID()}`, kind: 'class_package', provider, method, amountSgd: '10.00', status: 'succeeded',
+      })
+    const recordedBy = (purchaseId: string, staff: Staff) =>
+      harness.db.insert(schema.auditLog).values({
+        tenantId: one.id, actorStaffId: staff.row.id, actorType: 'staff', action: 'package_added', targetTable: 'clients', targetId: who.clientId, payload: { purchaseId },
+      })
+
+    // Part by card through Stripe, part by PayNow staff recorded.
+    const mixed = await bought(who, month.on(1), '100.00', 'stripe')
+    assert.equal(await confirmedBy(mixed.purchaseId), null)
+    await pay(mixed.purchaseId, 'manual', 'paynow')
+    assert.equal(await confirmedBy(mixed.purchaseId), null, 'nobody is known to have recorded it')
+    await recordedBy(mixed.purchaseId, admin)
+    assert.equal(await confirmedBy(mixed.purchaseId), `Typist ${run}`)
+
+    // PayNow in the app, and more of it at the desk.
+    const both = await bought(who, month.on(2), '100.00', 'paynow')
+    await harness.db.insert(schema.paynowPayments).values({
+      tenantId: one.id, purchaseId: both.purchaseId, amountSgd: '100.00', status: 'confirmed', decidedAt: month.on(2), decidedByStaffId: seller.row.id,
+    })
+    await pay(both.purchaseId, 'manual', 'paynow')
+    await recordedBy(both.purchaseId, admin)
+    assert.equal(await confirmedBy(both.purchaseId), `Seller ${run}, Typist ${run}`)
+
+    // PayNow through Stripe is confirmed by Stripe, and a card on the studio's own machine by nobody.
+    const other = await bought(who, month.on(3), '100.00', 'stripe')
+    await pay(other.purchaseId, 'stripe', 'paynow')
+    await pay(other.purchaseId, 'manual', 'card')
+    await recordedBy(other.purchaseId, admin)
+    assert.equal(await confirmedBy(other.purchaseId), null)
   })
 
   test('FIN-122 somebody who has left is still named on their sales, and offered by the filter only while they have some', async () => {
@@ -514,7 +608,7 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal((await ledger({ ...month.period, processed_by: going.row.id })).rows.length, 1)
   })
 
-  test('FIN-123 the customer’s page says who conducted each package, workshop place and payment, and a change there is the one Finance reads', async () => {
+  test('FIN-123 the customer’s page says who sold each package, workshop place and payment, and a change there is the one Finance reads', async () => {
     const month = aMonth()
     const who = await member()
     const own = await bought(who, month.on(1), '100.00', 'stripe')
@@ -657,7 +751,7 @@ describe('Who conducted a sale', { skip: integrationTestsEnabled ? false : SKIP_
     assert.equal(payments.length, 52)
   })
 
-  test('FIN-128 saving whoever already conducted a sale changes nothing and files nothing, and changes made at once are each filed from what they replaced', async () => {
+  test('FIN-128 saving whoever already sold a sale changes nothing and files nothing, and changes made at once are each filed from what they replaced', async () => {
     const month = aMonth()
     const who = await member()
     const own = { of: 'purchase', id: (await bought(who, month.on(1), '100.00', 'stripe')).purchaseId }

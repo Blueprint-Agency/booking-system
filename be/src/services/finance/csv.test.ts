@@ -58,11 +58,11 @@ const cells = (csv: string) => {
   const [header, row] = lines(csv)
   assert.strictEqual(
     header,
-    'Date,Time,Receipt no.,Customer,Item,Type,Location,Entity,Paid with,Amount through Stripe,Amount not through Stripe,List price,Discount,Promo code,Amount,Stripe fee,Conducted by,Added by,Refunded,Free',
+    'Date,Time,Receipt no.,Customer,Item,Type,Location,Entity,Paid with,Paid in the app or outside,Amount through Stripe,Amount not through Stripe,List price,Discount,Promo code,Amount,Stripe fee,Staff,Refunded,Free,Recorded by',
   )
   // The quoted fields are one cell each, so the figures still land in the right
   // places: check those rather than counting commas.
-  assert.ok(row?.endsWith(',"Tan, Wei Ming","10-Class Pack, 6 months",Credit,No location,No entity,,0,270,300,30,,270,,,,,'), row)
+  assert.ok(row?.endsWith(',"Tan, Wei Ming","10-Class Pack, 6 months",Credit,No location,No entity,Not recorded,Outside the app,0,270,300,30,,270,,,,,'), row)
 }
 
 // -- the Entity column names the Entity, or says "No entity" -------
@@ -78,7 +78,7 @@ const cells = (csv: string) => {
   assert.deepStrictEqual(body.map(l => [l.Type, l.Entity]), [['Credit', 'Pilates'], ['Merch', 'No entity']])
 }
 
-// -- who conducted each: a sale's own, and on pay the instructor ---
+// -- who each is down to: whoever sold it, and on pay the instructor ---
 {
   const sale = { of: 'purchase' as const, id: 's-1' }
   const csv = financeCsv(
@@ -93,7 +93,7 @@ const cells = (csv: string) => {
   assert.ok(lines(csv)[1]?.endsWith(',1,,"Lee, Jordan",,,'), csv)
   // Money out is below zero, so the column adds up. No amount yet is words, not nought.
   assert.deepStrictEqual(
-    cells(csv).slice(1).map(l => [l.Type, l.Customer, l.Amount, l['Conducted by']]),
+    cells(csv).slice(1).map(l => [l.Type, l.Customer, l.Amount, l.Staff]),
     [
       ['Merch', '', '2', 'Not set'],
       ['Class pay', '', '-30', 'Mei'],
@@ -103,9 +103,18 @@ const cells = (csv: string) => {
   )
 }
 
+// -- FIN-156 a customer's own sale says so, and never their name twice -------
+{
+  const sale = { of: 'purchase' as const, id: 's-1' }
+  const [own] = cells(
+    financeCsv(summarizeFinance([ev({ kind: 'merch', type: 'merch', party: 'Ada', paidSgd: '1.00', processedBy: { by: 'customer', staff_id: null, name: 'Ada', sale } })])),
+  )
+  assert.deepStrictEqual([own!.Customer, own!.Staff], ['Ada', 'Self-purchase'])
+}
+
 // -- a fee, and one that is not recorded -------------------------------------
 {
-  const stripe = [{ through: 'stripe' as const, method: 'card' as const, amount_sgd: 10 }]
+  const stripe = [{ through: 'stripe' as const, method: 'card' as const, in_app: true, amount_sgd: 10 }]
   const paid = { kind: 'merch' as const, type: 'merch' as const, listPriceSgd: '10.00', paidSgd: '10.00', paidThrough: stripe }
   const body = cells(
     financeCsv(

@@ -5,7 +5,7 @@ import { choose } from '../src/dropdown'
 import { adminHeaders, holdAdminSession, studio } from '../src/studio'
 
 /**
- * Journey: an Admin adds a sale, which waits until they say who conducted it;
+ * Journey: an Admin adds a sale, which waits until they say who sold it;
  * Finance then shows, filters and exports it by that person, and it is corrected
  * from Finance and from the customer's page. Who may be chosen, the totals and
  * the audit trail are the backend suite's to prove
@@ -41,17 +41,18 @@ const report = (page: Page) => page.getByRole('tabpanel', { name: 'Report' })
 const sale = (page: Page) => report(page).getByRole('row').filter({ has: page.getByRole('button', { name: customer.name, exact: true }) })
 const details = (page: Page) => report(page).getByRole('row').filter({ has: page.getByRole('term') })
 
-async function openReport(page: Page, conductedBy?: string) {
+async function openReport(page: Page, staffName?: string) {
   await page.goto(`${studio().urls.portal}/admin/finance?tab=report`)
   await report(page).getByLabel('Search the report').fill(customer.name)
-  if (!conductedBy) return
-  await choose(report(page).getByLabel('Conducted by'), conductedBy)
+  if (!staffName) return
+  await choose(report(page).getByLabel('Staff', { exact: true }), staffName)
 }
 
-test('FIN-113, FIN-125 a sale waits until staff say who conducted it, and Finance and the customer’s page show, filter, export and correct it', async ({
+test('FIN-113, FIN-125, FIN-156, FIN-157, FIN-158 a sale waits until staff say who sold it, and Finance and the customer’s page show, filter, export and correct it', async ({
   page,
 }) => {
   const { urls, catalogue, staff } = studio()
+  const fact = (label: string) => details(page).locator('div').filter({ has: page.getByRole('term').filter({ hasText: new RegExp(`^${label}$`) }) }).last().getByRole('definition')
   await holdAdminSession(page, admin)
 
   await test.step('the form asks, prefills nothing, and will not add the sale without it', async () => {
@@ -61,28 +62,34 @@ test('FIN-113, FIN-125 a sale waits until staff say who conducted it, and Financ
     await expect(form.getByLabel('Item', { exact: true })).toBeEnabled()
     await form.getByLabel('Item', { exact: true }).click()
     await page.getByRole('listbox').getByRole('option', { name: catalogue.merchName }).click()
+    const method = form.getByRole('radiogroup', { name: 'Payment method' })
+    await form.getByRole('radio', { name: 'Cash' }).click()
+    await expect(method).toHaveAccessibleDescription('')
     await form.getByRole('radio', { name: 'PayNow' }).click()
-    const processedBy = form.getByLabel('Conducted by')
+    await expect(form.getByText('PayNow: check the money has arrived first.')).toBeVisible()
+    await expect(method).toHaveAccessibleDescription('PayNow: check the money has arrived first.')
+    const processedBy = form.getByLabel('Sold by')
     const add = form.getByRole('button', { name: 'Add merch' })
     await expect(processedBy).toContainText('Choose')
     await expect(add).toBeDisabled()
 
     await processedBy.click()
-    await expect(page.getByRole('listbox').getByRole('option').first()).toHaveAccessibleName(customer.name)
+    await expect(page.getByRole('listbox').getByRole('option').first()).toHaveAccessibleName('Self-purchase (customer)')
     await page.keyboard.press('Escape')
     await choose(processedBy, staff.instructor.name)
     await add.click()
     await expect(page.getByText(/^Merch added\./)).toBeVisible()
   })
 
-  await test.step('Finance shows them, beside who added it', async () => {
+  await test.step('Finance shows them, and the Admin who recorded the PayNow as who confirmed it', async () => {
     await openReport(page)
     await expect(sale(page)).toContainText(staff.instructor.name)
     await sale(page).getByRole('button', { name: customer.name }).click()
-    await expect(details(page).getByRole('term').filter({ hasText: 'Added by' })).toBeVisible()
-    await expect(details(page)).toContainText(staff.admin.name)
+    await expect(fact('Sold by')).toContainText(staff.instructor.name)
+    await expect(fact('PayNow confirmed by')).toHaveText(staff.admin.name)
+    await expect(details(page)).not.toContainText('Added by')
     // A payment's amount is not for changing here, and nothing stands in for the control.
-    await expect(details(page).getByRole('button', { name: /who conducted/ })).toBeVisible()
+    await expect(details(page).getByRole('button', { name: /who sold/ })).toBeVisible()
     await expect(details(page).getByRole('button')).toHaveCount(1)
     await expect(sale(page).getByRole('textbox')).toHaveCount(0)
     await expect(details(page).getByRole('textbox')).toHaveCount(0)
@@ -95,40 +102,71 @@ test('FIN-113, FIN-125 a sale waits until staff say who conducted it, and Financ
     await expect(report(page).getByRole('status').filter({ hasText: 'transaction' })).toContainText('1 transaction')
     const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Export CSV' }).click()])
     const [header, ...lines] = readFileSync(await file.path(), 'utf8').split('\r\n')
-    expect(header!.split(',')).toContain('Conducted by')
+    expect(header!.split(',')).toContain('Staff')
+    expect(header!.split(',').at(-1)).toBe('Recorded by')
     expect(lines).toHaveLength(1)
+    expect(lines[0]!.split(',').at(-1)).toBe(staff.admin.name)
     expect(lines[0]).toContain(`,${staff.instructor.name},`)
 
-    await choose(report(page).getByLabel('Conducted by'), 'Customer')
+    await choose(report(page).getByLabel('Staff', { exact: true }), 'Self-purchase')
     await expect(page.getByText('Nothing matches these filters')).toBeVisible()
   })
 
   await test.step('corrected to the customer from Finance, it is the customer’s everywhere', async () => {
     await openReport(page)
     await sale(page).getByRole('button', { name: customer.name }).click()
-    await details(page).getByRole('button', { name: /^Change who conducted/ }).click()
-    const change = page.getByRole('dialog', { name: 'Who conducted this sale?' })
+    await details(page).getByRole('button', { name: /^Change who sold/ }).click()
+    const change = page.getByRole('dialog', { name: 'Who sold this?' })
     await expect(change.getByRole('button', { name: 'Save' })).toBeDisabled()
-    await choose(change.getByLabel('Conducted by'), customer.name)
+    await choose(change.getByLabel('Sold by'), 'Self-purchase (customer)')
     await change.getByRole('button', { name: 'Save' }).click()
-    await expect(page.getByText(`Saved. Conducted by ${customer.name}.`, { exact: true })).toBeVisible()
+    await expect(page.getByText('Saved as a self-purchase.', { exact: true })).toBeVisible()
     await expect(change).toHaveCount(0)
-    await expect(details(page).getByRole('definition').filter({ hasText: 'Change' })).toContainText(customer.name)
+    await expect(fact('Sold by')).toContainText('Self-purchase')
+    await expect(fact('Sold by')).not.toContainText(customer.name)
 
-    await openReport(page, 'Customer')
+    await openReport(page, 'Self-purchase')
     await expect(sale(page)).toHaveCount(1)
   })
 
   await test.step('and back to a staff member from the customer’s page', async () => {
     await page.goto(`${urls.portal}/admin/customers/${customer.id}?tab=payments`)
     const payments = page.getByRole('tabpanel', { name: 'Payments' })
-    await expect(payments).toContainText(`Conducted by${customer.name}`)
-    await payments.getByRole('button', { name: `Change who conducted ${catalogue.merchName}` }).click()
-    const change = page.getByRole('dialog', { name: 'Who conducted this sale?' })
-    await choose(change.getByLabel('Conducted by'), staff.admin.name)
+    await expect(payments).toContainText('Self-purchase')
+    await payments.getByRole('button', { name: `Change who sold ${catalogue.merchName}` }).click()
+    const change = page.getByRole('dialog', { name: 'Who sold this?' })
+    await choose(change.getByLabel('Sold by'), staff.admin.name)
     await change.getByRole('button', { name: 'Save' }).click()
-    await expect(payments).toContainText(`Conducted by${staff.admin.name}`)
+    await expect(payments).toContainText(`Sold by ${staff.admin.name}`)
   })
+})
+
+test('PKG-140, FIN-161 a sale paid by bank transfer is added from the form, and Report finds it outside the app', async ({ page }) => {
+  const { urls, catalogue, staff } = studio()
+  await holdAdminSession(page, admin)
+  await page.goto(`${urls.portal}/admin/customers/${customer.id}`)
+  await page.getByRole('button', { name: 'Add sale', exact: true }).click()
+  const form = page.getByRole('dialog', { name: /^Add a sale/ })
+  await expect(form.getByLabel('Item', { exact: true })).toBeEnabled()
+  await form.getByLabel('Item', { exact: true }).click()
+  await page.getByRole('listbox').getByRole('option', { name: catalogue.merchName }).click()
+  await form.getByRole('radio', { name: 'Bank transfer' }).click()
+  await choose(form.getByLabel('Sold by'), staff.admin.name)
+  await form.getByRole('button', { name: 'Add merch' }).click()
+  await expect(page.getByText(/^Merch added\./)).toBeVisible()
+
+  await openReport(page)
+  const paid = report(page).getByRole('combobox', { name: 'Paid with' })
+  const pick = async (group: RegExp, name: string) => {
+    await paid.click()
+    await page.getByRole('group', { name: group }).getByRole('option', { name, exact: true }).click()
+  }
+  await pick(/^Outside the app/, 'Bank transfer')
+  await expect(sale(page)).toHaveCount(1)
+  await expect(sale(page)).toContainText('Bank transfer')
+  await expect(sale(page)).toContainText('Outside the app')
+  await pick(/^In the app/, 'All in the app')
+  await expect(page.getByText('Nothing matches these filters')).toBeVisible()
 })
 
 test('FIN-148 what an instructor is paid is added, read on the summary, opened from it, changed in its row, exported and taken off again', async ({
@@ -143,7 +181,7 @@ test('FIN-148 what an instructor is paid is added, read on the summary, opened f
 
   // The older tab's address still opens the pay.
   await page.goto(`${urls.portal}/admin/finance?tab=pay`)
-  await expect(report(page).getByLabel('Show', { exact: true })).toContainText('Instructor pay')
+  await expect(report(page).getByLabel('Show', { exact: true })).toContainText('All instructor pay')
   await page.getByRole('button', { name: 'Add extra pay or deduction' }).click()
   const form = page.getByRole('dialog', { name: 'Add extra pay or deduction' })
   await choose(form.getByLabel('Instructor'), instructor)
@@ -154,7 +192,7 @@ test('FIN-148 what an instructor is paid is added, read on the summary, opened f
 
   await page.getByRole('tab', { name: 'Summary' }).click()
   await page.getByRole('region', { name: 'Expenses' }).getByRole('button', { name: new RegExp(`^${instructor}`) }).click()
-  await expect(report(page).getByLabel('Conducted by')).toContainText(instructor)
+  await expect(report(page).getByLabel('Staff', { exact: true })).toContainText(instructor)
   await expect(entry).toHaveCount(1)
 
   await box.fill('soon')

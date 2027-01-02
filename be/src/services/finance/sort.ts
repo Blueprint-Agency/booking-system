@@ -2,7 +2,7 @@
  * The order of the ledger's rows. Decided here and nowhere else, so the list on
  * screen and the file exported from it stand in the same order. Pure.
  */
-import { conductedBy, itemOf, typeLabel } from './labels'
+import { itemOf, staffOf, typeLabel } from './labels'
 import { toCents } from './totals'
 import type { FinanceLine } from './totals'
 
@@ -25,7 +25,8 @@ const VALUE: Record<LedgerSort['by'], (r: FinanceLine) => string | number | null
   item: itemOf,
   type: typeLabel,
   method: r => r.method_label,
-  conducted_by: conductedBy,
+  // The Staff column, by the name the API has always had for it.
+  conducted_by: staffOf,
   amount: r => {
     const amount = amountOf(r)
     return amount === null ? null : toCents(amount)
