@@ -19,6 +19,15 @@ Playwright's global teardown removes it, pass or fail, and the next run's setup 
 sweeps any `e2e-` studio older than two hours. In CI the database dies with the runner anyway. The
 super portal's studio list never shows them.
 
+**Several admins.** The API allows one person 300 calls a minute (`be/src/middleware/rate-limit.ts`),
+and all the journeys signed in as one admin passed it together, so whichever journey made the refused
+call failed. The studio has 36 admins, and `studio().staff.admin` is the calling journey file's
+own, so a new file needs nothing until there are more files than admins (`JOURNEY_ADMINS`,
+`be/src/e2e/studio.ts`), when the run says so. Everything one file does is done by one person, so no
+one makes more calls than one file does. `staff.spareAdmin` acts in no journey; a journey that changes something the others share
+puts it back as that admin, from an `afterEach`, so a failure stays one failure. The limit itself is
+never raised or switched off for the journeys.
+
 ## The local stack
 
 `E2E_STACK=local` tells `e2e/playwright.config.ts` to start the backend and both frontends
