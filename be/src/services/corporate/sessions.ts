@@ -8,6 +8,7 @@ import { assertAvailable, eventSubjects, plannedInstructorIds, stillOn } from '.
 import { recordSessionAssigned } from '../attention/session-assigned'
 import { ensureInstructors, readRoster, replaceRoster } from '../schedule/roster'
 import { BadRequestError, NotFoundError } from '../../shared/errors'
+import { now as clockNow } from '../../lib/clock'
 
 export type CorporateSessionRow = typeof corporateSessions.$inferSelect
 
@@ -115,6 +116,9 @@ export async function createCorporateSession(
     await assertRoomInLocation(tenantId, input.roomId, input.locationId)
   }
 
+  // One recorded after the fact is news to nobody.
+  const over = input.endsAt <= clockNow()
+
   const session = await db.transaction(async tx => {
     await assertAvailable(
       tx,
@@ -152,15 +156,17 @@ export async function createCorporateSession(
       tenantId,
       { kind: 'corporate_session', id: row.id },
       { supportingInstructorIds: input.supportingInstructorIds },
-      { actorStaffId: input.createdByStaffId },
+      over ? undefined : { actorStaffId: input.createdByStaffId },
     )
-    await recordSessionAssigned(
-      tenantId,
-      input.createdByStaffId,
-      { kind: 'corporate_session', id: row.id },
-      { main: [input.mainInstructorId] },
-      { tx, ...(input.subjectClientId ? { subjectClientId: input.subjectClientId } : {}) },
-    )
+    if (!over) {
+      await recordSessionAssigned(
+        tenantId,
+        input.createdByStaffId,
+        { kind: 'corporate_session', id: row.id },
+        { main: [input.mainInstructorId] },
+        { tx, ...(input.subjectClientId ? { subjectClientId: input.subjectClientId } : {}) },
+      )
+    }
     return row
   })
 

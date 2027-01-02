@@ -309,6 +309,7 @@ export function ClientList({
         <WaitlistRows
           role={role}
           classId={session.id}
+          startsAt={session.starts_at}
           read={waitlist}
           waiting={waiting.join()}
           canAct={canWorkWaitlist}

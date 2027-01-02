@@ -220,12 +220,17 @@ export type AddToClassRefusal =
  * package that can't pay above all — is shown on the row, and the member keeps
  * their place.
  */
-export function addToClassRefusal(err: unknown, role: StaffRole, timezone: string): AddToClassRefusal {
+export function addToClassRefusal(
+  err: unknown,
+  role: StaffRole,
+  timezone: string,
+  when: { started?: boolean } = {},
+): AddToClassRefusal {
   const code = err instanceof ApiError ? (err.body as { error?: string } | null)?.error : undefined;
   if (code === "waitlist_entry_not_found") {
     return { kind: "error", message: "This member is no longer on the waitlist." };
   }
-  const refusal = staffBookingRefusal(err, role, timezone);
+  const refusal = staffBookingRefusal(err, role, timezone, when);
   if (refusal.kind === "error") return refusal;
   return role === "admin"
     ? { kind: "full", message: "No seats left. Overbook?", canOverbook: true }

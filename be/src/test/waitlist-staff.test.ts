@@ -601,6 +601,57 @@ describe('staff waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.deepEqual([swept.status, swept.resolvedBy], ['expired', 'system'])
   })
 
+  test('WTL-64 once a class has started or ended staff still add from its line, swept or not: one debit, no email, and the member’s own line stays over', async () => {
+    const { classId } = await fullClass(one, { online: 1, buffer: 2, waitlist: 5 })
+    const early = await member(one)
+    const late = await member(one)
+    const already = await member(one)
+    const first = await joined(early, classId)
+    const second = await joined(late, classId)
+    const third = await joined(already, classId)
+    const startsAt = new Date(Date.now() - 2 * DAY)
+    await harness.db
+      .update(schema.classes)
+      .set({ startsAt, endsAt: new Date(startsAt.getTime() + HOUR) })
+      .where(eq(schema.classes.id, classId))
+    const mailTo = (who: Member) =>
+      harness.db.select().from(schema.emailLog).where(eq(schema.emailLog.recipientEmail, who.email))
+    const before = (await mailTo(early)).length
+
+    // Added through Add member, so no longer somebody to add from the line.
+    const byHand = await send('POST', `/portal/admin/schedule/classes/${classId}/bookings`, one.admin.headers, {
+      client_id: already.clientId,
+    })
+    assert.equal(byHand.status, 201, JSON.stringify(byHand.body))
+    const ids = async () => (await adminDetail(one, classId)).waitlist.map((w: { entry_id: string }) => w.entry_id)
+    assert.deepEqual(await ids(), [first.entry_id, second.entry_id])
+
+    const added = await addToClass(one.admin, 'admin', classId, first.entry_id)
+    assert.equal(added.status, 201, JSON.stringify(added.body))
+    assert.equal(await creditsLeft(early), 9)
+    assert.equal((await entryRow(first.entry_id)).status, 'promoted')
+    assert.equal((await mailTo(early)).length, before, 'nobody is told "you’re booked" for a class that is over')
+    const again = await addToClass(one.admin, 'admin', classId, first.entry_id)
+    assert.equal(again.body.error, 'waitlist_entry_not_found')
+    assert.equal(await creditsLeft(early), 9)
+
+    const { scheduledJobs } = await import('../jobs')
+    await scheduledJobs.expireWaitlists()
+    assert.equal((await entryRow(first.entry_id)).status, 'promoted')
+    assert.equal((await entryRow(second.entry_id)).status, 'expired')
+    assert.equal((await entryRow(third.entry_id)).status, 'expired')
+    assert.deepEqual(await ids(), [second.entry_id])
+    assert.deepEqual(await myLines(late), [])
+
+    const afterSweep = await addToClass(one.instructor, 'instructor', classId, second.entry_id)
+    // Online and buffer are now full, so the Instructor is refused as on any class.
+    assert.equal(afterSweep.body.error, 'class_full', JSON.stringify(afterSweep.body))
+    const over = await addToClass(one.admin, 'admin', classId, second.entry_id, { overbook: true })
+    assert.equal(over.status, 201, JSON.stringify(over.body))
+    assert.equal(await creditsLeft(late), 9)
+    assert.deepEqual(await ids(), [])
+  })
+
   /* ── The studio switch, and the timetable ────────────────────────── */
 
   test('WTL-23 with the studio switch off, staff still see the line and can act on it', async () => {

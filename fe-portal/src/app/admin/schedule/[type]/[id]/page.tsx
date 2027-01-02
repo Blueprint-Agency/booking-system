@@ -165,7 +165,7 @@ function ClassDetail({ id }: { id: string }) {
       edited={edited}
       canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters: true })}
       waitlist={data}
-      canWorkWaitlist={state === "scheduled"}
+      canWorkWaitlist={data.lifecycle === "active"}
       onChanged={changed}
       details={
         <div className={DETAILS}>
@@ -212,7 +212,8 @@ function ClassDetail({ id }: { id: string }) {
                 label: data.class_type?.name ?? "Class",
                 startsAt: data.starts_at,
                 bookedCount: bookingsToCancel(data.attendance.totals),
-                waitingCount: data.waiting,
+                // A line ends when the class starts, so there is nobody left to take off it.
+                waitingCount: state === "scheduled" ? data.waiting : 0,
               }
             : null
         }

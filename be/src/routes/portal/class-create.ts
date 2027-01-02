@@ -82,6 +82,8 @@ const placeAndSeats = {
 }
 // Omitted = accepts all.
 const rule = { package_rule: packageRuleSchema.optional() }
+// "Add it anyway", said of a class that has already ended.
+const past = { allow_past: z.boolean().optional() }
 
 type Staffing = Pick<
   classesSvc.CreateClassInput,
@@ -100,7 +102,7 @@ type Staffing = Pick<
  *               caller, nobody supports, and the class is left Unpriced for an
  *               Admin to price from Payroll. Answers the narrower row.
  */
-function classCreateFor<Body extends z.infer<z.ZodObject<typeof classType & typeof placeAndSeats & typeof rule>>>(spec: {
+function classCreateFor<Body extends z.infer<z.ZodObject<typeof classType & typeof placeAndSeats & typeof rule & typeof past>>>(spec: {
   body: BodyOf<Body>
   staffing: (b: Body, self: string) => Staffing
   json: (tenant: string, row: classesSvc.ClassRow) => Promise<unknown>
@@ -121,8 +123,10 @@ function classCreateFor<Body extends z.infer<z.ZodObject<typeof classType & type
       creditCost: body.credit_cost,
       ...(body.package_rule ? { packageRule: toPackageRule(body.package_rule) } : {}),
       createdByStaffId: self,
+      allowPast: body.allow_past === true,
     })
     c.set('auditTarget', { table: 'classes', id: row.id })
+    if (body.allow_past) c.set('auditDetail', { allow_past: true })
     c.set('auditAlso', await firstPay(tenantId(c), 'class', [row.id]))
     return c.json(await spec.json(tenantId(c), row), 201)
   })
@@ -145,6 +149,7 @@ const surfaces: Record<Surface, Hono> = {
         // price. See be/docs/adr/0008-instructor-pay-is-optional-when-scheduling.md.
         instructor_pay_sgd: paySgdSchema.optional(),
         ...rule,
+        ...past,
       })
       .refine(endsAfterStart, endsAfterStartIssue),
     staffing: b => ({
@@ -158,7 +163,7 @@ const surfaces: Record<Surface, Hono> = {
     json: adminClassJson,
   }),
   instructor: classCreateFor({
-    body: z.object({ ...classType, ...placeAndSeats, ...rule }).refine(endsAfterStart, endsAfterStartIssue),
+    body: z.object({ ...classType, ...placeAndSeats, ...rule, ...past }).refine(endsAfterStart, endsAfterStartIssue),
     staffing: (_b, self) => ({
       mainInstructorId: self, // forced: instructors can only schedule themselves
       supportingInstructorIds: [], // instructors can't assign other instructors

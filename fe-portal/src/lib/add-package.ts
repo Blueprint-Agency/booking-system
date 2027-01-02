@@ -67,7 +67,7 @@ export function merchChoices(items: readonly CatalogMerch[]): MerchChoice[] {
     }));
 }
 
-/** One tier of an upcoming workshop, at the price in force when the form opened. */
+/** One tier of a workshop, upcoming or ended, at the price in force when the form opened. */
 export interface WorkshopChoice {
   /** `workshop:<tier id>`. */
   value: string;
@@ -90,7 +90,11 @@ export interface WorkshopChoice {
 export type SaleChoice = PackageChoice | MerchChoice | WorkshopChoice;
 
 /** Every tier of these workshops, in the order they came. A tier the customer can't be sold stays in the list. */
-export function workshopChoices(timezone: string, workshops: readonly PricedWorkshop[]): WorkshopChoice[] {
+export function workshopChoices(
+  timezone: string,
+  workshops: readonly PricedWorkshop[],
+  now: number = Date.now(),
+): WorkshopChoice[] {
   return workshops.flatMap((w) =>
     w.tiers.map((t) => ({
       value: `workshop:${t.id}`,
@@ -100,7 +104,8 @@ export function workshopChoices(timezone: string, workshops: readonly PricedWork
       name: `${w.name} · ${t.name}`,
       priceSgd: t.price_sgd,
       // The days this tier covers, which may be fewer than the workshop's.
-      detail: `${workshopDates(timezone, t)} · ${w.location_name}`,
+      // An ended one can still be picked; its line says it has passed.
+      detail: `${t.ends_at && new Date(t.ends_at).getTime() <= now ? "Passed · " : ""}${workshopDates(timezone, t)} · ${w.location_name}`,
       unavailable: w.already_booked ? ("Already booked" as const) : t.places_left === 0 ? ("Full" as const) : null,
       unlimited: false as const,
       durationMonths: null,

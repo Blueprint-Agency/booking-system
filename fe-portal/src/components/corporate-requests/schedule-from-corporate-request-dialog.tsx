@@ -7,7 +7,8 @@ import {
   instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
-import { todayIso, currentHourTime } from "@/lib/formatters";
+import { currentHourTime } from "@/lib/formatters";
+import { confirmPast } from "@/lib/past-time";
 import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { cn } from "@/lib/utils";
@@ -130,6 +131,10 @@ export function ScheduleFromCorporateRequestDialog({
       return;
     }
 
+    // The backend takes a past corporate session as it stands, so the yes only
+    // sends it.
+    if (!confirmPast("session", timezone, times)) return;
+
     setSubmitting(true);
     setSubmitError(null);
     try {
@@ -184,7 +189,6 @@ export function ScheduleFromCorporateRequestDialog({
             <Label>Date</Label>
             <Input
               type="date"
-              min={todayIso(timezone)}
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />

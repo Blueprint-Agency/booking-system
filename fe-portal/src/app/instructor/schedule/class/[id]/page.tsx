@@ -94,7 +94,7 @@ function ClassPage({
       stale={stale}
       canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters })}
       waitlist={data}
-      canWorkWaitlist={managesRosters && state === "scheduled"}
+      canWorkWaitlist={managesRosters && data.lifecycle === "active"}
       onChanged={onChanged}
       details={
         <div className="flex flex-col gap-4 [&>section]:my-0">
@@ -138,7 +138,7 @@ function ClassPage({
         role="instructor"
         target={
           cancelOpen
-            ? { id: data.id, label: title, startsAt: data.starts_at, bookedCount: bookingsToCancel(data.attendance.totals), waitingCount: data.waiting }
+            ? { id: data.id, label: title, startsAt: data.starts_at, bookedCount: bookingsToCancel(data.attendance.totals), waitingCount: state === "scheduled" ? data.waiting : 0 }
             : null
         }
         onClose={() => setCancelOpen(false)}
