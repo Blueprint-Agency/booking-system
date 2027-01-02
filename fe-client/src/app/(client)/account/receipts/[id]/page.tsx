@@ -64,7 +64,8 @@ export default function AccountReceiptPage() {
   }, [id]);
 
   return (
-    <div className="max-w-2xl">
+    // As wide as the sheet of A4 the Receipt is drawn on: 210 mm.
+    <div className="max-w-[794px]">
       <Link
         href="/account/receipts"
         className="-ml-1 mb-2 inline-flex min-h-[36px] items-center gap-0.5 rounded-full pr-2 text-sm font-semibold text-accent-deep hover:text-accent"
