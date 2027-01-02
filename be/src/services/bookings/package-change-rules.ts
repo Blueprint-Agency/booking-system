@@ -19,13 +19,13 @@ import { daysBetween, localDate } from '../../lib/studio-time'
 import { formatDate } from '../attention/format'
 import { entitiesMatch } from '../catalog/entity-rules'
 import {
-  defaultOrder,
+  listOrder,
   readAgainstClass,
   type CandidatePackage,
   type PackageRule,
   type SelectionRefusal,
 } from '../packages/selection'
-import { isActivated, isDormant, packageStanding } from '../packages/validity'
+import { packageStanding } from '../packages/validity'
 
 /** A class may have started at most this many of the studio's calendar days ago. */
 export const CHANGE_WITHIN_DAYS = 30
@@ -228,12 +228,6 @@ function readOption(pkg: HeldPackage, cls: BookedClass, cost: number, asked: Ask
     creditsCharged: read.creditsUsed,
     startsUntil: reason ? null : read.activateUntil,
   }
-}
-
-/** Packages still in use first, in default order, then those that have ended since. */
-function listOrder(now: Date) {
-  const over = (p: HeldPackage) => Number(!isDormant(p) && !isActivated(p, now))
-  return (a: HeldPackage, b: HeldPackage) => over(a) - over(b) || defaultOrder(a, b)
 }
 
 /** Every other package the member holds: those that can pay for the class, and those that can't, each with why. */
