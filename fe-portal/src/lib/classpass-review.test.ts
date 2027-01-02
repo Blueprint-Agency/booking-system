@@ -110,12 +110,17 @@ test("CPS-117 each review row leads with the one action that fixes it, and says 
   assert.equal(step({ reason: "unparsed", member_email: null }).primary, "dismiss");
 });
 
-test("CPS-117 Pick class is on the row, in the details when the advice is to dismiss, and nowhere when there is nothing to book", () => {
+test("CPS-117 Pick class is on the row when that is the advice, in the details when something else is, and nowhere only when there is nothing to book", () => {
   const place = (over: Partial<ClassPassReviewItem>) => pickClassPlace({ ...item, ...over });
-  assert.equal(place({ reason: "already_booked" }), "details");
-  for (const reason of ["unmapped_location", "no_class", "ambiguous_class", "class_cancelled", "import_off", "import_error", "unparsed"] as const) {
+  for (const reason of ["already_booked", "unmapped_location", "no_class"] as const) {
+    assert.equal(place({ reason }), "details", reason);
+  }
+  for (const reason of ["ambiguous_class", "class_cancelled", "import_off", "import_error", "unparsed"] as const) {
     assert.equal(place({ reason }), "row", reason);
   }
+  // Nothing to map, or no time to create a class at: picking one is the advice.
+  assert.equal(place({ reason: "unmapped_location", location_name: null }), "row");
+  assert.equal(place({ reason: "no_class", starts_at: null }), "row");
   assert.equal(place({ reason: "client_deleted" }), null);
   assert.equal(place({ kind: "cancellation", reason: "import_off" }), null);
   assert.equal(place({ reason: "already_booked", member_email: null }), null);

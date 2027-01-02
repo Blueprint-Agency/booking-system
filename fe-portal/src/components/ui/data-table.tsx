@@ -243,9 +243,14 @@ export function Facts({
  * What can be done to a row, in words, always in view: three at most. The row's
  * last cell. On a phone it is a line of its own under the rest.
  */
-export function RowActions({ children }: { children: ReactNode }) {
+export function RowActions({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <Cell className="relative z-10 col-span-full -ml-3 mt-1 w-fit @[640px]:col-span-1 @[640px]:-my-1.5 @[640px]:-mr-3 @[640px]:ml-0 @[640px]:w-auto pointer-coarse:@[640px]:-my-3">
+    <Cell
+      className={cn(
+        "relative z-10 col-span-full -ml-3 mt-1 w-fit @[640px]:col-span-1 @[640px]:-my-1.5 @[640px]:-mr-3 @[640px]:ml-0 @[640px]:w-auto pointer-coarse:@[640px]:-my-3",
+        className,
+      )}
+    >
       <div className="flex flex-wrap items-center @[640px]:justify-end">{children}</div>
     </Cell>
   );

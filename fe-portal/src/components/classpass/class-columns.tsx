@@ -8,7 +8,11 @@ import { Cell, ColumnHead, WIDE } from "@/components/ui";
  * the date and the location stand under the class.
  */
 export const CLASSPASS_COLUMNS =
-  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.25fr)_10.5rem] @[1040px]:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_10rem_minmax(0,0.9fr)_minmax(0,1.45fr)_10.5rem]";
+  // The date's column holds its longest, one of another year: "Wed 30 Dec 2026, 10:30pm".
+  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.25fr)_12rem] @[1040px]:grid-cols-[minmax(0,1.05fr)_minmax(0,1.1fr)_12.5rem_minmax(0,0.85fr)_minmax(0,1.4fr)_12rem]";
+
+/** A phone's `RowActions` under a name that opens: in line with it, past its arrow. */
+export const UNDER_NAME = "@max-[640px]:ml-2.5";
 
 /** The headings of `ClassCells`. */
 export function ClassHeads() {
@@ -44,7 +48,7 @@ export function ClassCells({
         </div>
         {note && <p className="text-xs text-muted">{note}</p>}
       </Cell>
-      <Cell className="hidden tabular-nums @[1040px]:block">{when || "–"}</Cell>
+      <Cell className="hidden @[1040px]:block">{when || "–"}</Cell>
       <Cell className="hidden @[1040px]:block">{where || "–"}</Cell>
     </>
   );

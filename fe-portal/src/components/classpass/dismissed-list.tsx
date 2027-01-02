@@ -33,7 +33,7 @@ import {
   type DismissedClassPassReviewPage,
 } from "@/lib/classpass-review";
 import { cn } from "@/lib/utils";
-import { CLASSPASS_COLUMNS, ClassCells, ClassHeads } from "./class-columns";
+import { CLASSPASS_COLUMNS, ClassCells, ClassHeads, UNDER_NAME } from "./class-columns";
 import { ReviewDetails } from "./review-details";
 
 /**
@@ -140,7 +140,7 @@ function DismissedRow({
   const details = `classpass-dismissed-${item.id}-details`;
   return (
     <Fragment>
-      <TableRow columns={CLASSPASS_COLUMNS}className={cn(PRESSED, open && "bg-paper")}>
+      <TableRow columns={CLASSPASS_COLUMNS} className={cn(PRESSED, open && "bg-paper")}>
         <Cell className="col-span-full @[640px]:col-span-1">
           <RowToggle open={open} onToggle={() => setOpen(!open)} controls={details}>
             {who}
@@ -164,7 +164,7 @@ function DismissedRow({
             Cancelled on ClassPass
           </Cell>
         ) : (
-          <RowActions>
+          <RowActions className={UNDER_NAME}>
             <RowAction disabled={busy} onClick={onRestore} aria-label={`Restore ${who}’s booking`}>
               Restore
             </RowAction>

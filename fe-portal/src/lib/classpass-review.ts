@@ -112,7 +112,7 @@ export function reviewNextStep(item: ClassPassReviewItem): { hint: string; prima
 }
 
 /**
- * Whether "Book into a class" can be offered, as the backend books it: a
+ * Whether "Pick class" can be offered, as the backend books it: a
  * booking whose email named the reservation and the member (the picked class
  * gives the time and place), for a member the studio has not removed.
  */
@@ -125,12 +125,13 @@ export function canBook(item: ClassPassReviewItem): boolean {
 }
 
 /**
- * Where "Pick class" is offered, when it can be: on the row, or only in the
- * row's details when the advice is to dismiss it.
+ * Where "Pick class" is offered, when it can be: on the row when that is the
+ * advice, else in the row's details. So a row has two actions at most, the
+ * advised one and Dismiss.
  */
 export function pickClassPlace(item: ClassPassReviewItem): "row" | "details" | null {
   if (!canBook(item)) return null;
-  return reviewNextStep(item).primary === "dismiss" ? "details" : "row";
+  return reviewNextStep(item).primary === "book" ? "row" : "details";
 }
 
 /** Whether "Create class" can be offered: a booking whose email gave the class's time. */
