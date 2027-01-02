@@ -24,9 +24,6 @@ const SECTION = cn(CARD, "px-4 pb-2 pt-4 md:px-6 md:pb-3 md:pt-5");
 const TITLE = "text-base font-semibold text-ink";
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
-/** What the figures leave out. Stripe's fees are in them. */
-const NOT_RECORDED_COSTS = "Profit is before rent, salaries and other costs not recorded here.";
-
 type Open = (filter: Partial<ReportFilter>) => void;
 
 export function Summary({
@@ -49,7 +46,6 @@ export function Summary({
           <Headline label="Expenses" sgd={overview.expenses_sgd} />
           <Headline label="Profit" sgd={overview.profit_sgd} />
         </dl>
-        <p className="mt-2.5 text-xs text-muted">{NOT_RECORDED_COSTS}</p>
       </div>
       <div className="grid grid-cols-1 items-start gap-5 @[760px]:grid-cols-2">
         <Revenue overview={overview} onOpen={onOpen} />
@@ -58,9 +54,8 @@ export function Summary({
           <section className={SECTION} aria-label="Profit">
             <h2 className={TITLE}>Profit</h2>
             <Line label="Revenue" sgd={overview.revenue_sgd} />
-            <Line label="Less expenses" sgd={0 - overview.expenses_sgd} />
+            <Line label="Expenses" sgd={0 - overview.expenses_sgd} />
             <Total label="Profit" sgd={overview.profit_sgd} />
-            <p className="pb-2 text-xs text-muted">{NOT_RECORDED_COSTS}</p>
           </section>
           <NotCounted attention={attention} onRetry={onRetryAttention} />
         </div>
