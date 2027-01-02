@@ -10,8 +10,8 @@ export interface WorkshopAttendee {
   ticket: string | null;
   payment: "paid" | "free" | "unpaid" | "refunded";
   has_place: boolean;
-  /** Missing from a backend older than this page. */
-  purchased_at?: string;
+  /** Null where an import found no sale; missing from a backend older than this page. */
+  purchased_at?: string | null;
 }
 
 export interface WorkshopAttendees {

@@ -45,4 +45,5 @@ test("WSP-53 the purchase date is the day it was at the studio, and a dash when 
   assert.strictEqual(purchasedOn("Asia/Singapore", late), "10 May 2026");
   assert.strictEqual(purchasedOn("Europe/London", late), "9 May 2026");
   assert.strictEqual(purchasedOn("Asia/Singapore", person({ purchased_at: undefined })), "–");
+  assert.strictEqual(purchasedOn("Asia/Singapore", person({ purchased_at: null })), "–");
 });

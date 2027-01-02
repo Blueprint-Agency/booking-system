@@ -15,6 +15,7 @@ import { workshopDays, workshops, workshopTiers } from '../../db/schema/schedule
 import { publicObjectUrl } from '../../lib/r2'
 import { ForbiddenError, NotFoundError } from '../../shared/errors'
 import { toCents } from '../../shared/money'
+import { isImported } from '../bookings/status-history'
 import { readRoster } from '../schedule/roster'
 
 export type AttendeePayment = 'paid' | 'free' | 'unpaid' | 'refunded'
@@ -25,8 +26,8 @@ export interface WorkshopAttendee {
   payment: AttendeePayment
   /** Holds a place now. An unpaid sale holds none until it is paid; a refunded or cancelled one no longer does. */
   hasPlace: boolean
-  /** When the place was booked; for an unpaid sale, when it was made. */
-  purchasedAt: Date
+  /** When the place was booked; for an unpaid sale, when it was made. Null where an import found no sale to date it by. */
+  purchasedAt: Date | null
 }
 
 export interface WorkshopAttendees {
@@ -47,20 +48,42 @@ function inOrder(rows: WorkshopAttendee[]): WorkshopAttendee[] {
     (a, b) =>
       rank(a) - rank(b) ||
       a.client.name.localeCompare(b.client.name) ||
-      b.purchasedAt.getTime() - a.purchasedAt.getTime(),
+      (b.purchasedAt?.getTime() ?? 0) - (a.purchasedAt?.getTime() ?? 0),
   )
   const seen = new Set<string>()
   return sorted.filter(a => !seen.has(a.client.id) && seen.add(a.client.id))
 }
 
+/**
+ * Whether a place's date is the import's stand-in for a sale it did not find:
+ * the workshop's own start for a past one (`isImported`), the download's moment,
+ * which the workshop is stamped with too, for one to come. A place bought here
+ * has a Purchase, and its date is its own whatever it falls on.
+ */
+function dateStandsIn(
+  p: { purchaseId: string | null; bookedAt: Date; cancelledAt: Date | null },
+  workshop: { createdAt: Date; startsAt: Date | undefined },
+): boolean {
+  if (p.purchaseId !== null) return false
+  if (p.bookedAt.getTime() === workshop.createdAt.getTime()) return true
+  return workshop.startsAt !== undefined && isImported({ ...p, startsAt: workshop.startsAt })
+}
+
 export async function getWorkshopAttendees(tenantId: string, workshopId: string): Promise<WorkshopAttendees> {
-  const [workshop] = await db
-    .select({ id: workshops.id, name: workshops.name, lifecycle: workshops.lifecycle, location: locations.name })
+  const [found] = await db
+    .select({
+      id: workshops.id,
+      name: workshops.name,
+      lifecycle: workshops.lifecycle,
+      location: locations.name,
+      createdAt: workshops.createdAt,
+    })
     .from(workshops)
     .leftJoin(locations, eq(locations.id, workshops.locationId))
     .where(and(eq(workshops.tenantId, tenantId), eq(workshops.id, workshopId)))
     .limit(1)
-  if (!workshop) throw new NotFoundError('workshop_not_found')
+  if (!found) throw new NotFoundError('workshop_not_found')
+  const { createdAt, ...workshop } = found
 
   const days = await db
     .select({ startsAt: workshopDays.startsAt, endsAt: workshopDays.endsAt, room: rooms.name })
@@ -77,7 +100,9 @@ export async function getWorkshopAttendees(tenantId: string, workshopId: string)
       refundOutcome: bookings.refundOutcome,
       paidSgd: bookings.amountPaidSgd,
       saleStatus: purchases.status,
-      purchasedAt: bookings.bookedAt,
+      purchaseId: bookings.purchaseId,
+      bookedAt: bookings.bookedAt,
+      cancelledAt: bookings.cancelledAt,
     })
     .from(bookings)
     .innerJoin(clients, and(eq(clients.tenantId, bookings.tenantId), eq(clients.id, bookings.clientId)))
@@ -125,7 +150,7 @@ export async function getWorkshopAttendees(tenantId: string, workshopId: string)
               ? ('free' as const)
               : ('paid' as const),
         hasPlace: p.state !== 'cancelled',
-        purchasedAt: p.purchasedAt,
+        purchasedAt: dateStandsIn(p, { createdAt, startsAt: days[0]?.startsAt }) ? null : p.bookedAt,
       })),
       ...unpaid.map(u => ({ ...u, payment: 'unpaid' as const, hasPlace: false })),
     ]),
@@ -159,6 +184,6 @@ export const workshopAttendeesJson = (w: WorkshopAttendees) => ({
     ticket: a.ticket,
     payment: a.payment,
     has_place: a.hasPlace,
-    purchased_at: a.purchasedAt.toISOString(),
+    purchased_at: a.purchasedAt?.toISOString() ?? null,
   })),
 })

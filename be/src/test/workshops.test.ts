@@ -2669,6 +2669,19 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
     await sale(dan!, 'open', '50.00', 1, may(13))
     const waiting = await sale(eve!, 'open', '0.00', 0, may(14))
     await sale(fay!, 'open', '0.00')
+    // Gus and Hal came from an import that found no sale: dated at the workshop's start, and at the download.
+    // Ida's sale here happened to land on the very start, so that is when she bought.
+    const [gus, hal, ida] = await Promise.all(['Gus', 'Hal', 'Ida'].map(n => member(one, `${n} coming`)))
+    const [held] = await harness.db
+      .select({ createdAt: schema.workshops.createdAt, startsAt: schema.workshopDays.startsAt })
+      .from(schema.workshops)
+      .innerJoin(schema.workshopDays, eq(schema.workshopDays.workshopId, schema.workshops.id))
+      .where(eq(schema.workshops.id, w.id))
+    const download = new Date(held!.createdAt.getTime())
+    await harness.db.update(schema.workshops).set({ createdAt: download }).where(eq(schema.workshops.id, w.id))
+    await place(gus!, null, { bookedAt: held!.startsAt })
+    await place(hal!, null, { bookedAt: download })
+    await place(ida!, await sale(ida!, 'paid', '120.00'), { bookedAt: held!.startsAt })
     await harness.db
       .insert(schema.paynowPayments)
       .values({ tenantId: one.id, purchaseId: waiting, amountSgd: '120.00', status: 'submitted', submittedAt: new Date() })
@@ -2680,12 +2693,15 @@ describe('workshops over HTTP', { skip: integrationTestsEnabled ? false : SKIP_R
       const expected = [
         ['Ana coming', 'Full pass', 'paid', true, may(9).toISOString()],
         ['Ben coming', 'Single', 'free', true, may(10).toISOString()],
+        ['Gus coming', 'Full pass', 'paid', true, null],
+        ['Hal coming', 'Full pass', 'paid', true, null],
+        ['Ida coming', 'Full pass', 'paid', true, held!.startsAt.toISOString()],
         ['Dan coming', 'Single', 'unpaid', false, may(13).toISOString()],
         ['Eve coming', 'Full pass', 'unpaid', false, may(14).toISOString()],
         ['Cat coming', 'Full pass', 'refunded', false, may(12).toISOString()],
       ]
       assert.deepEqual(lines(asAdmin.body), expected)
-      assert.equal(asAdmin.body.attending, 2)
+      assert.equal(asAdmin.body.attending, 5)
 
       for (const who of [teacherAtOne, helper]) {
         const mine = await call(`/api/v1/portal/instructor/sessions/workshop/${w.id}/roster`, who.headers)

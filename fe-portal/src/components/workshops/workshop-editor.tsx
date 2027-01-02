@@ -310,9 +310,8 @@ export function WorkshopEditor({
     promotions,
   };
   const [opened] = useState(entered);
-  const unsaved = useUnsavedChanges(
-    !sameValue(entered, { ...opened, locationId: opened.locationId || defaultLocationId }),
-  );
+  const edited = !sameValue(entered, { ...opened, locationId: opened.locationId || defaultLocationId });
+  const unsaved = useUnsavedChanges(edited);
 
   const isEdit = !!initial;
 
@@ -500,7 +499,9 @@ export function WorkshopEditor({
 
   const header = (
     <PageHeader
-      title={initial ? "Edit workshop" : "Add workshop"}
+      // As saved, so it stays put while the name is being typed.
+      title={initial?.name ?? "Add workshop"}
+      facts={isEdit && "Edit workshop"}
       back={back}
       overTabs={isEdit}
       tag={initial?.lifecycle === "cancelled" && <StatusTag status="cancelled" />}
@@ -694,16 +695,16 @@ export function WorkshopEditor({
   return (
     <div>
       {header}
-      {isEdit ? (
+      {initial ? (
         <>
           <UnderlineTabs
             id="workshop"
-            label="Workshop"
+            label={initial.name}
             value={tab}
             onChange={openTab}
             onPage
             tabs={[
-              { value: "details", label: "Details" },
+              { value: "details", label: edited && !done ? "Details, not saved" : "Details" },
               { value: "attendees", label: "Attendees", count: attendees.data?.attending },
             ]}
           />
