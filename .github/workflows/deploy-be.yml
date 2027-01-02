@@ -930,24 +930,27 @@ jobs:
 
             docker pull "blueprintagency/booking-be:$NEW_TAG"
 
-            # ── Snapshot the database this deploy is about to migrate, so a bad
-            # schema change is reversible. The host's `backup` container (infra
-            # repo, vps/bpvps2/stacks/backup) dumps the instance and uploads it to
-            # R2 — seconds at today's size — and the snapshot is kept at least 7
-            # days. Both branches: `booking-staging` holds the real member data.
+            # ── Production only: snapshot the database this deploy is about to
+            # migrate, so a bad schema change is reversible. The host's `backup`
+            # container (infra repo, vps/bpvps2/stacks/backup) dumps the instance
+            # and uploads it to R2 — seconds at today's size. Staging is not backed
+            # up, by decision: a migration that breaks its data is not undone, the
+            # data is imported again.
             #
             # backup.sh exits 3 for a one-target run that succeeded ("green, others
             # left out"); 0 is fine too. Anything else stops the deploy HERE,
             # before a migration runs without a way back. Exit 2 includes "the
             # nightly run holds the lock" (03:30 KL, seconds): re-run the deploy.
             # Undo a migration with restore-live.sh — infra docs/backup-restore.md.
-            echo "Snapshotting booking-${{ env.ENV_NAME }} before migrations ..."
-            snap_rc=0
-            docker exec backup /app/bin/backup.sh "booking-${{ env.ENV_NAME }}" || snap_rc=$?
-            if [ "$snap_rc" != 0 ] && [ "$snap_rc" != 3 ]; then
-              echo "Pre-migration snapshot FAILED (backup.sh exit $snap_rc) — not migrating."
-              docker logs --tail 30 backup 2>&1 || true
-              exit 1
+            if [ "${{ env.ENV_NAME }}" = prod ]; then
+              echo "Snapshotting booking-prod before migrations ..."
+              snap_rc=0
+              docker exec backup /app/bin/backup.sh booking-prod || snap_rc=$?
+              if [ "$snap_rc" != 0 ] && [ "$snap_rc" != 3 ]; then
+                echo "Pre-migration snapshot FAILED (backup.sh exit $snap_rc) — not migrating."
+                docker logs --tail 30 backup 2>&1 || true
+                exit 1
+              fi
             fi
 
             # ── Production, when this deploy migrates: rehearse it on the snapshot
