@@ -35,6 +35,7 @@ BE layout: routes split by audience (`routes/portal/{admin,instructor}/`, `route
 - Schema changes go through PR review by both backend devs (single `drizzle.config.ts`, single migration history).
 - Do not commit `.env` files or secrets. Adding/renaming a BE env var means updating `.github/workflows/deploy-be.yml`, `be/.env.example`, and `be/src/env.ts` together (see `docs/md/deployment.md`); a new `NEXT_PUBLIC_*` also has to be set in the Vercel dashboard.
 - Docs go in `docs/md/` (markdown) or `docs/html/` (static). `docs/archive/` holds research notes and specs that have shipped or been superseded: history, not the current rules, so read the code or `docs/md/` over it. Two exceptions: the **domain glossary** for a context lives at `<context>/CONTEXT.md` (indexed by root `CONTEXT-MAP.md`), and **ADRs** live at `<context>/docs/adr/NNNN-slug.md` (root `docs/adr/` if the decision spans all three apps).
+- **Production releases**: turn maintenance mode on only when the `main` run's `deploy` job starts, never while its tests run, and off once the new version is live and checked. A release that leaves `be/` alone needs none (`docs/md/deployment.md` § Maintenance mode around a deploy).
 - **Commit messages**: no `Co-Authored-By: Claude …` trailers, no `🤖 Generated with Claude Code` lines.
 
 ## Testing
