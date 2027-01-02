@@ -1,10 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseFinancePeriod, parseFinanceTab } from "./finance";
-import { financeSearch, locationOptions, narrowTo, NEEDS_AMOUNT, NO_FILTER, paidOptions, parseReportFilter, staffOptions, toLedger, unlisted, unsetCount, WHAT_OPTIONS, whatOf } from "./finance-report";
+import { figuresRead, financeSearch, locationOptions, narrowTo, NEEDS_AMOUNT, NO_FILTER, paidOptions, parseReportFilter, staffOptions, toLedger, unlisted, unsetCount, WHAT_OPTIONS, whatOf, type Showing } from "./finance-report";
 
 const MONTH = { from: "2026-12-01", to: "2026-12-31" };
 const ANYA = "0a08f14d-d856-488a-9fed-cc4358b70401";
+
+test("FIN-169 the period's figures are read once for each time the report's list is, and anew only for another period", () => {
+  const on: Showing = { of: MONTH, tab: "report", filter: NO_FILTER, added: 0 };
+  const paid = { ...NO_FILTER, show: "pay" };
+  assert.equal(figuresRead(null, on), "anew");
+  assert.equal(figuresRead(on, { ...on, of: { ...MONTH } }), "anew", "another period");
+  assert.equal(figuresRead(on, { ...on, of: { ...MONTH }, filter: paid, added: 1 }), "anew", "and once, with all else changed");
+  assert.equal(figuresRead(on, { ...on }), null, "an order or a page");
+  assert.equal(figuresRead(on, { ...on, filter: paid }), "behind");
+  assert.equal(figuresRead({ ...on, filter: paid }, on), "behind", "cleared");
+  assert.equal(figuresRead(on, { ...on, added: 1 }), "behind");
+  assert.equal(figuresRead(on, { ...on, filter: paid, added: 1 }), "behind", "an entry added, and its instructor's pay shown");
+  assert.equal(figuresRead({ ...on, tab: "summary" }, on), "behind", "back on the report");
+  assert.equal(figuresRead(on, { ...on, tab: "summary", filter: paid }), null, "no list is read on the summary");
+});
 
 test("FIN-92 an address is read back as it was written: the tab, the period and every filter but the search", () => {
   const filters = [

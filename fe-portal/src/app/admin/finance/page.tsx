@@ -21,8 +21,8 @@ import {
   type FinanceTab,
   type LedgerSort,
 } from "@/lib/finance";
-import { financeSearch, NEEDS_AMOUNT, NO_FILTER, parseReportFilter, toLedger, type ReportFilter } from "@/lib/finance-report";
-import { manualEntryAdded } from "@/lib/finance-view";
+import { figuresRead, financeSearch, NEEDS_AMOUNT, NO_FILTER, parseReportFilter, toLedger, type ReportFilter, type Showing } from "@/lib/finance-report";
+import { figuresMoved, manualEntryAdded } from "@/lib/finance-view";
 import { localDay } from "@/lib/local-day";
 import { getPortalToken } from "@/lib/portal-auth";
 import { useEntities } from "@/lib/use-entities";
@@ -102,43 +102,68 @@ function FinanceScreen() {
   }, [searchParams, readAddress]);
 
   // Only the newest read may land: a slow answer for the period just left must
-  // not be drawn under the one now shown.
-  const [overview, setOverview] = useState<FinanceOverview | null>(null);
-  const [overviewFailed, setOverviewFailed] = useState(false);
+  // not be drawn under the one now shown. Null while there is none, and its
+  // figures null when they could not be read.
+  const period = `${JSON.stringify(range)}|${entity}`;
+  const [read, setRead] = useState<{ period: string; figures: FinanceOverview | null } | null>(null);
+  const overview = read?.period === period ? read.figures : null;
+  const overviewFailed = read?.period === period && read.figures === null;
   const latest = useRef(0);
+  /** The figures on screen, for the next answer to be told apart from. */
+  const shown = useRef<FinanceOverview | null>(null);
+  /** Pay was changed here, and the figures it moved are still to come. */
+  const moved = useRef(false);
+  const [said, setSaid] = useState("");
   const loadOverview = useCallback(
-    async (quiet = false) => {
+    async (behind = false) => {
       if (!api) return;
       const seq = ++latest.current;
-      if (!quiet) setOverview(null);
-      setOverviewFailed(false);
+      if (!behind) {
+        shown.current = null;
+        moved.current = false;
+      }
+      setRead((was) => (behind && was?.figures ? was : null));
       try {
-        const answer = await fetchFinanceOverview(api, timezone, range, entity);
-        if (seq === latest.current) setOverview(answer);
+        const figures = await fetchFinanceOverview(api, timezone, range, entity);
+        if (seq !== latest.current) return;
+        setSaid(moved.current ? figuresMoved(shown.current, figures) : "");
+        moved.current = false;
+        shown.current = figures;
+        setRead({ period, figures });
       } catch (err) {
         if (seq !== latest.current || answeredElsewhere(err)) return;
         // Figures from before a change just made are not left standing as if after it.
-        setOverview(null);
-        setOverviewFailed(true);
+        shown.current = null;
+        moved.current = false;
+        setRead({ period, figures: null });
       }
     },
-    [api, timezone, range, entity],
+    [api, timezone, range, entity, period],
   );
+  const [reportReload, setReportReload] = useState(0);
+  const showing = useRef<Showing | null>(null);
   useEffect(() => {
-    void loadOverview();
-  }, [loadOverview]);
+    const now = { of: loadOverview, tab, filter, added: reportReload };
+    const how = figuresRead(showing.current, now);
+    showing.current = now;
+    if (how) void loadOverview(how === "behind");
+  }, [loadOverview, tab, filter, reportReload]);
   // A save may answer after the period moved on: it refreshes the one now shown.
   const refresh = useRef(loadOverview);
   useEffect(() => {
     refresh.current = loadOverview;
   }, [loadOverview]);
   const refreshFigures = useCallback(() => void refresh.current(true), []);
+  const payChanged = useCallback(() => {
+    moved.current = true;
+    setSaid("");
+    refreshFigures();
+  }, [refreshFigures]);
 
   const { read: attention, retry: retryAttention } = useRead("finance-attention", fetchFinanceAttention, {
     scope: "finance-attention",
   });
 
-  const [reportReload, setReportReload] = useState(0);
   const [focusFirst, setFocusFirst] = useState(false);
   const focused = useCallback(() => setFocusFirst(false), []);
   // Report stays mounted once opened, so what is typed there outlives a look at Summary.
@@ -162,9 +187,11 @@ function FinanceScreen() {
   function added({ instructorId, day }: { instructorId: string; day: string }) {
     setAdding(false);
     toast.success(manualEntryAdded(day, range, localDay(timezone)));
-    refreshFigures();
+    moved.current = true;
+    setSaid("");
     // Shown where it is, when it is in the period on screen.
     if (!range || (day >= range.from && day <= range.to)) setFilter({ ...NO_FILTER, show: "pay", by: instructorId });
+    // The list and the figures are both read again for it.
     setReportReload((n) => n + 1);
   }
 
@@ -224,6 +251,10 @@ function FinanceScreen() {
         <LoadFailure what="the entities" variant="inline" detail="Showing all of them." onRetry={reloadEntities} className="mb-4" />
       )}
 
+      <p role="status" className="sr-only">
+        {said}
+      </p>
+
       <div {...tabPanelProps("finance", "report")} hidden={tab !== "report"}>
         {reportOpened && (
           <Report
@@ -241,7 +272,8 @@ function FinanceScreen() {
             onFocused={focused}
             reloadKey={reportReload}
             nameOf={(id) => overview?.by_instructor.find((i) => i.instructor_id === id)?.instructor_name}
-            onChanged={refreshFigures}
+            onChanged={payChanged}
+            onReread={refreshFigures}
             onReady={setReportReady}
           />
         )}

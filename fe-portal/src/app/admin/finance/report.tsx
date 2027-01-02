@@ -136,6 +136,7 @@ export function Report({
   reloadKey,
   nameOf,
   onChanged,
+  onReread,
   onReady,
 }: {
   /** Whether this tab is the one shown. It stays mounted, so what is typed outlives a look at another, and reads only while it is. */
@@ -159,6 +160,8 @@ export function Report({
   nameOf: (staffId: string) => string | undefined;
   /** An amount was stored or an entry deleted, so the summary's figures have moved. */
   onChanged: () => void;
+  /** Try again is reading the list, and the figures are not to be older than it. */
+  onReread: () => void;
   /** Whether the list answers the filter, and has rows: what Export would give. */
   onReady: (ready: boolean) => void;
 }) {
@@ -331,8 +334,19 @@ export function Report({
     }
     // One changed a moment ago is kept on the list, but not once it is gone.
     justSet.current = new Set([...justSet.current].filter((key) => key !== rowKey(row)));
-    await reload.current();
     onChanged();
+    await reload.current();
+  }
+
+  function again() {
+    onReread();
+    return load();
+  }
+  const card = useRef<HTMLDivElement>(null);
+  function figuresAgain() {
+    // The button goes as the reading starts: the card it stood in keeps the focus.
+    card.current?.focus({ preventScroll: true });
+    onRetryOverview();
   }
 
   const onlyUnset = filter.show === NEEDS_AMOUNT;
@@ -356,13 +370,21 @@ export function Report({
   return (
     <div className="space-y-3">
       <div className="mb-part space-y-3 md:mb-6">
-        {overviewFailed ? (
-          <div className={CARD}>
-            <LoadFailure what="the period's figures" onRetry={onRetryOverview} />
-          </div>
-        ) : (
-          <PeriodFigures overview={overview} />
-        )}
+        <div
+          ref={card}
+          role="group"
+          aria-label="The period's figures"
+          tabIndex={-1}
+          className="rounded-xl outline-none focus-visible:rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {overviewFailed ? (
+            <div className={CARD}>
+              <LoadFailure what="the period's figures" onRetry={figuresAgain} />
+            </div>
+          ) : (
+            <PeriodFigures overview={overview} />
+          )}
+        </div>
         {((toSet ?? 0) > 0 || onlyUnset) && (
           <NotIncluded words={toSet ? `${needsAmount(toSet)}. Not in the totals yet.` : toSet === 0 ? "Every session has an amount." : "Only sessions that need an amount."}>
             <button
@@ -418,10 +440,10 @@ export function Report({
       {locations.status === "failed" && (
         <LoadFailure what="the locations" variant="inline" detail="The Location filter is incomplete." onRetry={retryLocations} />
       )}
-      {stale && <LoadFailure what="the latest amounts" variant="inline" onRetry={() => load()} />}
+      {stale && <LoadFailure what="the latest amounts" variant="inline" onRetry={again} />}
 
       <div>
-        <ListCount onClear={narrowed ? () => narrow(NO_FILTER) : undefined}>
+        <ListCount busy={data !== null && !error && !current} onClear={narrowed ? () => narrow(NO_FILTER) : undefined}>
           {data && !error && <Listed data={data} count={count} narrowed={loaded!.narrowed} />}
         </ListCount>
         {pastMonth && <p className="text-xs text-muted">{pastMonth}</p>}
@@ -430,7 +452,7 @@ export function Report({
       {/* A list that failed to load is never drawn as "Nothing in this period". */}
       {error ? (
         <TableCard>
-          <LoadFailure what="the report" detail={error.detail} onRetry={() => load()} />
+          <LoadFailure what="the report" detail={error.detail} onRetry={again} />
         </TableCard>
       ) : !data ? (
         <div className="flex justify-center py-16 text-muted">
@@ -525,7 +547,8 @@ export { NEWEST };
 /**
  * The whole period's figures, the summary's own by the same names: a list down to
  * the table's first width, a row of four from it. Before they are read each has
- * its place, empty, so nothing under them moves when they land.
+ * its place, empty, so the card is as tall then as after. What they leave out is
+ * said under it once they are read, and does move the list down.
  */
 function PeriodFigures({ overview }: { overview: FinanceOverview | null }) {
   const figures: [label: string, sgd: number | undefined][] = [
