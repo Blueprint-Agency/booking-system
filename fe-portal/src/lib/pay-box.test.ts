@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { broughtBack, commit, conflicted, failed, leftTyping, parseAmount, payPrefix, RESTING, saved, seenBy, shownAmount, typeInto, unsaved } from "./pay-box";
+import { asStored, broughtBack, commit, conflicted, failed, leftTyping, parseAmount, payPrefix, RESTING, saved, seenBy, shownAmount, typeInto, undo, undone, unsaved } from "./pay-box";
 
 test("PAYR-28 malformed pay is refused in place and never read as an amount or as cleared", () => {
   for (const text of ["8-0", "1e", "1e3", "80.", "80.555", "1,2", "12,34", "--5", "eighty", "80 90", "S$", "NaN", "Infinity"]) {
@@ -57,7 +57,64 @@ test("PAYR-29 a save that did not land keeps the typing, says so, and is tried a
     assert.ok(unsaved(box));
     assert.equal(shownAmount(box, 40), "60");
     assert.equal(commit(box, 40).save, undefined, "focus passing through it is not asking");
-    assert.deepEqual(commit(box, 40, { again: true }).save, { amount: 60 });
+    assert.deepEqual(commit(box, 40, { button: true }).save, { amount: 60 });
+  }
+  assert.deepEqual(commit(failed("60", "Network error"), 40, { again: true }).save, { amount: 60 }, "Enter asks again");
+});
+
+test("PAYR-40 Enter passes a conflict by: Save mine settles it, or editing the amount", () => {
+  const box = conflicted("60", 70);
+  assert.deepEqual(commit(box, 70, { again: true }), { box });
+  const mine = commit(box, 70, { button: true });
+  assert.deepEqual([mine.save, seenBy(mine.box, 70)], [{ amount: 60 }, 70]);
+  const edited = commit(typeInto("65", seenBy(box, 70)), 70, { again: true });
+  assert.deepEqual([edited.save, seenBy(edited.box, 70)], [{ amount: 65 }, 70]);
+});
+
+test("PAYR-41 Undo puts back the amount before in place of the one that was saved, and not of anybody else's", () => {
+  const box = saved(40, 45);
+  for (const stored of [45, 70]) {
+    const { box: undoing, save } = undo(box, stored);
+    assert.deepEqual([save, undoing.text, undoing.status], [{ amount: 40 }, "40.00", "saving"]);
+    assert.equal(seenBy(undoing, stored), 45);
+  }
+  const cleared = undo(saved(40, null), 70);
+  assert.deepEqual([cleared.save, seenBy(cleared.box, 70)], [{ amount: 40 }, null]);
+  assert.deepEqual(undo(saved(null, 45), 45).save, { amount: null });
+});
+
+test("PAYR-41 a box says Saved only while its own amount is the one stored", () => {
+  const box = saved(40, 45);
+  assert.equal(asStored(box, 45), box);
+  assert.equal(asStored(box, 70), RESTING);
+  assert.equal(asStored(box, null), RESTING);
+  for (const other of [RESTING, typeInto("60", 45), conflicted("60", 70), failed("60", "Network error", 45), undone]) {
+    assert.equal(asStored(other, 70), other);
+  }
+});
+
+test("PAYR-40 a conflict is over once the other admin has stored the very amount typed", () => {
+  const box = conflicted("60", 70);
+  assert.equal(asStored(box, 60), RESTING);
+  assert.equal(asStored({ ...conflicted("S$1,200", 70), kept: true }, 1200), RESTING);
+  assert.equal(asStored(conflicted("", 70), null), RESTING, "cleared by both");
+  assert.equal(asStored(box, 80), box);
+  const slip = conflicted("6o", 70);
+  assert.equal(asStored(slip, null), slip, "what is no amount is nobody's");
+  assert.equal(asStored(conflicted("-20", 70), -20, { manual: true }), RESTING);
+});
+
+test("PAYR-41 a box says Change undone only while the amount it put back is the one stored", () => {
+  const box = { ...undone, after: 40 };
+  assert.equal(asStored(box, 40), box);
+  assert.equal(asStored(box, 70), RESTING);
+  assert.equal(asStored({ ...undone, after: null }, 70), RESTING);
+});
+
+test("PAYR-41 Undo pressed again before the box is drawn anew does nothing", () => {
+  const { box: undoing } = undo(saved(40, 45), 45);
+  for (const box of [undoing, RESTING, typeInto("60", 45), conflicted("60", 70), failed("60", "Network error", 45), undone]) {
+    assert.deepEqual(undo(box, 45), { box }, box.status);
   }
 });
 
@@ -68,7 +125,7 @@ test("PAYR-38 a box taken away with its row keeps what was typed and not stored,
   assert.equal(leftTyping(typeInto("8o"), 40)?.status, "invalid");
   assert.equal(leftTyping(typeInto(""), 40)?.text, "", "cleared is typed too");
   // Nothing is lost of these, or it was said already.
-  for (const box of [RESTING, typeInto("40"), { text: "60", status: "saving" as const }, failed("60", "Network error"), conflicted("60"), saved(40)]) {
+  for (const box of [RESTING, typeInto("40"), { text: "60", status: "saving" as const }, failed("60", "Network error"), conflicted("60"), saved(40, 45)]) {
     assert.equal(leftTyping(box, 40), null, box.status);
   }
 });
@@ -118,10 +175,10 @@ test("FIN-143 pay reads as money going out, and a deduction never as more of it"
 });
 
 test("PAYR-29 a saved box shows what is stored and knows the amount it replaced", () => {
-  const box = saved(40);
+  const box = saved(40, 60);
   assert.equal(shownAmount(box, 60), "60.00");
   assert.equal(shownAmount(box, 60.5), "60.50");
   assert.equal(box.before, 40);
-  assert.equal(shownAmount(saved(null), null), "");
+  assert.equal(shownAmount(saved(null, null), null), "");
   assert.equal(unsaved(box), false);
 });

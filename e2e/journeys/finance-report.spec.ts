@@ -270,6 +270,68 @@ test('PAYR-39 Try again on kept pay does not write over a change made since the 
   await expect(longBox(page, 3)).toHaveValue('70.00')
 })
 
+test('PAYR-40 Enter passes a refused save by, and only Save mine writes over the other amount', async ({ page }) => {
+  const ledger = await longReport(page)
+  await openReport(page)
+  await expect(longBox(page, 3)).toBeVisible()
+  ledger.pay[2] = 70
+  await longBox(page, 3).fill('60')
+  await longBox(page, 3).press('Enter')
+  const row = page.getByRole('row').filter({ has: longBox(page, 3) })
+  await expect(row).toContainText(/Someone else changed this to .*70\.00/)
+  await enterPast(page)
+  expect(ledger.pay[2]).toBe(70)
+  await expect(longBox(page, 3)).toHaveValue('60')
+  await row.getByRole('button', { name: 'Save mine' }).click()
+  await expect(row).toContainText(/Saved, was .*70\.00/)
+  expect(ledger.pay[2]).toBe(60)
+})
+
+test('PAYR-41 Undo takes back the admin’s own save, and never an amount somebody else has stored since', async ({ page }) => {
+  const ledger = await longReport(page)
+  await openReport(page)
+  const row = (n: number) => page.getByRole('row').filter({ has: longBox(page, n) })
+  const set = async (n: number, amount: string) => {
+    await longBox(page, n).fill(amount)
+    await longBox(page, n).press('Enter')
+    await expect(row(n)).toContainText('Saved, was')
+  }
+  const undo = (n: number) => row(n).getByRole('button', { name: 'Undo' })
+
+  await set(3, '45')
+  await undo(3).click()
+  await expect(row(3)).toContainText('Change undone.')
+  expect(ledger.pay[2]).toBe(50)
+
+  // Changed since, and the list does not know: Undo is refused.
+  await set(3, '45')
+  ledger.pay[2] = 70
+  await undo(3).click()
+  await expect(row(3)).toContainText(/Someone else changed this to .*70\.00/)
+  expect(ledger.pay[2]).toBe(70)
+
+  // Changed since, and another save has read the list again: there is none to press.
+  await set(5, '45')
+  ledger.pay[4] = 80
+  await set(6, '45')
+  await expect(longBox(page, 5)).toHaveValue('80.00')
+  await expect(row(5)).not.toContainText('Saved')
+  await expect(undo(5)).toHaveCount(0)
+  await expect(undo(6)).toBeVisible()
+
+  // The same of an Undo, and of a conflict the other admin ends by storing the same amount: the 50 that Undo asked for on row 3.
+  await undo(6).click()
+  await expect(row(6)).toContainText('Change undone.')
+  await expect(row(3)).toContainText('Someone else changed this')
+  ledger.pay[5] = 90
+  ledger.pay[2] = 50
+  await set(7, '45')
+  await expect(longBox(page, 6)).toHaveValue('90.00')
+  await expect(row(6)).not.toContainText('Change undone.')
+  await expect(longBox(page, 3)).toHaveValue('50.00')
+  await expect(row(3)).not.toContainText('Not saved.')
+})
+
 test('FIN-166 when the rest of the rows cannot be read the page stays, a save does not turn it, and Try again goes on to the page asked for', async ({ page }) => {
   const ledger = await longReport(page)
   await openReport(page)
