@@ -150,6 +150,13 @@ export interface FinanceRow {
   refund_of?: string | null;
   /** The member who paid, or the instructor being paid. */
   user_name: string | null;
+  /**
+   * The member's id, and on a workshop ticket the workshop's: the way to their
+   * pages. Null on money out, and for a member or workshop since deleted.
+   * Optional because the portal and the backend deploy apart: absent is no link.
+   */
+  client_id?: string | null;
+  workshop_id?: string | null;
   location_id: string | null;
   location_name: string | null;
   unattributed: boolean;

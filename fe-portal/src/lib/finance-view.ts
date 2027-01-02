@@ -113,6 +113,22 @@ export function whatFor(row: FinanceRow): string | null {
   return [row.variant, row.refund_of].filter(Boolean).join(", ") || null;
 }
 
+/** The page of what a row is for: the session pay is for, or the workshop a ticket is. Null for the rest, which have none. */
+export function itemHref(row: FinanceRow): string | null {
+  if (row.pay_kind === "class" || row.pay_kind === "pt") return `/admin/schedule/${row.pay_kind}/${row.id}`;
+  const workshop = row.pay_kind === "workshop" ? row.id : row.workshop_id;
+  return workshop ? `/admin/schedule/workshop/${workshop}/edit` : null;
+}
+
+/** The customer's page. Null on pay, and for a customer since deleted. */
+export const customerHref = (row: FinanceRow): string | null => (row.client_id ? `/admin/customers/${row.client_id}` : null);
+
+/** The Staff page, open on whoever sold or taught it. Null for a self-purchase, and where nobody is named. */
+export function staffHref(row: FinanceRow): string | null {
+  const id = row.processed_by ? row.processed_by.staff_id : row.instructor_id;
+  return id ? `/admin/staff?staff=${id}` : null;
+}
+
 /** What the row did to the studio's money: a sale in, a refund or pay out. Null where pay is not set. */
 export function amountOf(row: FinanceRow): number | null {
   if (row.pay_kind !== null) return row.pay_sgd === null ? null : 0 - row.pay_sgd;

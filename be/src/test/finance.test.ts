@@ -43,6 +43,8 @@ type Line = {
   occurred_at: string
   variant: string | null
   user_name: string | null
+  client_id: string | null
+  workshop_id: string | null
   location_id: string | null
   location_name: string | null
   unattributed: boolean
@@ -750,12 +752,14 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(addOn.user_name, mia.name)
   })
 
-  test('FIN-13 a paid workshop ticket is a Workshop row with its money', async () => {
+  test('FIN-13, FIN-167 a paid workshop ticket is a Workshop row with its money, and says whose and for which workshop',async () => {
     const l = await ledger(adminAtOne, PERIOD)
     const row = one_(l, ids.ticket, 'workshop_ticket')
     assert.equal(row.type, 'workshop')
     assert.equal(row.variant, WORKSHOP_NAME)
     assert.equal(row.user_name, noor.name)
+    assert.equal(row.client_id, noor.clientId)
+    assert.equal(row.workshop_id, ids.workshop)
     assert.equal(row.list_price_sgd, 90)
     assert.equal(row.paid_sgd, 81)
     assert.equal(row.discount_sgd, 9)

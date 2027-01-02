@@ -229,6 +229,7 @@ const paymentsWithReturns = (tenantId: string) =>
       reversals: stripePayments.refundReversals,
       /** False for a payment that had all gone back before its sale settled. */
       ofTheSale: sql<boolean>`${or(ne(stripePayments.status, 'refunded'), refundOfRevenue(tenantId))}`,
+      clientId: clients.id,
       clientName: clients.name,
       purchaseId: stripePayments.purchaseId,
       clientPackageId: stripePayments.clientPackageId,
@@ -311,6 +312,7 @@ async function feesWithNoSale(tenantId: string, filter: FinanceFilter) {
       purchaseId: stripePayments.purchaseId,
       createdAt: stripePayments.createdAt,
       feeSgd: stripePayments.feeSgd,
+      clientId: clients.id,
       clientName: clients.name,
     })
     .from(stripePayments)
@@ -461,6 +463,7 @@ async function ticketsOfDeletedMembers(tenantId: string, filter: FinanceFilter) 
       createdAt: purchases.createdAt,
       totalSgd: purchases.totalSgd,
       lines: purchases.lines,
+      workshopId: workshops.id,
       workshopName: workshops.name,
       locationId: workshops.locationId,
       locationName: locations.name,
@@ -486,10 +489,12 @@ async function ticketsOfDeletedMembers(tenantId: string, filter: FinanceFilter) 
       listPriceSgd: r.ticket?.list_price_sgd ?? r.lines[0]?.listPriceSgd ?? r.totalSgd,
       amountPaidSgd: r.ticket?.amount_paid_sgd ?? r.totalSgd,
       gift: r.ticket?.gift ?? false,
+      workshopId: r.workshopId,
       workshopName: r.workshopName ?? r.lines[0]?.description ?? null,
       locationId: r.locationId,
       locationName: r.locationName,
       promoCode: r.promoCode,
+      clientId: null,
       clientName: null,
       purchaseId: r.id,
     }))
@@ -527,6 +532,7 @@ async function planSales(tenantId: string, filter: FinanceFilter) {
       locationId: planSoldAt,
       homeLocationId: clientPackages.locationId,
       promoCode: promoCodes.code,
+      clientId: clients.id,
       clientName: clients.name,
       classPackageName: classPackages.name,
       ptPackageName: ptPackages.name,
@@ -590,10 +596,12 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       bookedAt: bookings.bookedAt,
       listPriceSgd: bookings.listPriceSgd,
       amountPaidSgd: bookings.amountPaidSgd,
+      workshopId: workshops.id,
       workshopName: workshops.name,
       locationId: workshops.locationId,
       locationName: locations.name,
       promoCode: promoCodes.code,
+      clientId: clients.id,
       clientName: clients.name,
       purchaseId: bookings.purchaseId,
       gift: isGift,
@@ -634,6 +642,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       id: stripePayments.id,
       createdAt: stripePayments.createdAt,
       amountSgd: stripePayments.amountSgd,
+      clientId: clients.id,
       clientName: clients.name,
       paymentIntentId: stripePayments.paymentIntentId,
       purchaseId: stripePayments.purchaseId,
@@ -655,6 +664,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
     .select({
       id: purchases.id,
       createdAt: sql`coalesce(${purchases.settledAt}, ${purchases.createdAt})`.mapWith(purchases.createdAt),
+      clientId: clients.id,
       clientName: clients.name,
     })
     .from(purchases)
@@ -687,6 +697,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       createdAt: merchOrders.createdAt,
       title: merchOrders.title,
       amountSgd: merchOrders.amountSgd,
+      clientId: clients.id,
       clientName: clients.name,
       paymentIntentId: merchOrders.stripePaymentIntentId,
       staffSaleId: purchases.id,
@@ -712,6 +723,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       amountSgd: stripePayments.amountSgd,
       partRefunds: stripePayments.partRefunds,
       kind: stripePayments.kind,
+      clientId: clients.id,
       clientName: clients.name,
       purchaseId: stripePayments.purchaseId,
       clientPackageId: stripePayments.clientPackageId,
@@ -752,6 +764,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       id: purchases.id,
       refundedAt: purchases.refundedAt,
       totalSgd: purchases.totalSgd,
+      clientId: clients.id,
       clientName: clients.name,
     })
     .from(purchases)
@@ -929,6 +942,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       // package has been deleted: the type still says what it was.
       variant: r.classPackageName ?? r.ptPackageName,
       party: r.clientName,
+      partyId: r.clientId,
       ...at(r.locationId),
       listPriceSgd: r.listPriceSgd,
       paidSgd: r.amountPaidSgd,
@@ -992,6 +1006,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
         entityId,
         occurredAt: a.soldAt,
         party: r.clientName,
+        partyId: r.clientId,
         ...at(a.locationId),
         listPriceSgd: a.amountSgd,
         paidSgd: a.amountSgd,
@@ -1014,7 +1029,9 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       id: r.id,
       occurredAt: r.bookedAt,
       variant: r.workshopName,
+      workshopId: r.workshopId,
       party: r.clientName,
+      partyId: r.clientId,
       locationId: r.locationId,
       locationName: r.locationName,
       listPriceSgd: r.listPriceSgd,
@@ -1039,6 +1056,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       occurredAt: r.createdAt,
       variant: nameOf(r.purchaseId),
       party: r.clientName,
+      partyId: r.clientId,
       listPriceSgd: r.amountSgd,
       paidSgd: r.amountSgd,
       refunded: isRefunded(r.paymentIntentId),
@@ -1059,6 +1077,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       occurredAt: r.createdAt,
       variant: nameOf(r.id),
       party: r.clientName,
+      partyId: r.clientId,
       listPriceSgd: '0.00',
       paidSgd: '0.00',
       refunded: purchaseRefunded(r.id),
@@ -1077,6 +1096,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       // The title frozen on the order, not the catalogue's current one.
       variant: r.title,
       party: r.clientName,
+      partyId: r.clientId,
       listPriceSgd: r.listPriceSgd,
       paidSgd: r.amountSgd,
       // A gift taken back has no payment to read it off.
@@ -1106,6 +1126,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       occurredAt: r.refundedAt as Date,
       refundOf: nameOf(r.purchaseId),
       party: r.clientName,
+      partyId: r.clientId,
       paidSgd: `-${left}`,
       refunded: true,
       // Where the money went back: the payment it returned.
@@ -1129,6 +1150,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       variant: 'Part refund',
       refundOf: nameOf(r.purchaseId),
       party: r.clientName,
+      partyId: r.clientId,
       paidSgd: `-${r.amountSgd}`,
       refunded: true,
       methods: paidWith.forPayment(r.paymentId),
@@ -1149,6 +1171,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       variant: r.variant,
       refundOf: nameOf(r.purchaseId),
       party: r.clientName,
+      partyId: r.clientId,
       paidSgd: r.paidSgd,
       refunded: r.gone,
       methods: paidWith.forPayment(r.paymentId),
@@ -1167,6 +1190,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       occurredAt: r.createdAt,
       variant: nameOf(r.purchaseId),
       party: r.clientName,
+      partyId: r.clientId,
       stripeFee: feeOf({ through: 'stripe', method: null, in_app: true, feeSgd: r.feeSgd }),
     })
   }
@@ -1182,6 +1206,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter, detail: bool
       occurredAt: r.refundedAt as Date,
       refundOf: nameOf(r.id),
       party: r.clientName,
+      partyId: r.clientId,
       // The whole sale back. A refunded Purchase holds nothing, so its total is what went back.
       paidSgd: `-${r.totalSgd}`,
       refunded: true,

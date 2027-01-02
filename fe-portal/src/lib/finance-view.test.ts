@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FinanceRow } from "./finance";
-import { amountOf, cameBack, inPlace, manualEntryAdded, pageShown, paidLine, paidThroughText, paidWhere, paidWith, pastMonthNotice, rowKey, signedSgd, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
+import { amountOf, cameBack, customerHref, inPlace, itemHref, manualEntryAdded, pageShown, paidLine, paidThroughText, paidWhere, paidWith, pastMonthNotice, rowKey, signedSgd, staffHref, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
 
 const pay = (id: string, who: string, paySgd: number | null, more: Partial<FinanceRow> = {}): FinanceRow => ({
   kind: "instructor_pay",
@@ -30,6 +30,27 @@ const pay = (id: string, who: string, paySgd: number | null, more: Partial<Finan
   duration_minutes: 60,
   editable: true,
   ...more,
+});
+
+test("FIN-167 a row leads to what it is for, its customer and its staff, and nowhere for what has no page", () => {
+  const row = (more: Partial<FinanceRow>) => pay("s1", "Anya", 40, more);
+  const sale = (more: Partial<FinanceRow>) => row({ kind: "purchase", pay_kind: null, instructor_id: null, instructor_name: null, client_id: "c1", ...more });
+  assert.equal(itemHref(row({ pay_kind: "class" })), "/admin/schedule/class/s1");
+  assert.equal(itemHref(row({ pay_kind: "pt" })), "/admin/schedule/pt/s1");
+  assert.equal(itemHref(row({ pay_kind: "workshop" })), "/admin/schedule/workshop/s1/edit");
+  assert.equal(itemHref(row({ pay_kind: "manual" })), null);
+  assert.equal(itemHref(sale({ kind: "workshop_ticket", workshop_id: "w1" })), "/admin/schedule/workshop/w1/edit");
+  assert.equal(itemHref(sale({})), null);
+
+  assert.equal(customerHref(sale({})), "/admin/customers/c1");
+  assert.equal(customerHref(sale({ client_id: null })), null, "deleted since");
+  assert.equal(customerHref(row({})), null, "an instructor is no customer");
+
+  const soldBy = (by: "staff" | "customer" | "not_set", staff_id: string | null) => sale({ processed_by: { by, staff_id, name: "Jo", sale: { of: "purchase", id: "p1" } } });
+  assert.equal(staffHref(row({})), "/admin/staff?staff=i-Anya");
+  assert.equal(staffHref(soldBy("staff", "u1")), "/admin/staff?staff=u1");
+  assert.equal(staffHref(soldBy("customer", null)), null);
+  assert.equal(staffHref(soldBy("not_set", null)), null);
 });
 
 test("FIN-90 an amount typed in one row leaves every row where it was, and one just given an amount stays to be undone", () => {
