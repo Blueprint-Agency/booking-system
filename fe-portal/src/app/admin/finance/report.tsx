@@ -290,8 +290,8 @@ export function Report({
   const onlyUnset = filter.show === NEEDS_AMOUNT;
   const selects = [whatOf(filter), filter.paid, filter.by, filter.location].filter(Boolean).length;
   const narrowed = narrowedBy(filter) > 0;
+  // Narrowed by what is no choice of the dropdowns, a line of Summary or an older address: each reads it all the same.
   const other = unlisted(filter);
-  const showing = [other.what, other.paid].filter(Boolean).join("; ");
   const toSet = unsetCount(unset, filter, current ? data?.unpriced_count : undefined);
   const edited = new Set((data?.edited_pay ?? []).map((e) => `${e.pay_kind}:${e.id}:${e.instructor_id}`));
   const pastMonth = rows.some((r) => r.editable) ? pastMonthNotice(range, today) : null;
@@ -356,22 +356,6 @@ export function Report({
           options={locationOptions(locations.status === "loaded" ? locations.data : [])}
         />
       </FilterBar>
-      {/* Narrowed by what is no choice above: a line of Summary, or an older address. */}
-      {showing && (
-        <p className="flex flex-wrap items-center gap-x-3 text-sm text-ink">
-          <span className="min-w-0 break-words">
-            Showing: <span className="font-semibold">{showing}</span>
-          </span>
-          <button
-            type="button"
-            aria-label={`Clear ${showing}`}
-            onClick={() => narrow({ ...(other.what && { show: "", type: "" }), ...(other.paid && { paid: "" }) })}
-            className="min-h-9 rounded font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            Clear
-          </button>
-        </p>
-      )}
       {processors.status === "failed" && (
         <LoadFailure what="your staff" variant="inline" detail="The Staff filter is incomplete." onRetry={retryProcessors} />
       )}
