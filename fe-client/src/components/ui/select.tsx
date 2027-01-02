@@ -446,7 +446,9 @@ export function Select({
             onChange={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
             className={cn(
-              "fixed inset-auto z-[80] m-0 flex w-max max-w-[min(22rem,calc(100vw-2rem))] overflow-hidden p-0 text-left font-normal text-ink",
+              // `h-auto`: a popover's own height is fit-content, in which Safari
+              // squashes the list to nothing, leaving a line under the trigger.
+              "fixed inset-auto z-[80] m-0 flex h-auto w-max max-w-[min(22rem,calc(100vw-2rem))] overflow-hidden p-0 text-left font-normal text-ink",
               "rounded-xl border border-ink/5 bg-card shadow-modal animate-drop-in",
               // The search box stays beside the trigger, where it does not move as the list shortens.
               upward ? "flex-col-reverse origin-bottom" : "flex-col origin-top",
@@ -492,7 +494,7 @@ export function Select({
               role="listbox"
               aria-label={ariaLabel}
               aria-labelledby={ariaLabel ? undefined : baseId}
-              className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", shown.length > 0 && "p-1")}
+              className={cn("min-h-0 flex-auto overflow-y-auto overscroll-contain", shown.length > 0 && "p-1")}
             >
               {sections.map((s, n) =>
                 s.group === null ? (
