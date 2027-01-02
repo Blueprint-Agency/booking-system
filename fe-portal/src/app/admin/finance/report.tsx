@@ -598,7 +598,7 @@ function ReportRow({
             </button>
             {customer && <span className="min-w-0 font-semibold text-ink">{linked(customer, name)}</span>}
           </div>
-          <span className={cn(NARROW, "block pl-[22px] text-xs text-muted")}>
+          <span className={cn(NARROW, "mt-1 block pl-[22px] text-xs text-muted")}>
             <span className="block break-words">
               {itemName}
               {item && type !== item && `, ${type}`}

@@ -12,8 +12,9 @@ export const NewTabLink = ({ href, children, className }: { href: string; childr
     target="_blank"
     rel="noopener noreferrer"
     className={cn(
-      // The line's own height, and a press a little taller than it.
-      "relative z-10 -my-1 inline-block max-w-full break-words rounded-sm py-1 underline decoration-border underline-offset-[3px] hover:text-accent hover:decoration-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+      // In the line, so that what follows a name of two lines stays beside its end. The
+      // padding makes the press a little taller than the words and moves nothing.
+      "relative z-10 break-words rounded-sm py-1 underline decoration-muted/50 underline-offset-[3px] hover:text-accent hover:decoration-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
       className,
     )}
   >
