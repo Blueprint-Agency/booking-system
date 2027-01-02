@@ -14,7 +14,7 @@ test('an archive from before #315 has its leave rows re-keyed to the staff membe
   assert.deepEqual(rows.leave_pools, [{ staff_user_id: ADA, type: 'annual', leave_year: 2026 }])
 })
 
-test("an instructor's Assigned Days move onto their staff row, and admins keep theirs", () => {
+test("STF-33 an instructor's Assigned Days move onto their staff row, admins keep theirs, and one from before permissions keeps them all", () => {
   const rows = upgradeArchiveRows({
     staff_users: [
       { id: ADA, role: 'instructor' },
