@@ -34,7 +34,7 @@ export function AttentionBell() {
           <span
             data-testid="attention-bubble"
             aria-hidden="true"
-            className={`absolute left-6 top-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px] text-label font-semibold tabular-nums ring-2 ring-card md:left-5 md:top-0.5 ${
+            className={`absolute left-6 top-1 inline-flex min-h-[18px] min-w-[18px] items-center justify-center rounded-full px-[5px] text-label font-semibold tabular-nums ring-2 ring-card md:left-5 md:top-0.5 ${
               // Dark ink on the amber (about 6.8:1); white on the red (about 4.9:1).
               unchecked ? "bg-warning text-ink" : "bg-error text-white"
             }`}

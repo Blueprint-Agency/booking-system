@@ -324,7 +324,7 @@ function ClassPassView() {
           <div {...tabPanelProps("classpass", "bookings")} hidden={tab !== "bookings"} className="pt-4 md:pt-5">
             {visited.bookings && (
               // Keyed on the location, so a switch starts each list at its first page.
-              <div key={locationId ?? "all"} className="space-y-8">
+              <div key={locationId ?? "all"} className="space-y-part md:space-y-8">
                 <ClassPassReview
                   api={api}
                   items={items}
@@ -357,7 +357,7 @@ function ClassPassView() {
           </div>
           <div {...tabPanelProps("classpass", "setup")} hidden={tab !== "setup"} className="pt-4 md:pt-5">
             {visited.setup && (
-              <div className="space-y-5">
+              <div className="space-y-part md:space-y-5">
                 <ClassPassSetupGuide
                   api={api}
                   status={status}

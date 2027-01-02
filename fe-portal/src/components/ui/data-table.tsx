@@ -21,14 +21,14 @@ export const WIDE = "hidden @[640px]:block";
 /** What stands in for the columns where there are none. */
 export const NARROW = "@[640px]:hidden";
 
-const ROW = "grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 px-4 @[640px]:px-6";
+const ROW = "grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 px-gutter @[640px]:px-6";
 
 /** The card a table stands on: edge to edge on a phone. */
 export function TableCard({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div
       className={cn(
-        "@container min-w-0 overflow-hidden border-y border-border bg-card max-md:-mx-4 md:rounded-xl md:border",
+        "@container min-w-0 overflow-hidden border-y border-border bg-card max-md:-mx-gutter md:rounded-xl md:border",
         className,
       )}
     >
@@ -179,7 +179,7 @@ export function RowToggle({
     >
       <ChevronRight
         aria-hidden
-        className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none max-md:mt-1", open && "rotate-90")}
+        className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-90")}
       />
       <span className="min-w-0 break-words">{children}</span>
     </button>
@@ -194,7 +194,7 @@ export function RowDetails({ id, children, className }: { id: string; children: 
         role="cell"
         // At the left, the row's own padding, its arrow and the gap after it.
         className={cn(
-          "space-y-4 bg-paper px-4 pb-4 pl-9.5 pt-1 @[640px]:px-6 @[640px]:pb-5 @[640px]:pl-11.5",
+          "space-y-4 bg-paper px-gutter pb-4 pl-9.5 pt-1 @[640px]:px-6 @[640px]:pb-5 @[640px]:pl-11.5",
           className,
         )}
       >
@@ -247,11 +247,11 @@ export function RowActions({ children, className }: { children: ReactNode; class
   return (
     <Cell
       className={cn(
-        "relative z-10 col-span-full -ml-3 mt-1 w-fit @[640px]:col-span-1 @[640px]:-my-1.5 @[640px]:-mr-3 @[640px]:ml-0 @[640px]:w-auto pointer-coarse:@[640px]:-my-3",
+        "relative z-10 col-span-full -mb-2 -ml-3 w-fit @[640px]:col-span-1 @[640px]:-my-1.5 @[640px]:-mr-3 @[640px]:ml-0 @[640px]:w-auto pointer-coarse:@[640px]:-my-3",
         className,
       )}
     >
-      <div className="flex flex-wrap items-center @[640px]:justify-end">{children}</div>
+      <div className="flex flex-wrap items-center gap-y-1 @[640px]:justify-end @[640px]:gap-y-0">{children}</div>
     </Cell>
   );
 }

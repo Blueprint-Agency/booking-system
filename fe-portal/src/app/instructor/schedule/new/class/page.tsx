@@ -248,7 +248,7 @@ function InstructorNewClassForm() {
         </Notice>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-part md:space-y-6">
         <FormSection title="Class details">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">

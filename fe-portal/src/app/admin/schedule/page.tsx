@@ -9,18 +9,23 @@ import { gridDays, gridWindow } from "@/lib/schedule-grid";
 import { PtRequestPickerDialog } from "@/components/schedule/pt-request-picker-dialog";
 import { CorporateRequestPickerDialog } from "@/components/schedule/corporate-request-picker-dialog";
 import {
+  GRID_BOX,
+  GRID_SCROLLS,
   Legend,
+  SCHEDULE_CARD,
   ScheduleCalendar,
   WeekStrip,
   type CalendarResolver,
 } from "@/components/schedule/schedule-calendar";
 import {
   AddKindButtons,
+  PICKING,
   PickSlotBanner,
   ScheduleFilters,
   ScheduleToolbar,
   TYPE_FILTER_OPTIONS,
   gridHeading,
+  shortGridHeading,
   stepCursor,
   type AddKind,
   type ScheduleFilter,
@@ -80,6 +85,7 @@ export default function SchedulePage() {
   // The box the day and week grids scroll in.
   const scrollBox = useRef<HTMLDivElement>(null);
   const list = view === "list";
+  const scrolls = view === "day" || view === "week";
 
   // A slot is picked on a grid, so arming a "+" from the List opens the week.
   const arm = (kind: Kind | null) => {
@@ -221,17 +227,18 @@ export default function SchedulePage() {
   };
 
   return (
-    <div>
+    <div data-fills-screen={scrolls || undefined} className={!scrolls && addMode ? PICKING : undefined}>
       <PageHeader
         title="Schedule"
         actions={<AddKindButtons kinds={ADD_KINDS} armed={addMode} onArm={arm} />}
       />
       <ScheduleFilters filters={filters} active={activeFilters} onClear={clearFilters} />
 
-      <div className="rounded-xl border border-border bg-card">
+      <div className={SCHEDULE_CARD}>
         <ScheduleToolbar
           view={view}
           heading={gridHeading(view, cursor, range.first, range.last)}
+          shortHeading={shortGridHeading(view, cursor, range.first, range.last, todayKey)}
           onStep={(dir) => setCursor(stepCursor(view, cursor, todayKey, dir))}
           onView={(v) => {
             setView(v);
@@ -242,26 +249,12 @@ export default function SchedulePage() {
           onClear={clearFilters}
         />
 
-        {addMode && (
-          <PickSlotBanner
-            what={ADD_KINDS.find((k) => k.kind === addMode)?.noun ?? ""}
-            onCancel={() => setAddMode(null)}
-          />
-        )}
+        <PickSlotBanner what={ADD_KINDS.find((k) => k.kind === addMode)?.noun} onCancel={() => setAddMode(null)} />
 
         {view === "day" && <WeekStrip day={cursor} onPick={setCursor} />}
 
-        {/* Calendar surface — day/week scroll internally so the toolbar and day
-            headers stay put across the 6am–12am range; month and the List grow
-            with the page. `isolate` keeps the grid's own layers under what the
-            sidebar opens. */}
-        <div
-          ref={scrollBox}
-          className={cn(
-            "relative isolate overflow-auto",
-            (view === "day" || view === "week") && "max-h-[calc(100dvh-16rem)] min-h-[420px] md:max-h-[calc(100dvh-18.5rem)]"
-          )}
-        >
+        {/* `isolate` keeps the grid's own layers under what the sidebar opens. */}
+        <div ref={scrollBox} className={cn(GRID_BOX, scrolls && GRID_SCROLLS, scrolls && addMode && PICKING)}>
           {instructorsFailed && !error && (
             <LoadFailure
               what="the instructor names"
@@ -297,10 +290,11 @@ export default function SchedulePage() {
               onOpenDay={openDay}
             />
           )}
+          {scrolls && <Legend className="mt-0 p-gutter md:hidden" />}
         </div>
       </div>
 
-      <Legend />
+      <Legend className={scrolls ? "max-md:hidden" : undefined} />
 
       {addMode === "pt" && pickedSlot && (
         <PtRequestPickerDialog

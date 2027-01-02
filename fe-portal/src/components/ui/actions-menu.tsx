@@ -86,7 +86,7 @@ export function ActionsMenu({
         type="button"
         onClick={() => setOpen((o) => !o)}
         className={cn(
-          "flex h-11 w-11 items-center justify-center rounded-lg text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-9 md:w-9",
+          "press-area flex h-tool w-11 items-center justify-center rounded-lg text-muted hover:bg-paper hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:h-9 md:w-9",
           triggerClassName,
         )}
         aria-label={label}

@@ -410,8 +410,8 @@ export function SelectMenu({
         onKeyDown={onKeyDown}
         className={cn(
           "flex w-full items-center gap-2 rounded-lg border border-border bg-card px-3 text-left text-ink",
-          // On a phone both are 44px, as the fields beside them are; `sm` keeps the smaller words of a filter.
-          size === "sm" ? "min-h-11 py-1 text-xs md:min-h-8" : "min-h-11 py-2 text-sm md:min-h-10",
+          // On a phone one is as tall as the fields beside it, and `sm` as the buttons.
+          size === "sm" ? "press-area min-h-tool py-1 text-xs md:min-h-8" : "min-h-11 py-2 text-sm md:min-h-10",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50",
           (ariaInvalid || missing) && "border-error",
           triggerClassName,

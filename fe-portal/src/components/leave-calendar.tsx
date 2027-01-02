@@ -189,7 +189,7 @@ export function LeaveCalendar() {
     <section aria-label="Who’s away">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         {/* One group, so on a phone the switch wraps and never an arrow alone. */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-sm:flex-wrap">
           <div className="-ml-2 flex items-center gap-1">
             <Button
               variant="ghost"
@@ -199,7 +199,7 @@ export function LeaveCalendar() {
             >
               <ChevronLeft className="h-4 w-4" />
             </Button>
-            <span className="min-w-[8.5rem] text-center text-sm font-semibold tabular-nums text-ink">
+            <span className="min-w-[min(8.5rem,34vw)] text-center text-sm font-semibold tabular-nums text-ink">
               {heading}
             </span>
             <Button

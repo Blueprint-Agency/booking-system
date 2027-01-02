@@ -37,7 +37,7 @@ export function DayStepper({ audience, date }: { audience: CheckInAudience; date
   const go = (day: string) => router.replace(day === today ? path : `${path}?date=${day}`, { scroll: false });
 
   return (
-    <div className="-ml-3 my-1 flex min-h-11 items-center gap-x-3 md:-ml-2 md:min-h-9">
+    <div className="-ml-3 flex min-h-11 items-center gap-x-3 md:my-1 md:-ml-2 md:min-h-9">
       <div role="group" aria-label="Day" className="flex items-center">
         <button type="button" aria-label="Previous day" className={ARROW} onClick={() => go(addDays(shown, -1))}>
           <ChevronLeft aria-hidden className="h-5 w-5" />

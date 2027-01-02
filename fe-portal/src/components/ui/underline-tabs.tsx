@@ -55,8 +55,8 @@ export function UnderlineTabs<T extends string>({ label, id, tabs, value, onChan
       aria-label={label}
       onKeyDown={onKeyDown}
       className={cn(
-        "no-scrollbar flex gap-6 overflow-x-auto border-b border-border",
-        onPage ? "max-md:-mx-4 max-md:px-4" : "px-4 sm:px-5",
+        "no-scrollbar flex gap-5 overflow-x-auto border-b border-border md:gap-6",
+        onPage ? "max-md:-mx-gutter max-md:px-gutter" : "px-4 sm:px-5",
       )}
     >
       {tabs.map((t) => {
@@ -72,7 +72,7 @@ export function UnderlineTabs<T extends string>({ label, id, tabs, value, onChan
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(t.value)}
             className={cn(
-              "inline-flex min-h-[48px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
+              "inline-flex min-h-11 md:min-h-[48px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent",
               active ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink",
             )}
           >

@@ -10,7 +10,7 @@ import { useWorkspace } from "@/lib/workspace-context";
  * own vertical padding at each breakpoint, so the gate's card sits centred.
  */
 const FILL =
-  "min-h-[calc(100dvh-var(--spacing)*22)] md:min-h-[calc(100dvh-var(--spacing)*24)] lg:min-h-[calc(100dvh-var(--spacing)*26)]";
+  "min-h-[calc(100dvh-var(--spacing)*20)] md:min-h-[calc(100dvh-var(--spacing)*24)] lg:min-h-[calc(100dvh-var(--spacing)*26)]";
 
 export function LocationGate({ children }: { children: React.ReactNode }) {
   const { role, accessibleLocations, addLocation, setActiveLocationId } = useWorkspace();

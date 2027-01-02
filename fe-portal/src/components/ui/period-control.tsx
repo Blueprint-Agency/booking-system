@@ -73,7 +73,8 @@ export function PeriodControl({ value, onChange }: { value: DateRange; onChange:
 
   return (
     <div ref={root} className="relative flex w-full items-center gap-3 md:w-auto">
-      <div className="flex min-h-11 w-full min-w-0 rounded-lg border border-border bg-card md:min-h-10 md:w-auto pointer-coarse:min-h-tap">
+      {/* On a phone its line is inside its 44px, as a field's is. */}
+      <div className="flex min-h-11 w-full min-w-0 rounded-lg border border-border bg-card max-md:border-0 max-md:ring-1 max-md:ring-inset max-md:ring-border md:min-h-10 md:w-auto pointer-coarse:min-h-tap">
         {isMonth && step(-1)}
         <button
           ref={trigger}
@@ -83,7 +84,7 @@ export function PeriodControl({ value, onChange }: { value: DateRange; onChange:
           aria-controls={open ? menuId : undefined}
           aria-label={`Period: ${[name, dates].filter(Boolean).join(", ")}`}
           onClick={() => setOpen((o) => !o)}
-          className={cn(PART, "min-w-0 flex-1 gap-2 px-3 text-sm font-semibold text-ink md:min-w-44", !isMonth && "rounded-lg")}
+          className={cn(PART, "min-w-0 flex-1 gap-1 px-2 text-sm font-semibold md:gap-2 md:px-3 text-ink md:min-w-44", !isMonth && "rounded-lg")}
         >
           <span className="min-w-0">
             <span className="block truncate">{name}</span>

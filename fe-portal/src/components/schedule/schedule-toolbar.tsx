@@ -28,6 +28,28 @@ export function gridHeading(view: ScheduleView, cursor: string, first: string, l
   return formatPlainDay(cursor, "MMMM yyyy");
 }
 
+export interface ShortHeading {
+  /** In day view. The narrowest phones leave it out: the strip of days under it says it. */
+  weekday?: string;
+  date: string;
+}
+
+/**
+ * The same in the words a phone has one line for: "Sat, 2 Jan", "4 – 10 Jan",
+ * "Jan 2027". The year is left out of a day or week of this one. A day and its
+ * month never part where a longer range has to take two lines.
+ */
+export function shortGridHeading(view: ScheduleView, cursor: string, first: string, last: string, today: string): ShortHeading {
+  const day = (d: string, fmt = "d MMM") => formatPlainDay(d, fmt).replaceAll(" ", "\u00a0");
+  const year = (d: string) => (d.slice(0, 4) === today.slice(0, 4) ? "" : ` ${d.slice(0, 4)}`);
+  if (view === "day") return { weekday: formatPlainDay(cursor, "EEE"), date: day(cursor) + year(cursor) };
+  if (view === "week") {
+    const from = first.slice(0, 7) === last.slice(0, 7) ? day(first, "d") : day(first);
+    return { date: `${from}\u00a0– ${day(last)}${year(last)}` };
+  }
+  return { date: formatPlainDay(cursor, "MMM yyyy") };
+}
+
 /** The day the timetable moves to: back or on one of its view (the list steps a month), or today. */
 export function stepCursor(view: ScheduleView, cursor: string, today: string, dir: -1 | 0 | 1): string {
   if (dir === 0) return today;
@@ -102,13 +124,15 @@ export function AddKindButtons<K extends string>({
   );
 }
 
+/** The arrows, with Today between them but on a phone, where it stands after the date. */
 function PrevTodayNext({ onStep }: { onStep: (dir: -1 | 0 | 1) => void }) {
   return (
-    <div className="flex items-center gap-1 max-[259px]:gap-0">
+    // A thumb high on a phone, for the row that may wrap under it.
+    <div className="flex items-center gap-1 max-sm:min-h-11 max-sm:gap-0">
       <Button variant="ghost" size="icon" aria-label="Previous" onClick={() => onStep(-1)}>
         <ChevronLeft className="h-4 w-4" />
       </Button>
-      <Button variant="secondary" size="sm" className="max-[259px]:px-1" onClick={() => onStep(0)}>
+      <Button variant="secondary" size="sm" className="max-sm:hidden" onClick={() => onStep(0)}>
         Today
       </Button>
       <Button variant="ghost" size="icon" aria-label="Next" onClick={() => onStep(1)}>
@@ -133,16 +157,16 @@ function FiltersButton({
       type="button"
       onClick={onToggle}
       className={cn(
-        "ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:ml-0 md:hidden",
-        active > 0 ? "border-accent/40 bg-accent/10 text-accent" : "bg-card text-muted hover:text-ink",
+        "press-area inline-flex h-tool shrink-0 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:hidden",
+        active > 0 ? "border-accent/40 bg-accent/10 text-accent" : "bg-card text-ink",
       )}
       aria-expanded={open}
     >
-      {/* The narrowest phones give the room to the word. */}
-      <FilterIcon className="h-3.5 w-3.5 max-[360px]:hidden" />
-      Filters
+      {/* Alone on a phone, where the row has no room for the word as well. */}
+      <FilterIcon aria-hidden className="h-4 w-4" />
+      <span className="max-sm:sr-only">Filters</span>
       {active > 0 && (
-        <span className="rounded-full bg-accent px-1.5 py-0.5 text-label font-semibold text-white">
+        <span className="rounded-full bg-accent px-1.5 text-label font-semibold text-white max-sm:absolute max-sm:-right-1.5 max-sm:-top-1.5">
           {active}
           <span className="sr-only"> on</span>
         </span>
@@ -209,11 +233,14 @@ export interface ScheduleFilter {
 
 /**
  * The toolbar over the grid: the arrows, Today and what is shown; then the
- * views, a second row on a phone with Filters beside them.
+ * views. On a phone it is one row, so that the days start high on the screen: the
+ * views are a menu that says the one in use, and Filters is beside it. Where a
+ * phone is too narrow for that, Today, the views and Filters take a second row.
  */
 export function ScheduleToolbar({
   view,
   heading,
+  shortHeading,
   onStep,
   onView,
   filters,
@@ -222,6 +249,8 @@ export function ScheduleToolbar({
 }: {
   view: ScheduleView;
   heading: string;
+  /** What a phone says in its place (`shortGridHeading`). */
+  shortHeading: ShortHeading;
   onStep: (dir: -1 | 0 | 1) => void;
   onView: (view: ScheduleView) => void;
   filters: readonly ScheduleFilter[];
@@ -232,17 +261,34 @@ export function ScheduleToolbar({
   const [sheetOpen, setSheetOpen] = useState(false);
   return (
     <>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border p-3 max-sm:gap-x-2 max-sm:gap-y-1.5 max-sm:p-2 sm:flex-nowrap sm:p-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border p-3 max-sm:gap-x-1 max-sm:gap-y-0 max-sm:px-2 max-sm:py-1 sm:flex-nowrap sm:p-4">
         <PrevTodayNext onStep={onStep} />
 
-        {/* On a phone the date takes the row beside the arrows, on two lines
-            where it must; the views and Filters drop under both. */}
-        <div className="min-w-0 flex-1 text-base font-semibold text-ink max-sm:line-clamp-2 sm:truncate">
-          {heading}
+        <div className="flex-1 text-sm font-semibold text-ink max-sm:min-w-min sm:min-w-0 sm:truncate sm:text-base">
+          <span className="sm:hidden">
+            {shortHeading.weekday && <span className="max-[374px]:sr-only">{shortHeading.weekday}, </span>}
+            {shortHeading.date}
+          </span>
+          <span className="max-sm:hidden">{heading}</span>
         </div>
 
-        <div className="flex w-full items-center gap-2 max-[259px]:flex-wrap sm:w-auto">
-          <Segments value={view} options={VIEWS} onChange={onView} />
+        <div className="flex items-center gap-2 max-sm:ml-auto max-sm:min-h-11 max-sm:flex-wrap max-sm:justify-end max-sm:py-0.5">
+          <Button variant="secondary" size="sm" className="max-sm:px-2 sm:hidden" onClick={() => onStep(0)}>
+            Today
+          </Button>
+          <SelectMenu
+            ariaLabel="View"
+            size="sm"
+            value={view}
+            options={VIEWS}
+            onChange={(v) => onView(v as ScheduleView)}
+            typeToPick={false}
+            className="w-auto shrink-0 sm:hidden"
+            triggerClassName="gap-1 px-2 font-medium"
+          />
+          <div className="max-sm:hidden">
+            <Segments value={view} options={VIEWS} onChange={onView} />
+          </div>
           <FiltersButton open={sheetOpen} active={active} onToggle={() => setSheetOpen(true)} />
         </div>
       </div>
@@ -297,18 +343,36 @@ function FiltersDialog({
   );
 }
 
-/** The band under the toolbar while the grid is armed. */
-export function PickSlotBanner({ what, onCancel }: { what: string; onCancel: () => void }) {
+/** The room at the grid's end for the notice that stands over it on a phone. */
+export const PICKING = "max-md:pb-12";
+
+/**
+ * Says that the grid is waiting for a slot, until one is picked or Cancel. A
+ * band under the toolbar; on a phone it stands over the grid's foot, just above
+ * the tab bar, so that nothing moves as it comes and goes (`PICKING` lets the
+ * last hours scroll clear of it). Mounted with nothing to say as well, so that a
+ * screen reader hears it arrive.
+ */
+export function PickSlotBanner({ what, onCancel }: { what: string | undefined; onCancel: () => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-accent/30 bg-accent/[0.07] px-4 py-2 text-sm font-medium text-accent">
-      Pick a slot for the new {what}.
-      <button
-        type="button"
-        onClick={onCancel}
-        className="-my-1 ml-auto min-h-8 px-1 font-semibold underline underline-offset-2"
-      >
-        Cancel
-      </button>
+    <div
+      className={cn(
+        what &&
+          "flex items-center gap-x-2 gap-y-1 border-accent/30 text-sm font-medium text-accent max-md:fixed max-md:inset-x-0 max-md:bottom-[var(--tab-bar-height)] max-md:z-20 max-md:min-h-12 max-md:border-t max-md:bg-[color-mix(in_srgb,var(--color-accent)_7%,var(--color-card))] max-md:px-gutter md:flex-wrap md:border-b md:bg-accent/[0.07] md:px-4 md:py-2",
+      )}
+    >
+      <span role="status" className="min-w-0">
+        {what && `Pick a slot for the new ${what}.`}
+      </span>
+      {what && (
+        <button
+          type="button"
+          onClick={onCancel}
+          className="ml-auto min-h-11 shrink-0 px-1 font-semibold underline underline-offset-2 md:-my-1 md:min-h-8"
+        >
+          Cancel
+        </button>
+      )}
     </div>
   );
 }

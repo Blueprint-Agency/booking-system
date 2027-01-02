@@ -136,7 +136,7 @@ export default function BusinessDetailsPage() {
           e.preventDefault();
           void run(save);
         }}
-        className="mt-6 space-y-6"
+        className="mt-part space-y-part md:mt-6 md:space-y-6"
       >
         <FormSection title="Your business">
           <FieldGrid>

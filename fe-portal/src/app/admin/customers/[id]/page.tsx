@@ -408,7 +408,7 @@ function ClientProfile({ id }: { id: string }) {
         }
       />
 
-      <div className="space-y-6 md:space-y-8">
+      <div className="space-y-part md:space-y-8">
         {/* A refresh after a save that failed must not hide the page: it would
             read as the save failing, and a sale would be recorded twice. */}
         {error && (
@@ -465,8 +465,8 @@ function ClientProfile({ id }: { id: string }) {
 
         <Glance profile={profile} />
 
-        <div className="grid gap-6 md:gap-8 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start lg:gap-6">
-          <div className="min-w-0 space-y-6 md:space-y-8">
+        <div className="grid gap-part md:gap-8 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start lg:gap-6">
+          <div className="min-w-0 space-y-part md:space-y-8">
             {/* Paid by PayNow, they say: nothing is granted until an admin confirms it. */}
             {canEdit && paynow.length > 0 && (
               <Section title="PayNow payments to confirm" aside={<Count>{counted(paynow.length, "payment")}</Count>}>
@@ -608,7 +608,7 @@ function ClientProfile({ id }: { id: string }) {
             )}
           </div>
 
-          <aside className="min-w-0 space-y-6 md:space-y-8">
+          <aside className="min-w-0 space-y-part md:space-y-8">
             <Details profile={profile} />
 
             <Section title="Account and access">
@@ -1079,12 +1079,12 @@ function Glance({ profile }: { profile: ApiProfile }) {
   return (
     <TableCard>
       <div className="relative @[640px]:flex @[640px]:items-center">
-        <div className="absolute right-4 top-3 @[640px]:static @[640px]:pl-6">{picture}</div>
+        <div className="absolute right-4 top-2 @[640px]:static @[640px]:pl-6">{picture}</div>
         <dl className="grid min-w-0 flex-1 divide-y divide-border @[640px]:grid-cols-3 @[640px]:divide-x @[640px]:divide-y-0 @[640px]:py-4">
           {cells.map((c, i) => (
-            <div key={c.label} className={cn("min-w-0 px-4 py-3 @[640px]:px-6 @[640px]:py-0", i === 0 && "pr-20")}>
+            <div key={c.label} className={cn("min-w-0 px-4 py-2 @[640px]:px-6 @[640px]:py-0", i === 0 && "pr-20")}>
               <dt className="text-xs text-muted">{c.label}</dt>
-              <dd className="mt-0.5 break-words text-base font-semibold tabular-nums text-ink">{c.value}</dd>
+              <dd className="break-words @[640px]:mt-0.5 text-base font-semibold tabular-nums text-ink">{c.value}</dd>
               {c.detail && <dd className="break-words text-xs text-muted">{c.detail}</dd>}
             </div>
           ))}

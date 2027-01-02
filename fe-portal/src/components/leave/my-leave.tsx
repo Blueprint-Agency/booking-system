@@ -261,14 +261,14 @@ export function MyLeave() {
                 className="mb-4"
               />
             )}
-            <div className="mb-4 grid gap-3 sm:grid-cols-3">
+            <div className="mb-4 grid gap-2 sm:grid-cols-3 sm:gap-3">
               {data.balances.map((b) => (
                 <BalanceCard key={b.type} balance={b} />
               ))}
             </div>
 
             <form
-              className="mb-8"
+              className="mb-part md:mb-8"
               onSubmit={(e) => {
                 e.preventDefault();
                 void runSubmit(submit);

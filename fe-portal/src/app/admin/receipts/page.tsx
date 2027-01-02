@@ -151,15 +151,18 @@ function ReceiptsList() {
     <div>
       <PageHeader title="Receipts" />
 
-      <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
-        <PeriodControl
-          value={state.from && state.to ? { from: state.from, to: state.to } : null}
-          onChange={(r) => update({ from: r?.from ?? "", to: r?.to ?? "" })}
-        />
+      <div className="mb-2 flex flex-wrap items-center gap-2 md:mb-2.5 md:gap-2.5">
+        <div className="min-w-0 flex-1 basis-56 md:flex-none md:basis-auto">
+          <PeriodControl
+            value={state.from && state.to ? { from: state.from, to: state.to } : null}
+            onChange={(r) => update({ from: r?.from ?? "", to: r?.to ?? "" })}
+          />
+        </div>
         <Button
           type="button"
           variant="secondary"
-          className="w-full md:ml-auto md:w-auto"
+          // Beside the period where a phone has the room, and as tall; else a row to itself.
+          className="h-11 max-md:grow max-md:px-2.5 md:ml-auto"
           disabled={exporting || total === 0}
           onClick={() => void exportCsv()}
         >
@@ -202,7 +205,7 @@ function ReceiptsList() {
         ) : (
           <div className={cn("transition-opacity", loading && "opacity-60")}>
             {rows.length === 0 ? (
-              <p className="px-6 py-10 text-center text-sm text-muted">
+              <p className="px-6 py-6 text-center md:py-10 text-sm text-muted">
                 {total > 0 ? "Nothing on this page." : filtered ? "Nothing matches these filters." : "No receipts yet."}
               </p>
             ) : (

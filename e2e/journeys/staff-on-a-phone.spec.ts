@@ -53,10 +53,14 @@ function misfits(page: Page): Promise<string[]> {
       const sideways = el.scrollWidth - el.clientWidth
       if (sideways > 0) wrong.push(`${el.tagName} scrolls ${sideways}px sideways`)
     }
-    // A switch is as big as its row, and `data-compact` widens its own hit area.
+    // A switch is as big as its row, and `data-compact` widens its own hit area. A button
+    // drawn a little lower than a thumb answers past its edge (`press-area`): that is what is measured.
     for (const el of document.querySelectorAll<HTMLElement>('button:not([role=switch], [data-compact])')) {
-      const { width, height } = el.getBoundingClientRect()
-      if (!width || !height) continue
+      const drawn = el.getBoundingClientRect()
+      if (!drawn.width || !drawn.height) continue
+      const past = el.classList.contains('press-area') ? getComputedStyle(el, '::after') : null
+      const width = Math.max(drawn.width, parseFloat(past?.width ?? '') || 0)
+      const height = Math.max(drawn.height, parseFloat(past?.height ?? '') || 0)
       // Half a pixel for rounding.
       if (width < 43.5 || height < 43.5) {
         const name = el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 40)
@@ -80,7 +84,7 @@ function misfits(page: Page): Promise<string[]> {
   })
 }
 
-/** A phone's type scale (fe-portal/src/app/globals.css): each size with its line, in px. */
+/** The type scale (fe-portal/src/app/globals.css), a phone's as a desktop's: each size with its line, in px. */
 const SIZES = ['22/28', '16/24', '14/20', '12/16']
 
 /** Text on screen set in any other size, and a page's name that is not the one title. */
@@ -112,9 +116,11 @@ async function expectToFit(page: Page, path: string) {
   await expect.poll(() => misfits(page), { message: path }).toEqual([])
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(() => offScale(page), { message: `${path}: sizes of text` }).toEqual([])
-  // The same phone zoomed to 200%.
-  await page.setViewportSize({ width: 195, height: 422 })
-  await expect.poll(() => misfits(page), { message: `${path} at 200%` }).toEqual([])
+  // The narrowest phone, and the same one zoomed to 200%.
+  for (const [width, height] of [[320, 640], [195, 422]] as const) {
+    await page.setViewportSize({ width, height })
+    await expect.poll(() => misfits(page), { message: `${path} at ${width}px` }).toEqual([])
+  }
 }
 
 /** How far a touch on the middle of a pill reaches, up and down together. */
@@ -220,7 +226,7 @@ async function middle(locator: Locator): Promise<number> {
   return box.y + box.height / 2
 }
 
-test('ADM-25 on a phone the schedule has two rows of controls, adding is one tap, and Filters opens the rest, says how many are on and clears them', async ({
+test('ADM-25 on a phone the schedule has one row of controls, adding is one tap, the view is a menu, and Filters opens the rest, says how many are on and clears them', async ({
   page,
   request,
 }) => {
@@ -229,14 +235,25 @@ test('ADM-25 on a phone the schedule has two rows of controls, adding is one tap
   const filters = page.getByRole('button', { name: /^Filters/ })
   await expect(filters).toBeVisible()
 
-  // The arrows and date, then the views and Filters, then straight on to the days.
-  const day = page.getByRole('button', { name: 'Day', exact: true })
+  // The arrows, the date, Today, the view and Filters in a row, then straight on to the days.
+  const view = page.getByRole('combobox', { name: 'View' })
+  await expect(view).toHaveText('Day')
   const today = page.getByRole('button', { name: 'Today', exact: true })
-  expect(Math.abs((await middle(today)) - (await middle(page.getByRole('button', { name: 'Previous' }))))).toBeLessThan(4)
-  expect(Math.abs((await middle(filters)) - (await middle(day)))).toBeLessThan(4)
-  const views = (await day.boundingBox())!
+  const row = await middle(page.getByRole('button', { name: 'Previous' }))
+  for (const control of [page.getByRole('button', { name: 'Next', exact: true }), today, view, filters])
+    expect(Math.abs((await middle(control)) - row)).toBeLessThan(4)
+  const controls = (await view.boundingBox())!
   const strip = (await page.getByRole('group', { name: 'Days this week' }).boundingBox())!
-  expect(strip.y - (views.y + views.height)).toBeLessThan(20)
+  expect(strip.y - (controls.y + controls.height)).toBeLessThan(20)
+
+  // Another view, by touch and from the keyboard, is what the menu then says.
+  await view.tap()
+  await page.getByRole('option', { name: 'Month' }).tap()
+  await expect(view).toHaveText('Month')
+  await view.press('Enter')
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  await expect(view).toHaveText('Day')
 
   // A class or a private session is one tap; the other two are in the menu beside them.
   for (const [name, noun] of [['Class', 'class'], ['PT Session', 'PT session']] as const) {
@@ -261,6 +278,68 @@ test('ADM-25 on a phone the schedule has two rows of controls, adding is one tap
   await expect(sheet.getByRole('combobox', { name: 'Type' })).toContainText('All')
   await sheet.getByRole('button', { name: 'Done' }).tap()
   await expect(filters).toHaveAccessibleName('Filters')
+})
+
+test('ADM-40 on a phone the day’s hours start in the top third of the screen, only they scroll, and placing a session moves and hides nothing', async ({
+  page,
+  request,
+}) => {
+  await holdAdminSession(page, await adminHeaders(request))
+  await page.setViewportSize({ width: 390, height: 664 })
+  await page.goto(`${studio().urls.portal}/admin/schedule`)
+  await expect(page.locator('.page-loader')).toHaveAttribute('data-state', 'idle')
+  const strip = page.getByRole('group', { name: 'Days this week' })
+  const grid = page.locator('[data-hours]')
+  const bar = page.getByRole('navigation', { name: 'Main' })
+  const hoursStart = async () => {
+    const box = (await strip.boundingBox())!
+    return box.y + box.height
+  }
+  const start = await hoursStart()
+  expect(start).toBeLessThanOrEqual(216)
+
+  // The page itself has nowhere to go, and the tab bar is at its foot.
+  const pageScrolls = () =>
+    page.evaluate(() => Math.max(...[document.documentElement, document.querySelector('main')!].map(el => el.scrollHeight - el.clientHeight)))
+  expect(await pageScrolls()).toBeLessThanOrEqual(1)
+  const foot = (await bar.boundingBox())!
+  expect(foot.y + foot.height).toBeCloseTo(664, 0)
+
+  await page.getByRole('button', { name: 'PT Session', exact: true }).tap()
+  const notice = page.getByRole('status').filter({ hasText: 'Pick a slot for the new PT session.' })
+  await expect(notice).toBeVisible()
+  expect(await hoursStart()).toBe(start)
+  expect(await pageScrolls()).toBeLessThanOrEqual(1)
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
+  const placing = (await cancel.boundingBox())!
+  expect(placing.y + placing.height).toBeLessThanOrEqual(foot.y)
+  // The last of the hours scrolls clear of it.
+  await grid.evaluate(el => {
+    let box = el.parentElement!
+    while (!/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement!
+    box.scrollTop = box.scrollHeight
+  })
+  const end = (await grid.boundingBox())!
+  expect(end.y + end.height).toBeLessThanOrEqual(placing.y)
+  await cancel.tap()
+  await expect(notice).toHaveCount(0)
+  expect(await hoursStart()).toBe(start)
+
+  // Held sideways there is no room for both, so the page scrolls, and all of it is in reach.
+  await page.setViewportSize({ width: 740, height: 360 })
+  await expect.poll(pageScrolls).toBeGreaterThan(500)
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
+  const last = (await grid.boundingBox())!
+  expect(last.y + last.height).toBeLessThanOrEqual((await bar.boundingBox())!.y + 1)
+
+  // The week's names stay under the top bar while its hours go by.
+  await page.getByRole('button', { name: 'Week', exact: true }).tap()
+  const monday = page.locator('[data-day] [data-grid-head]').first()
+  await expect(monday).toBeVisible()
+  await page.evaluate(() => window.scrollTo({ top: 700, behavior: 'instant' }))
+  const top = (await page.getByRole('banner').boundingBox())!
+  await expect.poll(async () => (await monday.boundingBox())!.y).toBeCloseTo(top.y + top.height, 0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
 })
 
 test('ADM-25 on a phone an Instructor changes whose schedule it is from Filters', async ({ page, request }) => {

@@ -14,7 +14,7 @@ export function Stat({
   label: string;
   value: string;
   sub?: string;
-  /** The value is a name, as long as somebody made it: it wraps, where a figure stays whole. */
+  /** The value is a name, as long as somebody made it: it wraps, where a figure stays whole but on a phone with its text enlarged. */
   name?: boolean;
   /** `warning` when the number is past what the room holds. */
   tone?: "ink" | "warning";
@@ -23,7 +23,7 @@ export function Stat({
     <div className="min-w-0 rounded-xl border border-border bg-card p-4">
       <div className="text-xs text-muted">{label}</div>
       <div
-        className={`mt-1 text-title font-semibold ${name ? "break-words" : "whitespace-nowrap tabular-nums"} ${
+        className={`mt-1 text-title font-semibold ${name ? "break-words" : "tabular-nums md:whitespace-nowrap"} ${
           tone === "warning" ? "text-warning-ink" : "text-ink"
         }`}
       >

@@ -373,7 +373,7 @@ function CustomersList() {
               does not jump under the admin's cursor. */}
           <div className={cn("transition-opacity", loading && "opacity-60")}>
             {rows.length === 0 ? (
-              <p className="px-6 py-10 text-center text-sm text-muted">
+              <p className="px-6 py-6 text-center md:py-10 text-sm text-muted">
                 {total > 0 ? "Nothing on this page." : filtered ? "Nothing matches these filters." : "No customers yet."}
               </p>
             ) : (

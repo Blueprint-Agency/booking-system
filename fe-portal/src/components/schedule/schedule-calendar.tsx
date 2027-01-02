@@ -96,6 +96,7 @@ export const ScheduleCalendar = memo(function ScheduleCalendar({
   onOpenDay: (day: string) => void;
 }) {
   const now = useNow();
+  const timezone = useStudioZone();
   const grid = useRef<HTMLDivElement>(null);
   const first = view === "day" ? cursor : weekStart;
   const last = view === "day" ? cursor : addDays(weekStart, 6);
@@ -121,6 +122,8 @@ export const ScheduleCalendar = memo(function ScheduleCalendar({
           <LaterToday now={now} entries={entries} scrollBox={scrollBox} grid={grid} />
         </div>
       )}
+      {/* A session past midnight runs on below the hours: on a phone, where the legend follows them, it has the room. */}
+      {view !== "month" && <div aria-hidden className="md:hidden" style={{ height: pastMidnight(timezone, entries) }} />}
       {view === "month" && (
         <MonthView
           monthStart={startOfMonth(cursor)}
@@ -288,7 +291,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
     <div
       role="group"
       aria-label="Days this week"
-      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-1 max-[259px]:grid-cols-3 sm:px-3"
+      className="grid grid-cols-7 gap-1 border-b border-border bg-paper/40 px-2 py-2 max-md:py-0.5 max-[259px]:grid-cols-3 max-md:bg-card sm:px-3"
     >
       {days.map((d) => {
         const selected = d === day;
@@ -301,7 +304,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
             aria-pressed={selected}
             aria-label={formatPlainDay(d, "EEEE d MMMM")}
             className={cn(
-              "flex min-h-11 flex-col items-center justify-center rounded-lg text-label transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+              "press-area flex min-h-tool flex-col items-center justify-center rounded-lg text-label md:min-h-11 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
               selected
                 ? "bg-accent text-white shadow-soft"
                 : today
@@ -318,7 +321,7 @@ export function WeekStrip({ day, onPick }: { day: string; onPick: (d: string) =>
               {formatPlainDay(d, "EEEEE")}
               <span className="hidden sm:inline">{formatPlainDay(d, "EEE").slice(1)}</span>
             </span>
-            <span className="font-semibold tabular-nums">{formatPlainDay(d, "d")}</span>
+            <span className="font-semibold tabular-nums max-md:text-sm">{formatPlainDay(d, "d")}</span>
           </button>
         );
       })}
@@ -380,7 +383,7 @@ function WeekView({
   const todayKey = useToday();
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   return (
-    <div className="flex min-w-[760px]">
+    <div data-week className="flex min-w-[760px]">
       <TimeGutter />
       <div className="grid min-w-0 flex-1 grid-cols-7 border-l border-border">
         {days.map((day) => {
@@ -566,7 +569,7 @@ function TimeGutter({ headerClass }: { headerClass?: string }) {
   const hours = Array.from({ length: HOUR_END - HOUR_START + 1 }, (_, i) => HOUR_START + i);
   return (
     <div data-hours className="sticky left-0 z-30 w-14 shrink-0 border-r border-border bg-paper sm:w-16">
-      <div className={cn("sticky top-0 z-10 h-11 border-b border-border bg-paper", headerClass)} />
+      <div data-grid-head className={cn("sticky top-0 z-10 h-11 border-b border-border bg-paper", headerClass)} />
       <div className="relative" style={{ height: TOTAL_HEIGHT }}>
         {hours.map((h, idx) => (
           <div
@@ -655,6 +658,7 @@ function DayHeader({ day, compact, className }: { day: string; compact?: boolean
   const today = day === useToday();
   return (
     <div
+      data-grid-head
       className={cn(
         "sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-border px-2 sm:px-3",
         // Mixed rather than see-through: the grid scrolls under it.
@@ -822,6 +826,14 @@ function layoutEvents(timezone: string, entries: Entry[]): PositionedEvent[] {
   }
   flush();
   return out;
+}
+
+/** How far the latest session runs below the last hour. */
+function pastMidnight(timezone: string, entries: Entry[]): number {
+  return entries.reduce((most, entry) => {
+    const { top, height } = computeYBounds(timezone, entry);
+    return Math.max(most, top + height - TOTAL_HEIGHT);
+  }, 0);
 }
 
 function computeYBounds(timezone: string, entry: Entry): { top: number; height: number } {
@@ -1055,11 +1067,26 @@ function formatHour(h: number): string {
   return `${h - 12}pm`;
 }
 
+/**
+ * The box the calendar is in. The day and the week scroll inside it, so that the
+ * toolbar and the days' names stay put across 6am to 12am; the month and the List
+ * grow with the page. On a phone it takes the height the bars leave
+ * (`data-fills-screen`, `globals.css`). On any screen too short to hold the bars
+ * and a grid, it is as tall as its hours and the page scrolls instead.
+ */
+export const GRID_BOX = "relative isolate overflow-auto";
+export const GRID_SCROLLS =
+  "max-md:min-h-[13rem] max-md:flex-1 md:max-h-[calc(100dvh-18.5rem)] md:min-h-[420px] [@media(max-height:31.2em)_and_(pointer:coarse)]:max-h-none!";
+
+/** The card round the toolbar and the grid: edge to edge on a phone, as a list is. */
+export const SCHEDULE_CARD =
+  "border-border bg-card max-md:-mx-gutter max-md:flex max-md:min-h-0 max-md:flex-1 max-md:flex-col max-md:border-y md:rounded-xl md:border";
+
 /* ---------- Legend ---------- */
 
-export function Legend() {
+export function Legend({ className }: { className?: string }) {
   return (
-    <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-muted">
+    <div className={cn("mt-4 flex flex-wrap items-center gap-4 text-xs text-muted", className)}>
       {(Object.keys(KIND) as Entry["kind"][]).map((k) => (
         <div key={k} className="flex items-center gap-1.5">
           <span

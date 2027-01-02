@@ -251,15 +251,15 @@ export function ClientList({
     <section
       ref={section}
       // Edge to edge on a phone, where a card's own sides would only take room.
-      className="@container min-w-0 scroll-mt-16 border-y border-border bg-card max-md:-mx-4 md:rounded-xl md:border"
+      className="@container min-w-0 scroll-mt-16 border-y border-border bg-card max-md:-mx-gutter md:rounded-xl md:border"
       aria-label={`Clients of ${session.name}`}
       data-testid="client-list"
     >
       {(isClass || canAdd) && (
         // One wrapping row: Add's search and what it says each take a whole line of it.
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3 md:px-6">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 md:px-6 md:py-3">
           {plain && (
-            <p className="min-w-0 flex-1 text-xs font-medium text-muted md:hidden">
+            <p className="min-w-0 flex-1 text-sm font-medium text-muted md:hidden">
               {everyone.length > 0 && `${everyone.length} client${everyone.length === 1 ? "" : "s"}`}
             </p>
           )}
@@ -327,7 +327,7 @@ export function ClientList({
           onChanged={onStale}
         />
       ) : found.length === 0 ? (
-        <p className="px-4 py-9 text-center text-sm text-muted">
+        <p className="px-4 py-6 text-center md:py-9 text-sm text-muted">
           {term ? `No one matches “${term}”.` : session.cancelled ? `This ${isClass ? "class" : "session"} was cancelled.` : "No clients"}
         </p>
       ) : (

@@ -376,7 +376,7 @@ export function ScheduleFromRequestDialog({
           </div>
           <div className="space-y-1.5">
             <Label>Session type</Label>
-            <div className="rounded-md border border-border bg-paper px-3 py-2 text-sm text-muted">
+            <div className="rounded-md border border-border bg-paper px-3 py-2 text-sm text-muted max-md:flex max-md:min-h-11 max-md:items-center">
               {currentRequest.session_type === "1on1" ? "1-on-1" : "2-on-1"}
             </div>
           </div>
