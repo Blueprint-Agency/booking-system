@@ -260,6 +260,8 @@ test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
   test('FIN-147 a period that is no month says its dates on its button', async ({ page }) => {
+    // A Wednesday: on a Sunday the last 7 days are also This week, which is what the button calls them.
+    await page.clock.setFixedTime('2026-12-16T02:00:00Z')
     await page.goto(`${studio().urls.portal}/admin/finance?from=2026-12-03&to=2026-12-09`)
     await expect(page.getByRole('button', { name: 'Period: 3 to 9 Dec 2026' })).toContainText('3 to 9 Dec 2026')
     await page.getByRole('button', { name: /^Period/ }).click()
