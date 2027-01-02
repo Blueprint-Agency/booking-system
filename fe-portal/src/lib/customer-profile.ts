@@ -2,7 +2,7 @@ import type { StaffCancellation } from "./cancellations";
 import type { BookingSource } from "./class-seats";
 import type { PaynowPayment } from "./paynow";
 import type { ProcessedBy } from "./processed-by";
-import type { PaymentStanding, RefundProgress, SaleSold } from "./refund-copy";
+import { refundProgressStatus, type PaymentStanding, type RefundProgress, type SaleSold } from "./refund-copy";
 import type { StaffCancelPreview } from "./staff-cancel";
 import type { StatusKey } from "./status";
 
@@ -91,11 +91,40 @@ export interface ApiPackage {
  * Running is the normal state of a current package, so it has none. A dormant
  * one says Not started where its end date would be.
  */
-export const STANDING_STATUS: Partial<Record<PackageStanding, StatusKey>> = {
+const STANDING_STATUS: Partial<Record<PackageStanding, StatusKey>> = {
   expired: "expired",
   used_up: "usedUp",
   ended: "ended",
 };
+
+/** Why a past package is past, or null for a current one. One taken back or removed gave no money back: it has ended. */
+export function pastReason(p: Pick<ApiPackage, "standing" | "voided" | "complimentary">): StatusKey | null {
+  if (p.standing === "ended" && p.voided && !p.complimentary) return "refunded";
+  return STANDING_STATUS[p.standing] ?? null;
+}
+
+/**
+ * What kind of sale it was, where its price alone would mislead: S$0.00 on a
+ * gift is not a discount, and an offline one is what the old system recorded.
+ */
+export function packageKinds(
+  p: Pick<ApiPackage, "kind" | "is_trial" | "complimentary" | "paid_online">,
+): ("Trial" | "Gift" | "Offline")[] {
+  return [
+    ...(p.is_trial || p.kind === "trial" ? (["Trial"] as const) : []),
+    ...(p.complimentary ? (["Gift"] as const) : p.paid_online ? [] : (["Offline"] as const)),
+  ];
+}
+
+/** The same for a workshop place. */
+export const workshopKind = (w: Pick<ApiWorkshopPurchase, "gift" | "paid_elsewhere">): "Gift" | "Offline" | null =>
+  w.gift ? "Gift" : w.paid_elsewhere ? "Offline" : null;
+
+/** What somebody has to do something about: the bank wants the money back, or a Refund is not finished. */
+export function packageAlerts(p: Pick<ApiPackage, "refund_progress" | "payment_disputed">): StatusKey[] {
+  const refund = refundProgressStatus(p.refund_progress);
+  return [...(refund ? [refund] : []), ...(p.payment_disputed ? (["disputed"] as const) : [])];
+}
 
 export interface ApiBooking {
   booking_id: string;
@@ -200,6 +229,16 @@ export interface ApiWorkshopPurchase {
   /** Given free by the studio: the Refund button takes it back. Absent from a server not yet redeployed. */
   gift?: boolean;
   processed_by?: ProcessedBy | null;
+}
+
+/** What has become of a workshop's money, the most pressing first. None of it, mostly. */
+export function workshopStates(w: Pick<ApiWorkshopPurchase, "refund_progress" | "cancelled" | "refunded">): StatusKey[] {
+  const refund = refundProgressStatus(w.refund_progress);
+  return [
+    ...(refund ? [refund] : []),
+    ...(w.cancelled && w.refund_progress === "none" ? (["notRefunded"] as const) : []),
+    ...(w.refunded ? (["refunded"] as const) : []),
+  ];
 }
 
 /**

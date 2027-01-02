@@ -28,55 +28,64 @@ import { useBusy } from "@/lib/use-busy";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
-const COLUMNS =
-  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_6rem_9rem] @[900px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1fr)_7rem_19rem]";
-const COLUMNS_OF_ONE_CUSTOMER =
-  "@[640px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6rem_9rem] @[900px]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_7rem_19rem]";
+export const CHECK_BANK_FIRST = "Check your bank account first. A screenshot isn’t proof.";
 
-/**
- * PayNow payments members say they made, each with the two things an admin can
- * decide: the money arrived, or it did not. On the PayNow page for the whole
- * studio, and on a customer's own page for theirs. Neither is one press:
- * confirming asks again in the row, and not received asks for its reason.
- */
-export function PendingPaynowPayments({
-  payments,
-  highlightId = null,
-  showCustomer = false,
-  onChanged,
-}: {
-  payments: readonly PaynowPayment[];
-  /** The payment a bell link named. */
-  highlightId?: string | null;
-  /** Name the customer on each row: off on the customer's own page. */
-  showCustomer?: boolean;
-  onChanged: () => void | Promise<void>;
-}) {
+/** The two things an admin can decide of a payment. Each answers whether it went through. */
+export function usePaynowDecisions(onChanged: () => void | Promise<void>) {
   const { api } = useWorkspace();
   const attention = useAttention();
-  const [rejecting, setRejecting] = useState<PaynowPayment | null>(null);
-  const columns = showCustomer ? COLUMNS : COLUMNS_OF_ONE_CUSTOMER;
 
-  async function decide(work: () => Promise<unknown>, done: string) {
+  async function decide(work: () => Promise<unknown>, done: string): Promise<boolean> {
+    let decided = false;
     try {
       await work();
       toast.success(done);
-      setRejecting(null);
+      decided = true;
     } catch (err) {
       toast.error(refusalMessage(err, "That didn’t work. Check your connection and try again."), { duration: 12000 });
     }
     // Refused or not: another admin may have decided it first.
     await onChanged();
     attention.refresh();
+    return decided;
   }
+
+  return {
+    confirm: (p: PaynowPayment) =>
+      decide(() => confirmPaynowPayment(api!, p.id), `Payment confirmed. ${p.client_name} has ${p.item_name}.`),
+    reject: (p: PaynowPayment, reason: string) =>
+      decide(() => rejectPaynowPayment(api!, p.id, reason), "Marked as not received. Nothing was added to their account."),
+  };
+}
+
+const COLUMNS =
+  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_6rem_9rem] @[900px]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.2fr)_minmax(0,1fr)_7rem_19rem]";
+
+/**
+ * PayNow payments members say they made, each with the two things an admin can
+ * decide: the money arrived, or it did not. Neither is one press: confirming
+ * asks again in the row, and not received asks for its reason.
+ */
+export function PendingPaynowPayments({
+  payments,
+  highlightId = null,
+  onChanged,
+}: {
+  payments: readonly PaynowPayment[];
+  /** The payment a bell link named. */
+  highlightId?: string | null;
+  onChanged: () => void | Promise<void>;
+}) {
+  const { confirm, reject } = usePaynowDecisions(onChanged);
+  const [rejecting, setRejecting] = useState<PaynowPayment | null>(null);
 
   return (
     <>
-      <p className="mb-2.5 text-sm text-muted">Check your bank account first. A screenshot isn’t proof.</p>
+      <p className="mb-2.5 text-sm text-muted">{CHECK_BANK_FIRST}</p>
       <TableCard>
         <DataTable label="PayNow payments to confirm">
-          <TableHead columns={columns}>
-            {showCustomer && <ColumnHead>Customer</ColumnHead>}
+          <TableHead columns={COLUMNS}>
+            <ColumnHead>Customer</ColumnHead>
             <ColumnHead>Item</ColumnHead>
             <ColumnHead>Says they paid</ColumnHead>
             <ColumnHead end>Amount</ColumnHead>
@@ -88,12 +97,8 @@ export function PendingPaynowPayments({
             <PendingRow
               key={p.id}
               payment={p}
-              columns={columns}
-              showCustomer={showCustomer}
               highlighted={p.id === highlightId}
-              onConfirm={() =>
-                decide(() => confirmPaynowPayment(api!, p.id), `Payment confirmed. ${p.client_name} has ${p.item_name}.`)
-              }
+              onConfirm={async () => void (await confirm(p))}
               onReject={() => setRejecting(p)}
             />
           ))}
@@ -101,11 +106,11 @@ export function PendingPaynowPayments({
       </TableCard>
 
       {rejecting && (
-        <RejectDialog
+        <RejectPaynowDialog
           payment={rejecting}
-          onReject={(reason) =>
-            decide(() => rejectPaynowPayment(api!, rejecting.id, reason), "Marked as not received. Nothing was added to their account.")
-          }
+          onReject={async (reason) => {
+            if (await reject(rejecting, reason)) setRejecting(null);
+          }}
           onClose={() => setRejecting(null)}
         />
       )}
@@ -115,15 +120,11 @@ export function PendingPaynowPayments({
 
 function PendingRow({
   payment: p,
-  columns,
-  showCustomer,
   highlighted,
   onConfirm,
   onReject,
 }: {
   payment: PaynowPayment;
-  columns: string;
-  showCustomer: boolean;
   highlighted: boolean;
   onConfirm: () => Promise<void>;
   onReject: () => void;
@@ -134,26 +135,21 @@ function PendingRow({
   const said = p.submitted_at ? saidPaidAt(timezone, p.submitted_at) : "–";
   return (
     <TableRow
-      columns={columns}
+      columns={COLUMNS}
       id={`payment-${p.id}`}
       className={cn("items-start", highlighted && "ring-2 ring-inset ring-accent")}
     >
-      {showCustomer && (
-        <Cell>
-          <Link href={`/admin/customers/${p.client_id}`} className="tap-area font-semibold hover:text-accent hover:underline">
-            {p.client_name}
-          </Link>
-          {p.client_phone && <p className="text-xs text-muted">{p.client_phone}</p>}
-          <div className={cn(NARROW, "text-xs text-muted")}>
-            <p>{p.item_name}</p>
-            <p>{said}</p>
-          </div>
-        </Cell>
-      )}
-      <Cell className={showCustomer ? WIDE : undefined}>
-        <span className={showCustomer ? undefined : "font-semibold"}>{p.item_name}</span>
-        {!showCustomer && <p className={cn(NARROW, "text-xs text-muted")}>{said}</p>}
+      <Cell>
+        <Link href={`/admin/customers/${p.client_id}`} className="tap-area font-semibold hover:text-accent hover:underline">
+          {p.client_name}
+        </Link>
+        {p.client_phone && <p className="text-xs text-muted">{p.client_phone}</p>}
+        <div className={cn(NARROW, "text-xs text-muted")}>
+          <p>{p.item_name}</p>
+          <p>{said}</p>
+        </div>
       </Cell>
+      <Cell className={WIDE}>{p.item_name}</Cell>
       <Cell className={cn(WIDE, "text-muted")}>{said}</Cell>
       <Cell end className="font-semibold">
         {amount}
@@ -176,7 +172,7 @@ function PendingRow({
   );
 }
 
-function RejectDialog({
+export function RejectPaynowDialog({
   payment,
   onReject,
   onClose,

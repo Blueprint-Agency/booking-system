@@ -43,7 +43,8 @@ export function CrossLocationDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Cross-Location Add-On — ${packageName}`}
+      title="Cross-Location Add-On"
+      description={packageName}
       busy={busy}
     >
       <form

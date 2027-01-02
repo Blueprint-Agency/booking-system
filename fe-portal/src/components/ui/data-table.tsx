@@ -153,6 +153,30 @@ export function RowLink({ href, children, className }: { href: string; children:
 /** A row that is pressed anywhere on it: `RowLink`, `RowToggle`. */
 export const PRESSED = "relative hover:bg-paper";
 
+/** The name of a row whose details are in a dialog: a press anywhere on the row opens it. The row is `PRESSED`, and ends in a `RowChevron`. */
+export function RowButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      data-compact
+      aria-haspopup="dialog"
+      onClick={onClick}
+      className="max-w-full break-words text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** At a pressed row's end: there is more behind it. In the heading, `hidden` keeps its column. */
+export function RowChevron({ hidden }: { hidden?: boolean }) {
+  return (
+    <span aria-hidden className="flex items-center self-center">
+      {!hidden && <ChevronRight className="h-4 w-4 text-muted" />}
+    </span>
+  );
+}
+
 /** The name of a row with no page of its own: pressed, its details open under it (`RowDetails`). The row is `PRESSED`. */
 export function RowToggle({
   open,

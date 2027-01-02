@@ -5,19 +5,20 @@ import { useStudioZone } from "@/components/brand/brand-provider";
 import { LATEST_DATE, todayIso } from "@/lib/formatters";
 import { expiryDay, expiryInstant } from "@/lib/package-expiry";
 import { useBusy } from "@/lib/use-busy";
-import type { ClientPackage } from "@/types";
 
 export function PackageExpiryDialog({
-  pkg,
+  packageName,
+  expiresAt,
   onSave,
   onClose,
 }: {
-  pkg: ClientPackage;
+  packageName: string;
+  expiresAt: string | null;
   onSave: (newExpiresAt: string | null, reason: string) => Promise<void>;
   onClose: () => void;
 }) {
   const timezone = useStudioZone();
-  const [date, setDate] = useState(expiryDay(timezone, pkg.expiresAt));
+  const [date, setDate] = useState(expiryDay(timezone, expiresAt));
   const [reason, setReason] = useState("");
   const [busy, run] = useBusy();
   // A blank expiry means "return this package to Dormant" (spec §8). Every
@@ -29,7 +30,8 @@ export function PackageExpiryDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Edit expiry — ${pkg.packageName}`}
+      title="Change valid until"
+      description={packageName}
       busy={busy}
     >
       <form
@@ -45,7 +47,7 @@ export function PackageExpiryDialog({
         }}
       >
         <div className="space-y-1.5">
-          <Label htmlFor="exp-date">New expiry date</Label>
+          <Label htmlFor="exp-date">Valid until</Label>
           <Input
             id="exp-date"
             type="date"
@@ -55,7 +57,7 @@ export function PackageExpiryDialog({
             onChange={(e) => setDate(e.target.value)}
           />
           <p className="text-xs text-muted">
-            Blank makes it dormant.
+            Leave it blank to start it on their next booking.
           </p>
         </div>
         <div className="space-y-1.5">

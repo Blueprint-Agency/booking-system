@@ -13,12 +13,10 @@ import { useBusy } from "@/lib/use-busy";
  * Nothing is emailed to either address in this version.
  */
 export function ChangeEmailDialog({
-  memberName,
   currentEmail,
   onSave,
   onClose,
 }: {
-  memberName: string;
   currentEmail: string;
   onSave: (email: string) => Promise<void>;
   onClose: () => void;
@@ -32,7 +30,7 @@ export function ChangeEmailDialog({
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
-      title={`Change email — ${memberName}`}
+      title="Change email"
       busy={busy}
       description="They’ll sign in with the new address."
     >

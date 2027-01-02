@@ -1,6 +1,6 @@
 "use client";
 import { toast } from "sonner";
-import { ActionRow } from "@/components/access/action-row";
+import { FactAction } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { useBusy } from "@/lib/use-busy";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -29,5 +29,20 @@ export function SendSetPasswordButton({ clientId, email }: { clientId: string; e
     }
   }
 
-  return <ActionRow busy={busy} label={busy ? "Sending…" : "Send set-password link"} onClick={() => void run(send)} />;
+  return (
+    <FactAction
+      disabled={busy}
+      aria-label="Send set-password link"
+      onClick={() =>
+        void run(send, {
+          title: "Send a set-password link?",
+          body: `It goes to ${email}.`,
+          action: "Send link",
+          danger: false,
+        })
+      }
+    >
+      {busy ? "Sending…" : "Send link"}
+    </FactAction>
+  );
 }

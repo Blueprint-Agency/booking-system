@@ -10,101 +10,32 @@ import {
   LoadFailure,
   NARROW,
   Pagination,
-  SelectMenu,
   TableHead,
   TableRow,
   useSectionPaged,
   WIDE,
 } from "@/components/ui";
 import { ApiError } from "@/lib/api";
-import { movementLine, noMovementsText, type CreditHistory, type CreditMovement } from "@/lib/credit-history";
+import { movementLine, noMovementsText, type CreditHistory as History, type CreditMovement } from "@/lib/credit-history";
 import { formatDate, formatDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 
-interface PackageOption {
-  id: string;
-  kind: string;
-  package_name: string;
-  purchased_at: string;
-  credits_or_sessions_remaining: number | null;
-}
-
 const NO_MOVEMENTS: CreditMovement[] = [];
+const COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_9.5rem_6.5rem_4rem_3rem]";
 
 /**
- * A package's Credit history on the member's profile: every movement of
- * its credits or sessions, newest first, with the booking it was for, who did
- * it and the balance after. One package at a time, picked from the member's;
- * the page holds the pick, so a package's own row can open its history.
+ * A package's Credit history: every movement of its credits or sessions, newest
+ * first, with the booking it was for, who did it and what was left after.
  *
- * `refreshKey` changes whenever the profile is read again, so an adjustment
- * made on this page shows here at once.
+ * `refreshKey` changes whenever the profile is read again, so a change made on
+ * this page shows here at once.
  */
-export function CreditHistoryPanel({
-  clientId,
-  packages,
-  packageId,
-  onPackageChange,
-  refreshKey,
-}: {
-  clientId: string;
-  packages: PackageOption[];
-  /** Null, or one the member no longer has: the first is shown. */
-  packageId: string | null;
-  onPackageChange: (id: string) => void;
-  refreshKey: unknown;
-}) {
-  const timezone = useStudioZone();
-  // Kept from when the tab opened: an edit can reorder the packages, and the
-  // history on screen must stay the one just adjusted.
-  const [openedOn] = useState(packages[0]?.id);
-  const pkg =
-    packages.find((p) => p.id === packageId) ?? packages.find((p) => p.id === openedOn) ?? packages[0];
-  if (!pkg) return <EmptyState bare title="No packages yet, so no credits have moved." />;
-
-  // Two packs of one kind share a name, so each says when it was bought and
-  // what is left on it.
-  const detailOf = (p: PackageOption) =>
-    [
-      `Bought ${formatDate(timezone, p.purchased_at, "d MMM yyyy")}`,
-      p.credits_or_sessions_remaining === null ? "unlimited" : `${p.credits_or_sessions_remaining} left`,
-    ].join(", ");
-
-  return (
-    <>
-      <div className="border-b border-border px-4 py-3 @[640px]:px-6">
-        {packages.length === 1 ? (
-          <>
-            <p className="break-words text-sm font-semibold text-ink">{pkg.package_name}</p>
-            <p className="text-xs text-muted">{detailOf(pkg)}</p>
-          </>
-        ) : (
-          <SelectMenu
-            ariaLabel="Package"
-            value={pkg.id}
-            onChange={onPackageChange}
-            options={packages.map((p) => ({ value: p.id, label: p.package_name, detail: detailOf(p) }))}
-          />
-        )}
-      </div>
-      <Movements
-        key={pkg.id}
-        path={`/portal/admin/clients/${clientId}/packages/${pkg.id}/credit-history`}
-        unit={pkg.kind === "pt" ? "session" : "credit"}
-        refreshKey={refreshKey}
-      />
-    </>
-  );
-}
-
-const COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_8.5rem_7rem_4rem_4rem]";
-
-function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | "session"; refreshKey: unknown }) {
+export function CreditHistory({ path, unit, refreshKey }: { path: string; unit: "credit" | "session"; refreshKey: unknown }) {
   const { api } = useWorkspace();
   const timezone = useStudioZone();
-  const [history, setHistory] = useState<CreditHistory | null>(null);
+  const [history, setHistory] = useState<History | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { visible, pagination, top } = useSectionPaged(history?.movements ?? NO_MOVEMENTS);
 
@@ -115,7 +46,7 @@ function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | 
     if (!api) return;
     let live = true;
     api
-      .get<CreditHistory>(path)
+      .get<History>(path)
       .then((h) => {
         if (!live) return;
         setHistory(h);
@@ -153,7 +84,7 @@ function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | 
             <ColumnHead>When</ColumnHead>
             <ColumnHead>By</ColumnHead>
             <ColumnHead end>{unit === "session" ? "Sessions" : "Credits"}</ColumnHead>
-            <ColumnHead end>Balance</ColumnHead>
+            <ColumnHead end>Left</ColumnHead>
           </TableHead>
           {visible.map((m) => {
             const line = movementLine(m, unit);
@@ -182,7 +113,7 @@ function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | 
                 <Cell end className="font-semibold">
                   {line.amount ?? "0"}
                   {line.balance !== null && (
-                    <p className={cn(NARROW, "text-xs font-normal text-muted")}>Balance {line.balance}</p>
+                    <p className={cn(NARROW, "text-xs font-normal text-muted")}>{line.balance} left</p>
                   )}
                 </Cell>
                 <Cell end className={WIDE}>
@@ -194,7 +125,7 @@ function Movements({ path, unit, refreshKey }: { path: string; unit: "credit" | 
         </DataTable>
       )}
       <Pagination {...pagination} noun="movements" />
-      <p className="border-t border-border px-4 py-2.5 text-xs text-muted @[640px]:px-6">History from {from}</p>
+      <p className="border-t border-border px-gutter pt-2.5 text-xs text-muted @[640px]:px-6">History from {from}</p>
     </>
   );
 }

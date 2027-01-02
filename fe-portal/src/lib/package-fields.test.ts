@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { packageFields, type PackageFieldsInput } from "./package-fields";
+import { packageFields, runningLow, type PackageFieldsInput } from "./package-fields";
 
 const ZONE = "Asia/Singapore";
 
@@ -29,34 +29,41 @@ const fields = (over: Partial<PackageFieldsInput> = {}) =>
 
 test("CUS-56 a package reads as one value under each label, its dates on the studio's clock", () => {
   assert.deepEqual(fields(), {
-    about: null,
-    left: { value: "7", total: "10", unit: "credits" },
+    left: "7 of 10 credits",
     validUntil: "5 Jan 2027",
+    until: "Until 5 Jan 2027",
     used: "3",
     // 2am on the 8th at the studio.
     bought: "8 Nov 2025",
     paid: { amount: "S$1,000.00", notes: [] },
+    homeStudio: null,
+    otherStudios: null,
+    instructor: null,
   });
 });
 
 test("CUS-56 a package with no count says Unlimited, and a private one counts sessions", () => {
-  assert.deepEqual(
+  assert.equal(
     fields({ kind: "unlimited", credits_or_sessions_remaining: null, credits_or_sessions_total: null }).left,
-    { value: "Unlimited", total: null, unit: null },
+    "Unlimited",
   );
-  assert.equal(fields({ kind: "pt" }).left.unit, "sessions");
-  assert.equal(fields({ credits_or_sessions_remaining: 1 }).left.unit, "credits", "1 / 10 credits");
-  assert.equal(fields({ credits_or_sessions_remaining: 0, credits_or_sessions_total: 1 }).left.unit, "credit");
-  assert.deepEqual(fields({ credits_or_sessions_remaining: 0, credits_or_sessions_total: null }).left, {
-    value: "0",
-    total: null,
-    unit: "credits",
-  });
+  assert.equal(fields({ kind: "pt" }).left, "7 of 10 sessions");
+  assert.equal(fields({ credits_or_sessions_remaining: 1 }).left, "1 of 10 credits");
+  assert.equal(fields({ credits_or_sessions_remaining: 0, credits_or_sessions_total: 1 }).left, "0 of 1 credit");
+  assert.equal(fields({ credits_or_sessions_remaining: 0, credits_or_sessions_total: null }).left, "0 credits");
 });
 
 test("CUS-56 with no end date, a package waiting for a first booking says Not started and any other No expiry", () => {
-  assert.equal(fields({ expires_at: null, dormant: true }).validUntil, "Not started");
-  assert.equal(fields({ expires_at: null }).validUntil, "No expiry");
+  for (const said of ["validUntil", "until"] as const) {
+    assert.equal(fields({ expires_at: null, dormant: true })[said], "Not started");
+    assert.equal(fields({ expires_at: null })[said], "No expiry");
+  }
+});
+
+test("CUS-56 a package they can still use is marked at its last credit, and never an unlimited or a past one", () => {
+  const low = (left: number | null, standing = "running") => runningLow({ credits_or_sessions_remaining: left, standing });
+  assert.deepEqual([low(2), low(1), low(0), low(1, "dormant")], [false, true, true, true]);
+  assert.deepEqual([low(null), low(0, "used_up"), low(1, "expired")], [false, false, false]);
 });
 
 test("CUS-56 none used reads 0, and a server that does not send the count a dash", () => {
@@ -64,12 +71,13 @@ test("CUS-56 none used reads 0, and a server that does not send the count a dash
   assert.equal(fields({ used_count: undefined }).used, "–");
 });
 
-test("CUS-56 under the name: where a plan covers, and whose sessions a private package holds", () => {
+test("CUS-56 a plan says where it covers, and a private package whose sessions it holds", () => {
   const plan = { kind: "unlimited" as const, unlimited_location: { name: "North" } };
-  assert.equal(fields(plan).about, "North");
-  assert.equal(fields({ ...plan, cross_location_paid_sgd: "50.00" }).about, "North, Both studios (Add-On S$50.00)");
-  assert.equal(fields({ kind: "pt" }).about, "Open to any instructor");
-  assert.equal(fields({ kind: "pt", bound_instructor: { name: "Coach One" } }).about, "Sessions with Coach One");
+  const covers = (over: Partial<PackageFieldsInput>) => [fields(over).homeStudio, fields(over).otherStudios, fields(over).instructor];
+  assert.deepEqual(covers(plan), ["North", "Not included", null]);
+  assert.deepEqual(covers({ ...plan, cross_location_paid_sgd: "50.00" }), ["North", "Included, Add-On S$50.00", null]);
+  assert.deepEqual(covers({ kind: "pt" }), [null, null, "Any instructor"]);
+  assert.deepEqual(covers({ kind: "pt", bound_instructor: { name: "Coach One" } }), [null, null, "Coach One"]);
 });
 
 test("CUS-57 a package with no online payment and not a gift says Offline, with no discount derived", () => {
