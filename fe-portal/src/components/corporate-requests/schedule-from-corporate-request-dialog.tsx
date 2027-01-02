@@ -7,7 +7,8 @@ import {
   instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
-import { todayIso, currentHourTime } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE, currentHourTime } from "@/lib/formatters";
+import { confirmPast } from "@/lib/past-time";
 import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -129,7 +130,14 @@ export function ScheduleFromCorporateRequestDialog({
       return;
     }
 
+    // The backend takes a past corporate session as it stands, so the yes only
+    // sends it.
+    // Busy while the question is up, so a second press sends nothing.
     setSubmitting(true);
+    if (!(await confirmPast("session", timezone, times))) {
+      setSubmitting(false);
+      return;
+    }
     setSubmitError(null);
     try {
       await api.post(
@@ -178,7 +186,8 @@ export function ScheduleFromCorporateRequestDialog({
             <Label>Date</Label>
             <Input
               type="date"
-              min={todayIso(timezone)}
+              min={EARLIEST_DATE}
+              max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />

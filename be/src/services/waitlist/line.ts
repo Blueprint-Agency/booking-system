@@ -5,15 +5,17 @@
  * Only `waiting` rows are in a line, and only while their class has not
  * started: a `waiting` row on a started class is expired whether or not the
  * cron has reached it yet (§6), so every read here filters on the class's start
- * too. Positions are counted from `(joined_at, id)` at read time — `./rules`.
+ * too. Staff's own lists are the exception: they still offer a started class's
+ * line, to record who came (`staffLine`). Positions are counted from
+ * `(joined_at, id)` at read time — `./rules`.
  *
  * Nothing here books anyone; promotion is `./promote`, joining and leaving are
  * `./entries`.
  */
-import { and, asc, eq, gt, inArray, lte } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, lte, notExists } from 'drizzle-orm'
 import { db } from '../../db'
 import { anyOf } from '../../db/any-of'
-import { waitlistEntries } from '../../db/schema/bookings'
+import { bookings, waitlistEntries } from '../../db/schema/bookings'
 import { classes } from '../../db/schema/schedule'
 import { classTypes, locations } from '../../db/schema/catalog'
 import { staffUsers, clients } from '../../db/schema/identity'
@@ -41,17 +43,19 @@ export interface WaitingEntry extends LineEntry {
   classpassReservationId: string | null
 }
 
+const entryColumns = {
+  id: waitlistEntries.id,
+  classId: waitlistEntries.classId,
+  clientId: waitlistEntries.clientId,
+  joinedAt: waitlistEntries.joinedAt,
+  classpassReservationId: waitlistEntries.classpassReservationId,
+}
+
 /** The `waiting` rows of these classes that are still live, in no order. */
 async function liveWaiting(reader: Reader, tenantId: string, classIds: string[], now: Date): Promise<WaitingEntry[]> {
   if (classIds.length === 0) return []
   return reader
-    .select({
-      id: waitlistEntries.id,
-      classId: waitlistEntries.classId,
-      clientId: waitlistEntries.clientId,
-      joinedAt: waitlistEntries.joinedAt,
-      classpassReservationId: waitlistEntries.classpassReservationId,
-    })
+    .select(entryColumns)
     .from(waitlistEntries)
     .innerJoin(classes, and(eq(classes.tenantId, waitlistEntries.tenantId), eq(classes.id, waitlistEntries.classId)))
     .where(
@@ -62,6 +66,45 @@ async function liveWaiting(reader: Reader, tenantId: string, classIds: string[],
         gt(classes.startsAt, now),
       ),
     )
+}
+
+/**
+ * Who staff may still add to a class from its line. Before the start that is the
+ * line itself. Once it has started, it is everyone who was still waiting then,
+ * whether or not the sweep has marked them `expired` (`expireWaitlists`), less
+ * anyone who has a place or a no-show on the class by another road. Members
+ * never see it: their line ended at the start.
+ */
+export async function staffLine(reader: Reader, tenantId: string, classIds: string[], now: Date): Promise<WaitingEntry[]> {
+  if (classIds.length === 0) return []
+  const ahead = await liveWaiting(reader, tenantId, classIds, now)
+  const left = await reader
+    .select(entryColumns)
+    .from(waitlistEntries)
+    .innerJoin(classes, and(eq(classes.tenantId, waitlistEntries.tenantId), eq(classes.id, waitlistEntries.classId)))
+    .where(
+      and(
+        eq(waitlistEntries.tenantId, tenantId),
+        anyOf(waitlistEntries.classId, classIds),
+        inArray(waitlistEntries.status, ['waiting', 'expired']),
+        eq(classes.lifecycle, 'active'),
+        lte(classes.startsAt, now),
+        notExists(
+          reader
+            .select({ id: bookings.id })
+            .from(bookings)
+            .where(
+              and(
+                eq(bookings.tenantId, waitlistEntries.tenantId),
+                eq(bookings.classId, waitlistEntries.classId),
+                eq(bookings.clientId, waitlistEntries.clientId),
+                inArray(bookings.state, ['confirmed', 'no_show']),
+              ),
+            ),
+        ),
+      ),
+    )
+  return [...ahead, ...left]
 }
 
 /** How many are waiting on each class, for the timetable's "+N waiting". A class with no line is absent. */
@@ -219,14 +262,19 @@ export interface ClassWaitlistEntry {
   classpassReservationId: string | null
 }
 
-/** Several classes' live lines with who is in them, in queue order — the check-in desk's. A class with no line is absent. */
+/**
+ * Several classes' lines with who is in them, in queue order. A class with no
+ * line is absent. `pastStart`: the check-in desk's, which staff still add from
+ * once the class has started (`staffLine`).
+ */
 export async function listForClasses(
   tenantId: string,
   classIds: string[],
   now: Date = clockNow(),
+  { pastStart = false }: { pastStart?: boolean } = {},
 ): Promise<Map<string, ClassWaitlistEntry[]>> {
   const out = new Map<string, ClassWaitlistEntry[]>()
-  const waiting = await liveWaiting(db, tenantId, classIds, now)
+  const waiting = await (pastStart ? staffLine : liveWaiting)(db, tenantId, classIds, now)
   if (waiting.length === 0) return out
   const names = await db
     .select({ id: clients.id, name: clients.name })
@@ -254,13 +302,13 @@ export async function listForClasses(
   return out
 }
 
-/** A class's live line with who is in it, in queue order — the staff Waitlist panel's rows. */
+/** A class's line with who is in it, in queue order — the staff Waitlist panel's rows (`staffLine`). */
 export async function listForClass(
   tenantId: string,
   classId: string,
   now: Date = clockNow(),
 ): Promise<(ClassWaitlistEntry & { blocked: boolean })[]> {
-  const line = await waitingLine(db, tenantId, classId, now)
+  const line = inLine(await staffLine(db, tenantId, [classId], now))
   if (line.length === 0) return []
   const members = await db
     .select({ id: clients.id, name: clients.name, status: clients.status, deletedAt: clients.deletedAt })

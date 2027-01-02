@@ -391,6 +391,26 @@ describe('corporate packages, requests and sessions over HTTP', { skip: integrat
       assert.equal((await sessionsFrom(requestId)).length, 1, 'exactly one session')
     })
 
+    test('CORP-27 a corporate session recorded after the fact is scheduled, and its instructors are told nothing', async () => {
+      const requestId = await request(memberAtOne)
+      const startsAt = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 30 * 24 * 60 * 60 * 1000)
+      const toldBefore = await harness.db
+        .select()
+        .from(schema.staffUpdates)
+        .where(eq(schema.staffUpdates.recipientStaffId, teacherA.staffId))
+      const res = await schedule(adminAtOne, requestId, {
+        ...at(hereAtOne, teacherA, { startsAt, endsAt: new Date(startsAt.getTime() + 60 * 60 * 1000) }),
+        supporting_instructor_ids: [teacherB.staffId],
+      })
+      assert.equal(res.status, 201, JSON.stringify(res.body))
+      assert.equal((await requestRow(requestId)).status, 'scheduled')
+      const toldAfter = await harness.db
+        .select()
+        .from(schema.staffUpdates)
+        .where(eq(schema.staffUpdates.recipientStaffId, teacherA.staffId))
+      assert.equal(toldAfter.length, toldBefore.length)
+    })
+
     test('CORP-08 scheduling into a room already booked at that time is refused', async () => {
       const first = await scheduled(teacherA)
       const taken = await sessionRow(first.sessionId)

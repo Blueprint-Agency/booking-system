@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button, Dialog, DialogFooter, Input, Label, LoadFailure, namedOptions, Notice, SelectMenu } from "@/components/ui";
 import { answeredElsewhere } from "@/lib/failed-read";
-import { LATEST_DATE, todayIso } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE,todayIso } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
 import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -20,6 +20,7 @@ import {
 import type { StaffRole } from "@/lib/class-seats";
 import { scheduleErrorMessage, type Slot } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
+import { confirmPast } from "@/lib/past-time";
 import { PayInput } from "@/components/schedule/pay-input";
 import { payOrNull, payProblem } from "@/lib/pay";
 import {
@@ -230,7 +231,14 @@ export function ScheduleFromRequestDialog({
       setErr(END_BEFORE_START);
       return;
     }
+    // Busy while the question is up, so a second press sends nothing.
     setSaving(true);
+    // Asked from the start: one already running is past too.
+    const past = await confirmPast("session", timezone, { startsAt: times.startsAt });
+    if (!past) {
+      setSaving(false);
+      return;
+    }
     setErr(null);
     try {
       // A member booked elsewhere at this time is asked about first.
@@ -242,6 +250,7 @@ export function ScheduleFromRequestDialog({
         // Only with a time the member did not propose: a note typed and then
         // left behind by picking one of their slots is not sent.
         note: offProposal ? ptNoteOrNull(note) : null,
+        ...past,
       };
       await withClashConfirm("session", timezone, (extra) =>
         isAdmin
@@ -359,7 +368,7 @@ export function ScheduleFromRequestDialog({
             <Label>Date</Label>
             <Input
               type="date"
-              min={todayIso(timezone)}
+              min={EARLIEST_DATE}
               max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}

@@ -192,7 +192,10 @@ ordered by `bookedAt`. Keep `bookedCount` for back-compat.
 
 `POST /portal/admin/schedule/classes/:id/cancel`. One transaction:
 1. Lock class `FOR UPDATE` (G10); assert `lifecycle='active'`; else idempotent 200/409.
-   A class that has ended is refused `409 class_completed`. One that has **started with members
+   A class that has ended is refused `409 class_completed`, with one exception: an Admin may cancel
+   one recorded after it ended (`created_at` after `ends_at`) once no booking on it is `confirmed`
+   or `no_show`, so a mistyped one can be taken off and recorded again. Its instructor pay goes
+   with it, and nobody is told (CXL-102). One that has **started with members
    checked in** is refused `409 class_has_check_ins { message, checked_in }` until the request
    carries `allow_checked_in: true`: the dialog first says how many are checked in, that they get
    their credits back, and that the instructor is not owed for a cancelled class. It sends the number it
@@ -255,8 +258,12 @@ bookings. The member app shows each overlapping class as a clash before the tap 
   (`package_expires_before_session`): it has one or two members to agree a time with, where one
   short package must not pin a full class to its time. An Unlimited Plan's booking spent no credit,
   and a package already ended before the class is not asked about again (SCH-95).
-- **Created in the past.** A class that would already have ended is `400 starts_at_in_past`. One
-  that has started and is still running can be created (SCH-96).
+- **Created in the past.** A class that would already have ended is `400 starts_at_in_past`
+  unless the request says `allow_past: true`, which the portal sends once staff confirm (SCH-102,
+  SCH-103). Its instructor is paid as for any held class and is told nothing, no check-in nag is
+  sent for it, and members cannot book it. One that has started and is still running needs no flag
+  (SCH-96). A Class Series still starts today or later, and an edit still cannot move an upcoming
+  class into the past. A class recorded this way has ended; an Admin can cancel it once it holds no booking (§3.4).
 
 ---
 

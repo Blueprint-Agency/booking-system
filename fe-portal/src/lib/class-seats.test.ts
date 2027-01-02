@@ -5,6 +5,7 @@ import { capacityLine } from "./capacity";
 import {
   addedMemberLine,
   bookingsToCancel,
+  classCancelOffer,
   memberSearchNotice,
   offersAddMember,
   packagePick,
@@ -223,4 +224,16 @@ test("ADM-04 a member search says searching while it runs, and nothing before a 
   assert.equal(memberSearchNotice({ ...base, searching: true, shown: 2 }), null);
   assert.equal(memberSearchNotice({ ...base, searchable: false }), null);
   assert.equal(memberSearchNotice({ ...base, shown: 2 }), null);
+});
+
+test("CXL-103 an ended class offers Cancel only if it was recorded after it ended, and only with nobody on it", () => {
+  const nobody = { booked: 0, attended: 0, no_show: 0 };
+  const recorded = { lifecycle: "active", ended: true, createdAt: "2027-01-03T00:00:00Z", endsAt: "2027-01-01T04:00:00Z" };
+  assert.equal(classCancelOffer(recorded, nobody), "offer");
+  for (const held of ["booked", "attended", "no_show"] as const) {
+    assert.equal(classCancelOffer(recorded, { ...nobody, [held]: 1 }), "bookings_first", held);
+  }
+  assert.equal(classCancelOffer({ ...recorded, createdAt: "2026-12-01T00:00:00Z" }, nobody), "none");
+  assert.equal(classCancelOffer({ ...recorded, lifecycle: "cancelled" }, nobody), "none");
+  assert.equal(classCancelOffer({ ...recorded, ended: false }, { ...nobody, booked: 3 }), "offer");
 });

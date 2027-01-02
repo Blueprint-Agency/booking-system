@@ -25,7 +25,9 @@ import { bookings } from '../../db/schema/bookings'
 import { purchases, stripePayments } from '../../db/schema/ledger'
 import { toCents, toSgd } from '../../shared/money'
 import { locations } from '../../db/schema/catalog'
-import { corporateRequests, workshops } from '../../db/schema/schedule'
+import { corporateRequests, workshopDays, workshops, workshopTierDays } from '../../db/schema/schedule'
+import { now as clockNow } from '../../lib/clock'
+import { SOLD_BY_STAFF } from '../billing/gift-sale'
 import { requireTenantUrl } from '../tenants/urls'
 import { reportError } from '../../shared/logger'
 import { ConflictError, NotFoundError } from '../../shared/errors'
@@ -398,13 +400,16 @@ async function purchaseReceiptEmail(tenantId: string, receipt: ReceiptRow): Prom
  * must send too.
  *
  * Fills the workshop template's declared variables and carries the place's
- * Receipt, whose Purchase the booking names, paid or free.
+ * Receipt, whose Purchase the booking names, paid or free. A place staff add
+ * once its days are over sends nothing: nobody is told "you're booked" for
+ * something already past. Its Receipt is in their account all the same.
  */
 export async function sendWorkshopPurchaseEmail(
   tenantId: string,
   bookingId: string,
 ): Promise<void> {
   try {
+    if (await addedAfterItEnded(tenantId, bookingId)) return
     await sendTemplatedEmail(await workshopEmail(tenantId, bookingId))
   } catch (err) {
     reportError(err, 'workshop confirmation email failed', {
@@ -413,6 +418,20 @@ export async function sendWorkshopPurchaseEmail(
       bookingId,
     })
   }
+}
+
+/** Whether staff sold this place, and the last day its tier covers has ended. */
+async function addedAfterItEnded(tenantId: string, bookingId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ metadata: purchases.metadata, endsAt: sql<string | null>`max(${workshopDays.endsAt})` })
+    .from(bookings)
+    .innerJoin(purchases, eq(purchases.id, bookings.purchaseId))
+    .innerJoin(workshopTierDays, eq(workshopTierDays.workshopTierId, bookings.workshopTierId))
+    .innerJoin(workshopDays, eq(workshopDays.id, workshopTierDays.workshopDayId))
+    .where(and(eq(bookings.tenantId, tenantId), eq(bookings.id, bookingId)))
+    .groupBy(purchases.metadata)
+  if (!row?.endsAt || new Date(row.endsAt) > clockNow()) return false
+  return (row.metadata as Record<string, string> | null)?.sold_by === SOLD_BY_STAFF.sold_by
 }
 
 /** The workshop confirmation (`sendWorkshopPurchaseEmail`), composed. Throws when the booking is not there. */

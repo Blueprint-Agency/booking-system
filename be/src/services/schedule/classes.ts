@@ -65,6 +65,8 @@ export interface CreateClassInput {
   /** Which packages may pay for the class. Absent = accepts all. */
   packageRule?: PackageRule
   createdByStaffId: string
+  /** Staff were told the class has already ended, and are recording it anyway. */
+  allowPast?: boolean
 }
 
 export type ClassRow = typeof classes.$inferSelect
@@ -87,9 +89,11 @@ export async function createClass(tenantId: string, input: CreateClassInput): Pr
   assertEndsAfterStart(input.startsAt, input.endsAt)
   assertHasCapacity(input)
   // One already running can be put on the timetable — the form opens on the
-  // current hour. One already over is a mistyped time: nobody could book it, and
-  // its instructor would be owed for it.
-  if (input.endsAt <= clockNow()) {
+  // current hour. One already over is a mistyped time unless staff say they mean
+  // it (`allowPast`): no member can book it, and its instructor is owed for it.
+  const now = clockNow()
+  const over = input.endsAt <= now
+  if (over && !input.allowPast) {
     throw new BadRequestError('starts_at_in_past', {
       message: 'That class would already have ended. Pick a date and start time still to come.',
     })
@@ -134,6 +138,9 @@ export async function createClass(tenantId: string, input: CreateClassInput): Pr
         instructorPaySgd:
           input.instructorPaySgd == null ? null : input.instructorPaySgd.toFixed(2),
         createdByStaffId: input.createdByStaffId,
+        // Recorded after the fact: nobody is nagged about a check-in that could
+        // not have been done on the day (bookings/check-in-nag.ts).
+        ...(over ? { checkinNagSentAt: now } : {}),
       })
       .returning()
     let row = rows[0]
@@ -158,17 +165,20 @@ export async function createClass(tenantId: string, input: CreateClassInput): Pr
             ? { supportingInstructorIds: input.supportingInstructorIds }
             : {}),
         },
-        { actorStaffId: input.createdByStaffId },
+        over ? undefined : { actorStaffId: input.createdByStaffId },
       )
     }
     // The main instructor is on the row itself, not added through the roster.
-    await recordSessionAssigned(
-      tenantId,
-      input.createdByStaffId,
-      { kind: 'class', id: row.id },
-      { main: [input.mainInstructorId] },
-      { tx },
-    )
+    // Nobody is told they were assigned a class that is already over.
+    if (!over) {
+      await recordSessionAssigned(
+        tenantId,
+        input.createdByStaffId,
+        { kind: 'class', id: row.id },
+        { main: [input.mainInstructorId] },
+        { tx },
+      )
+    }
     return row
   })
   // A ClassPass booking kept for review because no class was there may place now.
