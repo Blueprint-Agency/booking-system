@@ -17,7 +17,7 @@
  * Dispute's own balance transactions.
  */
 import type Stripe from 'stripe'
-import { and, desc, eq, inArray, isNull, lte, ne, or, type SQL } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm'
 import { db, withTenant } from '../../db'
 import { stripePayments } from '../../db/schema/ledger'
 import { now } from '../../lib/clock'
@@ -84,7 +84,8 @@ export async function captureStripeFees(
   const result: FeeCaptureResult = { recorded: 0, unread: 0, refused: false }
   const due = and(
     eq(stripePayments.tenantId, tenantId),
-    eq(stripePayments.provider, 'stripe'),
+    // In the text, so that `stripe_payments_fee_missing_idx` can serve it.
+    sql`${stripePayments.provider} = 'stripe'`,
     // Stripe keeps its fee on a Refund, so a refunded payment has one too.
     inArray(stripePayments.status, ['succeeded', 'refunded']),
     isNull(stripePayments.feeSgd),

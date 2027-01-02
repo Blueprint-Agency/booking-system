@@ -35,6 +35,7 @@ type StatementSet = {
   /** What has answered in this set. Only a statement that worked can have gone stale. */
   answered: Set<string>
 }
+export const statementSet = (): StatementSet => ({ number: 0, answered: new Set() })
 /** Past this many sets something else is wrong, and nothing is prepared any more. */
 const MOST_SETS = 20
 
@@ -85,11 +86,13 @@ function preparing(sql: TransactionSql, set: StatementSet): TransactionSql {
  *
  * A statement belongs to its connection, never to a Tenant: Row-Level Security
  * reads `app.tenant_id` each time the statement runs, not when it was prepared
- * (`src/test/rls.test.ts`). The driver replaces a connection after an hour at
- * most, and what it had prepared goes with it.
+ * (`src/test/rls.test.ts`). What a connection had prepared goes with it when it
+ * closes (`MAX_LIFETIME_S`, ./index.ts).
+ *
+ * Connections to one database share a `set`, so that the first statement found
+ * to be stale on one of them starts a new set for all.
  */
-export function keepPrepared(sql: Sql): Sql {
-  const set: StatementSet = { number: 0, answered: new Set() }
+export function keepPrepared(sql: Sql, set: StatementSet = statementSet()): Sql {
   const begin = sql.begin as unknown as (...args: unknown[]) => unknown
   sql.begin = ((...args: unknown[]) => {
     const work = args.pop() as (handle: TransactionSql) => unknown

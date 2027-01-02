@@ -1,7 +1,7 @@
 /**
  * Fill a bench database with one large studio and a few small ones, then ANALYZE.
  *
- *   npx tsx tools/bench/seed.ts        (BENCH_DB names the database)
+ *   npx tsx tools/bench/seed.ts        (BENCH_DB names the database, BENCH_YEARS its length of history)
  *
  * Every id is `md5(tenant:table:n)`, so two databases seeded on the same day
  * hold the same rows and an A/B run asks both for the same ids. Dates hang off
@@ -14,13 +14,13 @@ import postgres from 'postgres'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import * as schema from '../../src/db/schema'
 import { seedPolicy } from '../../src/db/seed/policy'
-import { benchDatabaseUrl, PLATFORM_ADMIN, STUDIOS, type Studio } from './config'
+import { benchDatabaseUrl, DAYS_BACK, PLATFORM_ADMIN, STUDIOS, type Studio } from './config'
 
 const client = postgres(benchDatabaseUrl('owner'), { max: 1, onnotice: () => {} })
 
 /** The statements for one studio, in foreign-key order. `:t` is its id, `:x` its seed prefix. */
 function statements(s: Studio): string[] {
-  const days = 365
+  const days = DAYS_BACK
   const ahead = 60
   const classes = (days + ahead) * s.classesPerDay
   const id = (kind: string, n: string) => `md5(':x:${kind}:' || (${n}))::uuid`
@@ -99,7 +99,7 @@ function statements(s: Studio): string[] {
     `insert into purchases (id, tenant_id, client_id, kind, total_sgd, amount_paid_sgd, status, lines, metadata, settled_at, created_at)
      select ${id('sale', 'g')}, ':t', ${pick('client', s.members, 'g')}, (case when g % 10 = 9 then 'pt_package' else 'class_package' end)::purchase_kind, 150, 150,
        (case when g % 60 = 59 then 'refunded' else 'paid' end)::purchase_status, ${line("'Class package'", "'150.00'", "'150.00'")}, '{"item_name":"Class package"}', a.at, a.at
-     from generate_series(0, ${s.sales - 1}) g, lateral (select now() - (${rnd("'a' || g", 380 * 24 * 60)} || ' minutes')::interval as at) a`,
+     from generate_series(0, ${s.sales - 1}) g, lateral (select now() - (${rnd("'a' || g", (days + 15) * 24 * 60)} || ' minutes')::interval as at) a`,
     `insert into client_packages (id, tenant_id, client_id, kind, is_trial, source_class_package_id, source_pt_package_id, credits_or_sessions_remaining,
        expires_at, active, purchased_at, amount_paid_sgd, list_price_sgd, location_id, duration_months, validity_days, purchase_id)
      select ${id('held', 'n')}, ':t', p.client_id, k.kind::client_package_kind, k.kind = 'credit_bundle' and n % 6 = 0,
@@ -109,9 +109,9 @@ function statements(s: Studio): string[] {
        case when k.kind = 'unlimited' then ${id('location', 'n % 4')} end, case when k.kind = 'unlimited' then 3 end, case when k.kind <> 'unlimited' then 90 end, p.id
      from (select *, (row_number() over (order by id))::int as n from purchases where tenant_id = ':t') p,
        lateral (select case when p.kind = 'pt_package' then 'pt' when n % 8 = 0 then 'unlimited' else 'credit_bundle' end as kind) k`,
-    `insert into stripe_payments (tenant_id, payment_intent_id, purchase_id, amount_sgd, kind, client_id, client_package_id, status, method, card_brand, card_last4, refunded_at, created_at)
+    `insert into stripe_payments (tenant_id, payment_intent_id, purchase_id, amount_sgd, kind, client_id, client_package_id, status, method, card_brand, card_last4, refunded_at, fee_sgd, created_at)
      select ':t', 'pi_:x_' || p.id, p.id, 150, p.kind::text::stripe_payment_kind, p.client_id, cp.id, (case when p.status = 'refunded' then 'refunded' else 'succeeded' end)::stripe_payment_status,
-       'card', 'visa', '4242', case when p.status = 'refunded' then p.created_at + interval '3 days' end, p.created_at
+       'card', 'visa', '4242', case when p.status = 'refunded' then p.created_at + interval '3 days' end, 5.60, p.created_at
      from purchases p join client_packages cp on cp.purchase_id = p.id where p.tenant_id = ':t'`,
     `insert into receipts (tenant_id, purchase_id, client_id, number, display_number, issued_at, seller_name, buyer_name, buyer_email, kind, lines, subtotal_sgd, discount_sgd, total_sgd, payments)
      select ':t', p.id, p.client_id, n, 'R-' || lpad(n::text, 6, '0'), p.created_at, 'Bench', c.name, c.email, p.kind, p.lines, 150, 0, 150,
@@ -143,7 +143,7 @@ function statements(s: Studio): string[] {
     // -- private sessions and workshops -----------------------------------------
     `insert into pt_sessions (id, tenant_id, instructor_id, location_id, room_id, starts_at, ends_at, session_type, capacity_online, scheduled_at, scheduled_by_staff_id, instructor_pay_sgd, checkin_nag_sent_at)
      select ${id('pt', 'g')}, ':t', ${id('staff', `3 + g % ${s.staff - 3}`)}, ${id('location', 'g % 4')}, ${id('room', 'g % 12')}, a.at, a.at + interval '1 hour', '1on1', 1, a.at - interval '5 days', ${id('staff', '0')}, 90, a.at + interval '1 day'
-     from generate_series(0, ${s.ptSessions - 1}) g, lateral (select date_trunc('hour', now()) - interval '360 days' + g * (interval '390 days' / ${s.ptSessions}) as at) a`,
+     from generate_series(0, ${s.ptSessions - 1}) g, lateral (select date_trunc('hour', now()) - interval '${days - 5} days' + g * (interval '${days + 25} days' / ${s.ptSessions}) as at) a`,
     `insert into pt_requests (id, tenant_id, client_id, class_type_id, location_id, session_type, status, scheduled_pt_session_id, expires_at, resolved_at, created_at)
      select ${id('ptreq', 'g')}, ':t', ${pick('client', s.members, "'p' || g")}, ${id('type', 'g % 30')}, ${id('location', 'g % 4')}, '1on1', (case when s.starts_at < now() then 'attended' else 'scheduled' end)::pt_request_status, s.id, s.starts_at, s.starts_at - interval '4 days', s.starts_at - interval '6 days'
      from generate_series(0, ${s.ptSessions - 1}) g join pt_sessions s on s.id = ${id('pt', 'g')}`,
@@ -173,11 +173,11 @@ function statements(s: Studio): string[] {
     `insert into email_log (tenant_id, template_slug, recipient_email, recipient_user_id, recipient_user_kind, subject_rendered, body_rendered, status, queued_at, sent_at, outcome_at)
      select ':t', 'booking_confirmed', 'member' || m || '@${s.slug}.test', ${id('client', 'm')}, 'client', 'Your booking', repeat('<p>See you in class.</p>', 40),
        (case when g % 300 = 7 then 'bounced' else 'delivered' end)::email_log_status, a.at, a.at, a.at
-     from generate_series(0, ${s.bookings - 1}) g, lateral (select ${rnd("'e' || g", s.members)} as m, now() - (g % 365) * interval '1 day' - g * interval '1 second' as at) a`,
+     from generate_series(0, ${s.bookings - 1}) g, lateral (select ${rnd("'e' || g", s.members)} as m, now() - (g % ${days}) * interval '1 day' - g * interval '1 second' as at) a`,
     `insert into audit_log (tenant_id, actor_staff_id, actor_type, action, target_table, target_id, payload, created_at)
-     select ':t', ${id('staff', 'g % 3')}, 'staff', (array['PATCH /classes','POST /bookings','check_in','class.cancel'])[1 + g % 4], 'classes', ${pick('class', classes, "'l' || g")}, '{"status":200,"ip":"203.0.113.9"}', now() - (g % 365) * interval '1 day' from generate_series(0, ${s.bookings - 1}) g`,
+     select ':t', ${id('staff', 'g % 3')}, 'staff', (array['PATCH /classes','POST /bookings','check_in','class.cancel'])[1 + g % 4], 'classes', ${pick('class', classes, "'l' || g")}, '{"status":200,"ip":"203.0.113.9"}', now() - (g % ${days}) * interval '1 day' from generate_series(0, ${s.bookings - 1}) g`,
     `insert into auth_events (tenant_id, pool, kind, actor_user_id, subject_user_id, created_at)
-     select ':t', 'client', 'sign_in', ':x-client-' || (g % ${s.members}), ':x-client-' || (g % ${s.members}), now() - (g % 365) * interval '1 day' from generate_series(0, ${s.members * 4 - 1}) g`,
+     select ':t', 'client', 'sign_in', ':x-client-' || (g % ${s.members}), ':x-client-' || (g % ${s.members}), now() - (g % ${days}) * interval '1 day' from generate_series(0, ${s.members * 4 - 1}) g`,
     `insert into staff_updates (tenant_id, recipient_staff_id, kind, payload, created_at)
      select ':t', ${id('staff', `g % ${s.staff}`)}, 'staff_joined', '{"name":"Staff 4","role":"instructor"}', now() - (g % 80) * interval '1 day' from generate_series(0, 299) g`,
     `insert into leave_requests (tenant_id, staff_user_id, type, start_date, end_date, days, leave_year, status, reason)
@@ -205,7 +205,8 @@ async function main() {
     console.log(`${studio.slug}: ${Math.round(performance.now() - started)} ms`)
   }
   await client`insert into platform_auth_users (id, name, email, email_verified) values ('bench-platform', 'Operator', ${PLATFORM_ADMIN}, true)`
-  await client`insert into platform_auth_sessions (id, expires_at, token, user_id) values ('bench-platform-session', now() + interval '7 days', 'bench-platform-token', 'bench-platform')`
+  await client`insert into platform_auth_two_factors (id, secret, backup_codes, user_id) values ('bench-platform', 'invented', '[]', 'bench-platform')`
+  await client`insert into platform_auth_sessions (id, expires_at, token, user_id, second_factor) values ('bench-platform-session', now() + interval '7 days', 'bench-platform-token', 'bench-platform', 'authenticator')`
 
   await client.unsafe('vacuum analyze')
 }

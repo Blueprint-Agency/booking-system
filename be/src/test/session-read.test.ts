@@ -109,6 +109,34 @@ describe('reading a session', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.ok(left > 7 * DAY - 60_000, 'it lasts the full seven days again')
   })
 
+  test('AUTH-51 requests sent together on a session due its extension do not wait for the one that writes it', { timeout: 20_000 }, async () => {
+    const { withTenant } = await import('../db')
+    const { readPoolSession } = await import('../services/auth/better-auth')
+    const { one } = harness.tenants
+    await expireAt(new Date(Date.now() + 6 * DAY - 60_000))
+
+    let extended!: () => void
+    let finish!: () => void
+    const written = new Promise<void>(resolve => (extended = resolve))
+    const held = new Promise<void>(resolve => (finish = resolve))
+    const token = headers.Authorization!.slice('Bearer '.length)
+    // A slow request: it has extended the session and not finished.
+    const slow = withTenant(one.id, async () => {
+      const session = await readPoolSession('staff', token)
+      extended()
+      await held
+      return session
+    })
+    await written
+    try {
+      assert.equal((await me(headers)).status, 200, 'answered while the other is still open')
+    } finally {
+      finish()
+    }
+    assert.equal((await slow)?.email, EMAIL)
+    assert.ok((await sessions())[0]!.expiresAt.getTime() - Date.now() > 7 * DAY - 60_000, 'and it was extended')
+  })
+
   test('AUTH-25 no pool takes a session token without its signature, or lists the sessions a person holds', async () => {
     const email = `signed-${Date.now().toString(36)}@session.test`
     const [client, staff, platform] = [
