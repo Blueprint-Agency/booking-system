@@ -1326,6 +1326,41 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal(granted!.purchaseId, newer.metadata.purchase_id)
   })
 
+  test('PRM-37 a promo code on a purchase paid across two cards is spent by the first card, and comes back only when both are refunded', async () => {
+    const code = `SPLIT-${run.slice(-6).toUpperCase()}`
+    const [promo] = await harness.db
+      .insert(schema.promoCodes)
+      .values({ tenantId: one.id, code, label: 'Ten off', kind: 'amount', amountOffSgd: '10.00', maxRedemptions: 1, appliesToAll: true, createdByStaffId: one.admin.id })
+      .returning({ id: schema.promoCodes.id })
+    const used = async () =>
+      (await harness.db.select().from(schema.promoCodeRedemptions).where(eq(schema.promoCodeRedemptions.promoCodeId, promo!.id))).map(r => r.status)
+    const who = await member(one)
+    const other = await member(one)
+
+    await expectStatus(await buyClass(who, one.bundleId, { promo_code: code }), 200)
+    assert.equal(sessionTotal(lastSession().params), 14000)
+    const firstIntent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent: firstIntent, amountTotal: 5000 }), 200)
+    assert.deepEqual(await used(), ['consumed'], 'held no longer, so it cannot lapse before the second card')
+    assert.equal((await packagesOf(who)).length, 0)
+    await expectStatus(await buyClass(other, one.bundleId, { promo_code: code }), 400, 'promo_code_invalid')
+    await expectStatus(await buyClass(who, one.bundleId, { promo_code: code }), 400, 'promo_code_invalid')
+
+    const [open] = await purchasesOf(who)
+    await expectStatus(await resume(who, open!.id), 200)
+    assert.equal(sessionTotal(lastSession().params), 9000, 'the rest of the discounted price')
+    const secondIntent = `pi_${randomUUID()}`
+    await expectStatus(await deliver({ intent: secondIntent, amountTotal: 9000 }), 200)
+    const [granted] = await packagesOf(who)
+    assert.deepEqual([granted!.amountPaidSgd, granted!.appliedPromoCodeId], ['140.00', promo!.id])
+    assert.deepEqual(await used(), ['consumed'])
+
+    await expectStatus(await deliverRefund(firstIntent, 5000), 200)
+    assert.deepEqual(await used(), ['consumed'], 'the other card still pays for the package')
+    await expectStatus(await deliverRefund(secondIntent, 9000), 200)
+    assert.deepEqual(await used(), ['refunded'])
+  })
+
   test('PAY-62 a part-paid Purchase one of whose payments the studio returned from the provider dashboard can still be resumed for what is owed', async () => {
     const who = await member(one)
     await expectStatus(await buyClass(who, one.bundleId), 200)
