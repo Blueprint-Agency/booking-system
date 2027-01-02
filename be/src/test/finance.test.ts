@@ -752,13 +752,13 @@ describe('Finance over HTTP', { skip: integrationTestsEnabled ? false : SKIP_REA
     assert.equal(addOn.user_name, mia.name)
   })
 
-  test('FIN-13 a paid workshop ticket is a Workshop row with its money', async () => {
+  test('FIN-13, FIN-167 a paid workshop ticket is a Workshop row with its money, and says whose and for which workshop',async () => {
     const l = await ledger(adminAtOne, PERIOD)
     const row = one_(l, ids.ticket, 'workshop_ticket')
     assert.equal(row.type, 'workshop')
     assert.equal(row.variant, WORKSHOP_NAME)
     assert.equal(row.user_name, noor.name)
-    assert.equal(row.client_id, noor.id)
+    assert.equal(row.client_id, noor.clientId)
     assert.equal(row.workshop_id, ids.workshop)
     assert.equal(row.list_price_sgd, 90)
     assert.equal(row.paid_sgd, 81)

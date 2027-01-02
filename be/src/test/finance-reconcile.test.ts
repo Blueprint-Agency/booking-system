@@ -520,7 +520,7 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     assert.ok(afterDeletion.rows.every(r => r.user_name === null), 'and none of them names the member')
   })
 
-  test('FIN-76 a permanently deleted member’s workshop tickets stay in Finance, in the same figures and under the workshop’s Location, while their bookings go', async () => {
+  test('FIN-76, FIN-167 a permanently deleted member’s workshop tickets stay in Finance, in the same figures and under the workshop’s Location, while their bookings go', async () => {
     const ivy = await member('ivy')
     const [staffRow] = await harness.db
       .select({ id: schema.staffUsers.id })
