@@ -38,6 +38,8 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
 
   const run = Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36)
   const ALL = ['schedule_classes', 'take_pt_bookings', 'manage_rosters'].sort()
+  /** What a new Instructor starts with. */
+  const NEW = ['schedule_classes', 'manage_rosters'].sort()
   const HOUR = 60 * 60 * 1000
   const DAY = 24 * HOUR
 
@@ -308,17 +310,18 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
     await harness?.close()
   })
 
-  test('STF-27 an Instructor invited with no permissions stated holds all three: me and the staff list say so, an admin is listed with null, and they schedule as today', async () => {
+  test('STF-27 an Instructor invited with no permissions stated starts with Schedule classes on and Manage PT sessions off: me and the staff list say so, an admin is listed with null, and they schedule as today', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
     const tara = await inviteInstructor(studio, admin, 'tara')
 
     const profile = await me(tara)
     assert.equal(profile.role, 'instructor')
-    assert.deepEqual([...profile.permissions].sort(), ALL)
+    assert.deepEqual([...profile.permissions].sort(), NEW)
     assert.deepEqual([...(await me(admin)).permissions].sort(), ALL, 'an admin resolves to everything')
 
-    assert.deepEqual([...(await listed(admin, tara.id)).permissions].sort(), ALL)
+    assert.deepEqual([...(await listed(admin, tara.id)).permissions].sort(), NEW)
+    await refused(await ptQueue(tara), 'take_pt_bookings')
     assert.equal((await listed(admin, admin.id)).permissions, null)
 
     const created = await json(await createClass(studio, tara), 201)
@@ -495,21 +498,21 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
       .from(schema.staffUsers)
       .where(and(eq(schema.staffUsers.tenantId, studio.id), eq(schema.staffUsers.email, adminInvite)))
     assert.equal(invited.length, 0)
-    assert.deepEqual([...(await instructorsRow(studio, tara.id))!.permissions].sort(), ALL)
+    assert.deepEqual([...(await instructorsRow(studio, tara.id))!.permissions].sort(), NEW)
 
     await json(await setPermissions(admin, tara.id, ['schedule_classes', 'schedule_classes']), 400)
-    assert.deepEqual([...(await instructorsRow(studio, tara.id))!.permissions].sort(), ALL)
+    assert.deepEqual([...(await instructorsRow(studio, tara.id))!.permissions].sort(), NEW)
   })
 
-  test('STF-31 a role change from Admin to Instructor yields all three; Instructor to Admin and back keeps what was set', async () => {
+  test('STF-31 an Admin made an Instructor for the first time starts as a new one does; Instructor to Admin and back keeps what was set', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
     const peer = await adminAt(studio, 'peer')
     const tara = await inviteInstructor(studio, admin, 'tara')
 
     const demoted = await json(await send(`/portal/admin/staff/${peer.id}`, admin.headers, 'PATCH', { role: 'instructor' }), 200)
-    assert.deepEqual([...demoted.permissions].sort(), ALL)
-    assert.deepEqual([...(await me(peer)).permissions].sort(), ALL)
+    assert.deepEqual([...demoted.permissions].sort(), NEW)
+    assert.deepEqual([...(await me(peer)).permissions].sort(), NEW)
 
     await json(await setPermissions(admin, tara.id, ['manage_rosters']), 200)
     const promoted = await json(await send(`/portal/admin/staff/${tara.id}`, admin.headers, 'PATCH', { role: 'admin' }), 200)
@@ -539,7 +542,7 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
   test('STF-36 with Manage PT sessions off, the PT queue read, scheduling a request and cancelling a PT session are refused 403 forbidden_permission and change nothing; an Admin on the same routes is never refused; back on, they work as today', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
-    const tara = await inviteInstructor(studio, admin, 'tara')
+    const tara = await inviteInstructor(studio, admin, 'tara', ALL)
     const member = await memberAt(studio, 'member')
     const taken = await ptRequest(studio, member)
     const waiting = await ptRequest(studio, member)
@@ -580,7 +583,7 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
   test('STF-37 with Manage PT sessions switched off since, a PT session an Admin scheduled the Instructor for is on their timetable and check-in desk, and they check the member in', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
-    const tara = await inviteInstructor(studio, admin, 'tara')
+    const tara = await inviteInstructor(studio, admin, 'tara', ALL)
     const member = await memberAt(studio, 'member')
     const request = await ptRequest(studio, member)
 
@@ -617,7 +620,7 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
     const studio = await freshStudio()
     const admin = await adminAt(studio)
     const tara = await inviteInstructor(studio, admin, 'tara')
-    const omar = await inviteInstructor(studio, admin, 'omar')
+    const omar = await inviteInstructor(studio, admin, 'omar', ALL)
     const member = await memberAt(studio, 'member')
     const request = await ptRequest(studio, member)
     const schedule = (id: string, instructor: Staff) =>
@@ -641,7 +644,7 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
       assert.match(body.message, /can't be chosen for PT sessions/)
     }
 
-    await json(await setPermissions(admin, tara.id, ['schedule_classes']), 200)
+    // Tara is new, so PT is off for her until an Admin says.
     assert.deepEqual(await forPt(), { [tara.id]: false, [omar.id]: true })
     await notForPt(await schedule(request, tara))
     assert.equal((await ptRequestRow(request)).status, 'pending')
@@ -736,8 +739,8 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
     await json(await setPermissions(adminA, atA.id, ['manage_rosters']), 200)
 
     assert.deepEqual((await me(atA)).permissions, ['manage_rosters'])
-    assert.deepEqual([...(await me(atB)).permissions].sort(), ALL)
-    assert.deepEqual([...(await listed(adminB, atB.id)).permissions].sort(), ALL)
+    assert.deepEqual([...(await me(atB)).permissions].sort(), NEW)
+    assert.deepEqual([...(await listed(adminB, atB.id)).permissions].sort(), NEW)
     await refused(await createClass(a, atA), 'schedule_classes')
     await json(await createClass(b, atB), 201)
   })
@@ -1029,10 +1032,11 @@ describe('Instructor Permissions', { skip: integrationTestsEnabled ? false : SKI
   test('PKG-142 members are offered the active Instructors who may Manage PT sessions: not one with the switch off, nor an Admin who was once an Instructor', async () => {
     const studio = await freshStudio()
     const admin = await adminAt(studio)
-    const tara = await inviteInstructor(studio, admin, 'tara')
-    const omar = await inviteInstructor(studio, admin, 'omar')
+    const tara = await inviteInstructor(studio, admin, 'tara', ALL)
+    const omar = await inviteInstructor(studio, admin, 'omar', ALL)
+    await inviteInstructor(studio, admin, 'new')
     const member = await memberAt(studio, 'member')
-    assert.deepEqual((await offeredTo(member)).sort(), [tara.id, omar.id].sort())
+    assert.deepEqual((await offeredTo(member)).sort(), [tara.id, omar.id].sort(), 'and not one just invited')
 
     await json(await setPermissions(admin, tara.id, ['schedule_classes', 'manage_rosters']), 200)
     assert.deepEqual(await offeredTo(member), [omar.id])

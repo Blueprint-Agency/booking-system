@@ -54,7 +54,7 @@ describe('PT request preferences over HTTP', { skip: integrationTestsEnabled ? f
       .values({ tenantId, email, name: `${handle} ${run}`, role, status: 'active', authUserId: authUser!.id })
       .returning({ id: schema.staffUsers.id })
     if (role === 'instructor') {
-      await harness.db.insert(schema.instructors).values({ tenantId, staffUserId: row!.id })
+      await harness.db.insert(schema.instructors).values({ tenantId, staffUserId: row!.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
     }
     return { staffId: row!.id, headers }
   }

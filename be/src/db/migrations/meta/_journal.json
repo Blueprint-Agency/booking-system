@@ -1212,6 +1212,13 @@
       "when": 1798912798727,
       "tag": "0172_staff_joined_on",
       "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1798913111525,
+      "tag": "0173_new_instructors_start_without_pt",
+      "breakpoints": true
     }
   ]
 }

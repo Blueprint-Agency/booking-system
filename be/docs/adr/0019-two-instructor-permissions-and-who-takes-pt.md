@@ -41,6 +41,12 @@ switch goes off, is granted bound to the Instructor the member picked. A bound p
 private session keeps its Instructors, and every other edit of it saves. An Admin may put a bound
 member's session with somebody else, as before.
 
+**A new Instructor starts with Manage PT sessions off**, and Schedule classes on. Now that the switch
+puts a name in front of members, it is an Admin's yes, not something to remember to take away. It is
+the column's default (`DEFAULT_INSTRUCTOR_PERMISSIONS`), so it holds wherever an Instructor is made:
+an invitation that states nothing, an Admin made an Instructor for the first time, an import that
+names none. Someone who has a profile row keeps what it holds. 0012's default was everything.
+
 **Working a roster is role membership.** Every Instructor may search for, book, cancel and bring back
 members, and work the Waitlist, on a class they lead. On anyone else's it is `403 not_your_session`,
 as it was.
@@ -65,5 +71,8 @@ page, and on Save, not at a touch. The invitation states them too. The Info dial
 - **API contract.** `GET /portal/admin/instructors` rows gain `for_pt`. Giving PT to somebody else is
   `400 instructor_not_for_pt` with a sentence on a session, and `instructor_not_active` on a package.
   `GET /public/instructors` lists only who may be given PT.
-- **No migration.** Existing grants stand as they are; an Instructor whose Take PT bookings was off is
-  simply not offered from the day this ships.
+- **No stored grant changes.** The migration moves the column's default alone. An Instructor whose Take
+  PT bookings was on is offered from the day this ships, and one whose was off is not.
+- **An archive from before the permissions column** restores its Instructors with every permission, as
+  they had then and as migration 0097 gave those in the database: `upgradeArchiveRows` says so, since
+  the default no longer does. An archive that carries the column is restored as it is.

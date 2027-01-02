@@ -706,7 +706,7 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
       .values({ tenantId: one.id, name: `${NAME} bound pt`, sessionType: '1on1', numSessions: 5, validityDays: 90, priceSgd: '400.00', instructorBound: true })
       .returning({ id: schema.ptPackages.id })
     const leaver = await staffAt(one, 'leaver', 'instructor')
-    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: leaver.id })
+    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: leaver.id, permissions: ['take_pt_bookings'] })
 
     const cy = await member(one)
     await expectStatus(await checkout(cy, { package_kind: 'pt', package_id: bound!.id, instructor_id: leaver.id }), 200)
@@ -738,7 +738,7 @@ describe('buying packages over HTTP', { skip: integrationTestsEnabled ? false : 
       ])
       .returning({ id: schema.ptPackages.id })
     const coach = await staffAt(one, 'offered-coach', 'instructor')
-    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: coach.id })
+    await harness.db.insert(schema.instructors).values({ tenantId: one.id, staffUserId: coach.id, permissions: ['take_pt_bookings'] })
     const permit = async (permissions: string[]) =>
       expectStatus(await asAdmin('PATCH', `/staff/${coach.id}`, { permissions }), 200)
     const choose = (who: Member, packageId: string) =>

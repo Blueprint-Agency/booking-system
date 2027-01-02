@@ -26,8 +26,10 @@ export const instructorPermissionEnum = pgEnum('instructor_permission', [
 export type InstructorPermission = (typeof instructorPermissionEnum.enumValues)[number]
 /** The ones an Admin can switch off, and so the only ones a route may require. */
 export type InstructorSwitch = Exclude<InstructorPermission, 'manage_rosters'>
-/** Every Instructor Permission: what a new Instructor gets, and what an Admin resolves to. */
+/** Every Instructor Permission: what an Admin resolves to. */
 export const ALL_INSTRUCTOR_PERMISSIONS: readonly InstructorPermission[] = instructorPermissionEnum.enumValues
+/** What a new Instructor starts with: an Admin turns Manage PT sessions on for those who take it (be/docs/adr/0019). */
+export const DEFAULT_INSTRUCTOR_PERMISSIONS: readonly InstructorPermission[] = ['schedule_classes', 'manage_rosters']
 export const invitationStatusEnum = pgEnum('invitation_status', ['pending', 'accepted', 'revoked', 'expired'])
 
 // Sign-in audit log (`auth_events`). The pools are the three Better Auth

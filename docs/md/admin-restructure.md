@@ -859,11 +859,11 @@ Two staff roles in the system: `admin` and `instructor`. The `staff_role` type h
 
 - **Every Instructor works the rosters of the classes they lead:** search members, book a member (a free online seat, else a buffer seat), join, promote and remove on the Waitlist, cancel a member's booking (Return or Keep credit) or bring it back. It was a third switch, `manage_rosters`; the key stays in the API, always reported as held, so a portal tab from before keeps working, and setting it changes nothing.
 - **Turning Manage PT sessions off** takes them off members' checkout and every PT picker at once. What they already have stays theirs: packages bound to them, a purchase paid for or being paid, and private sessions on the calendar.
-- **Both are on** for every existing Instructor and every newly invited one, so nothing changes at release. An instructor who "should not do any type of scheduling" is one with both switched off.
+- **A new Instructor starts with Schedule classes on and Manage PT sessions off.** An admin turns PT on for those who take it. An instructor who "should not do any type of scheduling" is one with both switched off.
 - **Never a role, never on an Admin.** Admins hold every permission and are never gated by one; the API refuses an attempt to set permissions on an Admin (or to promote someone to Admin and set them in the same request), and the Staff list offers Permissions on an Instructor's row alone.
 - **What an Instructor needs to teach is not a permission:** their own timetable, check-in by scan, code or manual tick, their own leave, teaching log and profile stay whatever the switches say.
 - **Immediate.** A change is felt on the instructor's very next request, with no sign-out. A class or series made while a switch was on stays on the timetable when it is turned off; only an admin can then cancel it.
-- **Set at invitation.** The invite dialog offers the two switches when the role picker says Instructor; an invitation with none stated gives both. A staff member changed from Admin to Instructor starts with both; one changed from Instructor to Admin keeps their switches for a later demotion.
+- **Set at invitation.** The invite dialog offers the two switches when the role picker says Instructor, Schedule classes on and Manage PT sessions off; an invitation with none stated gives the same. So does changing an Admin to Instructor for the first time; one changed from Instructor to Admin keeps their switches for a later demotion.
 - **The backend refuses, the portal hides.** A refused action answers `403 forbidden_permission`, which the portal renders as "You do not have permission for this. Ask an admin." Hiding is a convenience; the backend is the truth.
 - **Per studio.** A person who teaches at two studios is trusted separately by each.
 - Every change goes through the staff audit trail like any other staff edit.
@@ -879,7 +879,7 @@ Two staff roles in the system: `admin` and `instructor`. The `staff_role` type h
 - **Nobody registers themselves as staff.** An email nobody invited gets no account and no email. Typed into the portal's sign-in form or "Forgot password", it is told it is not registered as staff at this studio and to ask a studio admin for an invitation. Archived and deleted staff are told the same.
 
 **Invitation flow:**
-- Inviter enters the invitee's email and role (Admin or Instructor), and for an Instructor the two Instructor Permissions (both on unless changed). No locations are captured.
+- Inviter enters the invitee's email and role (Admin or Instructor), and for an Instructor the two Instructor Permissions (Schedule classes on and Manage PT sessions off, unless changed). No locations are captured.
 - System sends a magic-link invite email. Invitee clicks link → sets password → lands on `/admin` (dashboard, with the first active location selected in the location switcher).
 
 **Invite token:**

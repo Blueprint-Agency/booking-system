@@ -91,7 +91,11 @@ describe('Staff attention: admin and permission Updates', { skip: integrationTes
   /** Invite and accept, returning the one who joined. Optionally name them on accepting. */
   const join = async (studio: Studio, admin: Staff, name: string, role: 'admin' | 'instructor'): Promise<Staff> => {
     const email = `${name}@${studio.slug}.test`
-    await json(await send('/portal/admin/staff/invite', admin.headers, 'POST', { email, role }), 201)
+    const permissions = ['schedule_classes', 'take_pt_bookings', 'manage_rosters']
+    await json(
+      await send('/portal/admin/staff/invite', admin.headers, 'POST', { email, role, ...(role === 'instructor' ? { permissions } : {}) }),
+      201,
+    )
     const [invitation] = await harness.db
       .select({ token: schema.staffInvitations.token, staffUserId: schema.staffInvitations.staffUserId })
       .from(schema.staffInvitations)

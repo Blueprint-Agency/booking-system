@@ -11,6 +11,9 @@ export const INSTRUCTOR_PERMISSIONS = ["schedule_classes", "take_pt_bookings"] a
 
 export type InstructorPermission = (typeof INSTRUCTOR_PERMISSIONS)[number];
 
+/** What a new Instructor starts with, as the backend has it: an Admin turns PT on for those who take it. */
+export const DEFAULT_PERMISSIONS: readonly InstructorPermission[] = ["schedule_classes"];
+
 export const PERMISSION_LABEL: Record<InstructorPermission, string> = {
   schedule_classes: "Schedule classes",
   take_pt_bookings: "Manage PT sessions",

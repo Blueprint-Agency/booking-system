@@ -489,7 +489,7 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
   // Only an admin acts as a member, so the role takes those sessions with it.
   if (changingRole && !isTopRank(row.role)) await endImpersonationsBy(db, tenantId, target.authUserId)
   // An Instructor's profile row is where their permissions live. A staff member
-  // made an Instructor here gets one with the default, everything, unless they
+  // made an Instructor here gets one with the default, PT off, unless they
   // already have one from before a promotion — that one is kept as it is. A
   // change of role to Admin leaves the row alone, permissions included.
   if (changingRole && row.role === 'instructor') await ensureInstructorProfile(db, tenantId, targetStaffId)

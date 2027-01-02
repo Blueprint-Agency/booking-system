@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { INSTRUCTOR_PERMISSIONS, knownPermissions, mayDo, permissionsToSave } from "@/lib/instructor-permissions";
+import { DEFAULT_PERMISSIONS, INSTRUCTOR_PERMISSIONS, knownPermissions, mayDo, permissionsToSave } from "@/lib/instructor-permissions";
 import { INSTRUCTOR_NAV_ITEMS, instructorNavItems } from "./instructor-nav-items";
 
 // Beside the nav items test: every button and nav item a switch governs is
@@ -20,6 +20,7 @@ test("STF-34 an instructor may do only what their permissions hold", () => {
 
 test("STF-67 the switches are the two an admin sets, and a save keeps manage_rosters for a backend that still asks for it", () => {
   assert.deepEqual([...INSTRUCTOR_PERMISSIONS], ["schedule_classes", "take_pt_bookings"]);
+  assert.deepEqual([...DEFAULT_PERMISSIONS], ["schedule_classes"], "PT is off on a new invitation");
   assert.deepEqual(permissionsToSave([]), ["manage_rosters"]);
   assert.deepEqual(permissionsToSave(knownPermissions(["manage_rosters", "take_pt_bookings"])), ["take_pt_bookings", "manage_rosters"]);
 });

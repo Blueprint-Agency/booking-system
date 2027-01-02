@@ -53,7 +53,7 @@ const roleField = z.enum(['admin', 'instructor'], { message: 'A role is either a
 const inviteSchema = z.object({
   email: emailField,
   role: roleField.optional(), // default 'admin' in the service
-  // An Instructor's permissions from their first sign-in; omitted = everything.
+  // An Instructor's permissions from their first sign-in; omitted = the column's default, PT off.
   permissions: permissionsSchema.optional(),
 })
 

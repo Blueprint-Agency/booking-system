@@ -65,7 +65,7 @@ export interface InviteAdminInput {
   invitedByStaffId: string
   /**
    * An Instructor's permissions from their first sign-in (be/docs/adr/0012).
-   * Omitted: the column's default, everything. On an admin invitation it is
+   * Omitted: the column's default, Schedule classes alone. On an admin invitation it is
    * refused `permissions_require_instructor`, as a staff update is.
    */
   permissions?: InstructorPermission[]
@@ -154,7 +154,7 @@ export async function writePendingStaff(
   // Instructor role requires a profile row, which holds their Instructor
   // Permissions. The permissions the invitation
   // stated go on it now, so a teach-only instructor is teach-only from their
-  // first sign-in; unstated, the column's default gives everything.
+  // first sign-in; unstated, the column's default stands.
   if (input.role === 'instructor') {
     await tx.insert(instructors).values({
       tenantId: input.tenantId,

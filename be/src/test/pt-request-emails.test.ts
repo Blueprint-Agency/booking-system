@@ -102,7 +102,7 @@ describe('private session request emails over HTTP', { skip: integrationTestsEna
       .insert(schema.staffUsers)
       .values({ tenantId: at.id, email, name, role, status: 'active', authUserId: authUser!.id })
       .returning({ id: schema.staffUsers.id })
-    if (role === 'instructor') await harness.db.insert(schema.instructors).values({ tenantId: at.id, staffUserId: row!.id })
+    if (role === 'instructor') await harness.db.insert(schema.instructors).values({ tenantId: at.id, staffUserId: row!.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
     return { staffId: row!.id, name, headers }
   }
 

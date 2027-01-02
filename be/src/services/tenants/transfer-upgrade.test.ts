@@ -28,13 +28,16 @@ test("an instructor's Assigned Days move onto their staff row, and admins keep t
     { id: ADA, role: 'instructor', annual_leave_days: 20, medical_leave_days: 10, study_leave_days: 3 },
     { id: ANNA, role: 'admin' },
   ])
-  assert.deepEqual(rows.instructors, [{ staff_user_id: ADA, photo_r2_key: null }])
+  // From before Instructor Permissions too, when every instructor could do all of it.
+  assert.deepEqual(rows.instructors, [
+    { staff_user_id: ADA, photo_r2_key: null, permissions: '{schedule_classes,take_pt_bookings,manage_rosters}' },
+  ])
 })
 
 test('an archive already in the current shape is returned as it was', () => {
   const current = {
     staff_users: [{ id: ANNA, role: 'admin', annual_leave_days: 14, medical_leave_days: 14, study_leave_days: 7 }],
-    instructors: [{ staff_user_id: ADA, photo_r2_key: null }],
+    instructors: [{ staff_user_id: ADA, photo_r2_key: null, permissions: '{}' }],
     leave_requests: [{ id: 'r1', staff_user_id: ANNA }],
     // Current means it carries Entities, as every archive has since 0142.
     entities: [{ id: 'e1', name: 'Yoga', slug: 'yoga', position: 0, archived_at: null }],

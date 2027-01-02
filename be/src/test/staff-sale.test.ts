@@ -129,7 +129,7 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
     instructor = await fixtures.staffAt(one, fixtures.at('instructor'), 'instructor')
     await harness.db
       .insert(schema.instructors)
-      .values({ tenantId: one.id, staffUserId: instructor.row.id })
+      .values({ tenantId: one.id, staffUserId: instructor.row.id, permissions: ['schedule_classes', 'take_pt_bookings', 'manage_rosters'] })
       .onConflictDoNothing()
 
     const locationOf = async (tenant: Tenant) =>
@@ -340,8 +340,8 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
     const quiet = await fixtures.staffAt(one, fixtures.at('quiet-instructor'), 'instructor')
     const promoted = await fixtures.staffAt(one, fixtures.at('promoted'), 'admin')
     await harness.db.insert(schema.instructors).values([
-      { tenantId: one.id, staffUserId: quiet.row.id },
-      { tenantId: one.id, staffUserId: promoted.row.id },
+      { tenantId: one.id, staffUserId: quiet.row.id, permissions: ['take_pt_bookings'] },
+      { tenantId: one.id, staffUserId: promoted.row.id, permissions: ['take_pt_bookings'] },
     ])
     const clientId = await member()
     const pt = { package_kind: 'pt', price_sgd: '500', package_id: boundPtId }

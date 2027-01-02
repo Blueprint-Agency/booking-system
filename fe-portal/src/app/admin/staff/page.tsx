@@ -51,7 +51,7 @@ import { Link } from "@/components/ui/link";
 import { isPlaceholderEmail } from "@/lib/placeholder-email";
 import { joinedDay } from "@/lib/staff-joined";
 import {
-  INSTRUCTOR_PERMISSIONS,
+  DEFAULT_PERMISSIONS,
   knownPermissions,
   permissionsToSave,
   type InstructorPermission,
@@ -868,10 +868,7 @@ function InviteStaffDialog({
 }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>(defaultRole);
-  // Both on: the common case needs no clicks, and matches the backend's default.
-  const [permissions, setPermissions] = useState<InstructorPermission[]>([
-    ...INSTRUCTOR_PERMISSIONS,
-  ]);
+  const [permissions, setPermissions] = useState<InstructorPermission[]>([...DEFAULT_PERMISSIONS]);
   const [submitting, run] = useBusy();
 
   return (
@@ -881,7 +878,7 @@ function InviteStaffDialog({
       title="Invite staff"
       description="The emailed sign-up link expires in 7 days."
       // The permissions are buttons, which the dialog can't see change.
-      dirty={email !== "" || role !== defaultRole || permissions.length !== INSTRUCTOR_PERMISSIONS.length}
+      dirty={email !== "" || role !== defaultRole || permissions.join() !== DEFAULT_PERMISSIONS.join()}
       busy={submitting}
     >
       <form
