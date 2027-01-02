@@ -422,6 +422,8 @@ export async function createManualPtSession(
         lifecycle: 'active',
         scheduledAt: at,
         scheduledByStaffId: input.actorStaffId,
+        // Recorded after the fact: no check-in nag (bookings/check-in-nag.ts).
+        ...(input.endsAt <= at ? { checkinNagSentAt: at } : {}),
       })
       .returning({ id: ptSessions.id })
 
@@ -448,13 +450,16 @@ export async function createManualPtSession(
     for (const member of input.members) {
       await seatMember(tx, tenantId, seatSession, member, input)
     }
-    await recordSessionAssigned(
-      tenantId,
-      input.actorStaffId,
-      { kind: 'pt_session', id: session!.id },
-      { main: [input.instructorId] },
-      { tx },
-    )
+    // Nothing to tell them of one already over.
+    if (input.endsAt > at) {
+      await recordSessionAssigned(
+        tenantId,
+        input.actorStaffId,
+        { kind: 'pt_session', id: session!.id },
+        { main: [input.instructorId] },
+        { tx },
+      )
+    }
     return { ptSessionId: session!.id, ptRequestId: req!.id }
   })
   // Staff booked them in: each member is told their session is confirmed,
@@ -725,7 +730,8 @@ async function cancelSeat(
       clientId: seat.clientId,
       clientPackageId: seat.clientPackageId,
       ptSessionId: input.ptSessionId,
-      late: !input.wasWithinWindow && !input.undo,
+      late: !input.wasWithinWindow,
+      takingBack: input.undo ?? false,
       actedByStaffId: input.actorStaffId,
     })
   }

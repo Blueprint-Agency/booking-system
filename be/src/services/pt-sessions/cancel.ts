@@ -368,7 +368,7 @@ async function cancelPtRequestInTx(
   const now = clockNow()
 
   const undo =
-    undoAsked && session.startsAt <= now && mayBeCancelledAfterStart(req.origin, session.scheduledAt, session.startsAt)
+    undoAsked && session.startsAt <= now && mayBeCancelledAfterStart(session.scheduledAt, session.startsAt)
   if (byPerson && !undo) refuseOnceStarted(session.startsAt, now)
   if (undo) await assertNoSeatMarked(tx, tenantId, session.id)
 
@@ -390,12 +390,14 @@ async function cancelPtRequestInTx(
     if (source === 'instructor' && settled.status === 'cancelled_after_scheduled') {
       await tellAdminsOfInstructorCancel(tenantId, req.clientId, session, resolvedByStaffId)
     }
-    await recordPtSessionCancelled(tenantId, {
-      ptSessionId: session.id,
-      source,
-      actorStaffId: resolvedByStaffId,
-      memberClientId: clientId ?? req.clientId,
-    })
+    if (!undo) {
+      await recordPtSessionCancelled(tenantId, {
+        ptSessionId: session.id,
+        source,
+        actorStaffId: resolvedByStaffId,
+        memberClientId: clientId ?? req.clientId,
+      })
+    }
     return settled
   }
 
@@ -485,7 +487,8 @@ async function cancelPtRequestInTx(
       clientId: req.clientId,
       clientPackageId: req.debitedClientPackageId,
       ptSessionId: session.id,
-      late: !wasWithinWindow && !undo,
+      late: !wasWithinWindow,
+      takingBack: undo,
       actedByStaffId: resolvedByStaffId,
     })
   }
@@ -538,13 +541,16 @@ async function cancelPtRequestInTx(
     .set({ status: 'cancelled_after_scheduled', resolvedAt: now, resolvedByStaffId, cancelSource: source })
     .where(and(eq(ptRequests.tenantId, tenantId), eq(ptRequests.id, ptRequestId)))
 
-  // The session's instructors: told when a member left or an admin cancelled.
-  await recordPtSessionCancelled(tenantId, {
-    ptSessionId: session.id,
-    source,
-    actorStaffId: resolvedByStaffId,
-    memberClientId: clientId ?? req.clientId,
-  })
+  // The session's instructors: told when a member left or an admin cancelled,
+  // not when a session recorded late is taken back.
+  if (!undo) {
+    await recordPtSessionCancelled(tenantId, {
+      ptSessionId: session.id,
+      source,
+      actorStaffId: resolvedByStaffId,
+      memberClientId: clientId ?? req.clientId,
+    })
+  }
 
   // NTF-11: every member the session booked is told — the requester with the
   // sessions returned to them, a 2-on-1 partner, who paid nothing, without.

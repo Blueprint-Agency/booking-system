@@ -52,7 +52,7 @@ import {
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError, type Api } from "@/lib/api";
 import { computeEventState } from "@/lib/event-state";
-import { LATEST_DATE, formatDate, formatTime, formatDateTime } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE, formatDate, formatTime, formatDateTime } from "@/lib/formatters";
 import { localDay } from "@/lib/local-day";
 import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { localClock } from "@/lib/studio-time";
@@ -902,6 +902,7 @@ function PtEditor({
           <Input
             id="pt-d"
             type="date"
+            min={EARLIEST_DATE}
             max={LATEST_DATE}
             value={date}
             disabled={disabled || saving}
