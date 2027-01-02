@@ -57,7 +57,7 @@ function drawReceipt(
 ): Promise<Buffer> {
   const pdf = new PDFDocument({
     size: 'A4',
-    margins: { top: MARGIN, bottom: FOOT + 28, left: MARGIN, right: MARGIN },
+    margins: { top: MARGIN, bottom: FOOT + 16, left: MARGIN, right: MARGIN },
     // Held until the end, so each page's footer can say how many pages there are.
     bufferPages: true,
     // The Receipt's own date, not the moment it was drawn: the same Receipt
@@ -274,6 +274,8 @@ function drawReceipt(
     font(false, 8.5, C.muted)
     const height = pdf.heightOfString(doc.note, { width, lineGap: 2 })
     y = room(y + 34, height)
+    // Set again: a new page starts in black.
+    font(false, 8.5, C.muted)
     pdf.text(doc.note, left, y, { width, lineGap: 2 })
   }
 

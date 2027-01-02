@@ -170,14 +170,21 @@ const PART = `${BLOCK}>table>tbody>tr`
  * What makes the email's card a sheet of A4 on the Receipt pages, which hold
  * the same markup: `!important` is over the card's inline styles. 210 by
  * 297 mm with 20 mm of margin is 794 by 1123 px and 76 px at a browser's 96 to
- * the inch. On a narrower screen it keeps that shape, its margins in
- * proportion; on a phone it is as wide as the screen and as tall as it needs.
- * More than a page of lines makes it longer. The footer, the last part, stands
- * at its foot. Printed, the paper's own margins take the place of the sheet's,
- * no row is cut in half, and a table's headings repeat on the page it runs to.
+ * the inch. It is that size on every screen: the body's `min-width` is how the
+ * apps know to scale it down to a narrower one (`receipt-document.tsx`). More
+ * than a page of lines makes it longer. The footer, the last part, stands at
+ * its foot. Printed on its own, the paper's margins take the place of the
+ * sheet's, no row is cut in half, and a table's headings repeat on the page it
+ * runs to. Printed in an app's frame, which marks the body `data-framed`, it
+ * stays the sheet.
+ *
+ * The parts are told apart by their order, since a mark on them would change
+ * the email: a part added or moved fails INV-125's test, and its space over it
+ * is set here.
  */
 const SHEET = `
-${BLOCK}{box-sizing:border-box;display:flex;flex-direction:column;max-width:794px!important;margin:0 auto;padding:28px 24px 24px;background:${C.paper};border:1px solid ${C.rule};border-radius:4px}
+@media screen{body{min-width:794px}}
+${BLOCK}{box-sizing:border-box;display:flex;flex-direction:column;max-width:794px!important;min-height:1123px;margin:0 auto;padding:76px 76px 57px;background:${C.paper};border:1px solid ${C.rule};border-radius:4px;overflow-wrap:anywhere}
 ${BLOCK}>table{flex:1;background:none!important;border:0!important}
 ${BLOCK}>table,${BLOCK}>table>tbody{display:flex;flex-direction:column}
 ${BLOCK}>table>tbody{flex:1}
@@ -185,20 +192,17 @@ ${PART}{display:block}
 ${PART}>td{display:flow-root;padding:40px 0 0!important}
 ${PART}:nth-child(1)>td{padding-top:0!important}
 ${PART}:nth-child(2)>td,${PART}:nth-child(5)>td{padding-top:28px!important}
+${PART}:nth-child(1) td td:first-child{white-space:nowrap}
 ${PART}:nth-child(3)>td{padding-top:32px!important}
+${PART}:nth-child(3)>td>div{width:calc(50% - 14px)!important}
+${PART}:nth-child(3)>td>div:not(:last-child){margin-right:20px!important}
 ${PART}:nth-child(4)>td{padding-top:20px!important}
 ${PART}:nth-child(6)>td{padding-top:4px!important}
 ${PART}:last-child{margin-top:auto}
-@media (max-width:440px){
-/* The PAID marker, under the headline here, and the totals start at the left edge. */
-${BLOCK} div>span+span{margin-left:0!important}
-${BLOCK} table[align=right]{width:100%!important}
-}
-@media (min-width:600px){${BLOCK}{min-height:141.43vw;padding:9.52vw 9.52vw 7.14vw}}
-@media (min-width:794px){${BLOCK}{min-height:1123px;padding:76px 76px 57px}}
 @page{size:A4;margin:20mm 20mm 15mm}
 @media print{
-${BLOCK}{max-width:none!important;min-height:261mm;padding:0;border:0;border-radius:0}
+${BLOCK}{border-color:transparent;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body:not([data-framed])>${BLOCK}{zoom:.9;max-width:none!important;min-height:290mm;padding:0;border:0;border-radius:0}
 ${BLOCK} table table tr,${BLOCK} table[align=right],${PART}:nth-last-child(-n+2){break-inside:avoid}
 ${BLOCK} table table tbody:has(th){display:contents}
 ${BLOCK} table table tr:has(th){display:table-header-group}
