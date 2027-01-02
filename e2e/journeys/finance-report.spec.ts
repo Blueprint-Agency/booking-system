@@ -129,6 +129,31 @@ test('FIN-149 an answer without the figures is a list that could not load, still
   await expect(box(page, 'Hatha')).toBeVisible()
 })
 
+test('FIN-159 an address that asks for the rows with no entity opens on all of them, and the filter does not offer it', async ({ page }) => {
+  await threeToSet(page)
+  const asked: (string | null)[] = []
+  page.on('request', r => {
+    const url = new URL(r.url())
+    if (/\/portal\/admin\/finance(\/overview)?$/.test(url.pathname)) asked.push(url.searchParams.get('entity'))
+  })
+  for (const name of ['report', 'summary']) {
+    await openReport(page, `tab=${name}&entity=none`)
+    const entity = page.getByRole('combobox', { name: 'Entity' })
+    await expect(entity).toContainText('All entities')
+    await entity.click()
+    const choices = page.getByRole('listbox').getByRole('option')
+    await expect(choices.first()).toHaveText('All entities')
+    expect(await choices.count()).toBeGreaterThan(2)
+    await expect(choices.filter({ hasText: 'No entity' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    if (name === 'report') await expect(box(page, 'Hatha')).toBeVisible()
+    else await expect(page.getByRole('region', { name: 'Expenses' })).toBeVisible()
+    await expect(page.getByText(/Couldn.t load/)).toHaveCount(0)
+  }
+  expect(asked.length).toBeGreaterThan(1)
+  expect(asked.filter(Boolean)).toEqual([])
+})
+
 test('FIN-152 Back returns from a line of the summary, and a link followed on the page is followed', async ({ page }) => {
   await threeToSet(page)
   await page.goto(`${studio().urls.portal}/admin/finance?from=2026-12-01&to=2026-12-31`)

@@ -14,6 +14,7 @@
 // ./payroll rather than restated.
 import { ApiError, type Api } from "@/lib/api";
 import { rangeToParams, type DateRange } from "@/lib/date-range";
+import { ALL_ENTITIES } from "@/lib/entities";
 import { ERROR_CODES } from "@/lib/error-codes";
 import { atLocalTime } from "@/lib/local-day";
 import { downloadFile } from "@/lib/download";
@@ -122,22 +123,17 @@ export interface PaymentShare {
 /** The Location filter value for rows that record no Location at all. */
 export const UNATTRIBUTED = "unattributed";
 
-/**
- * The Entity filter value for rows filed under no Entity: workshops, merch,
- * extra pay, and sales whose package names none. A value, not the absence of a
- * filter, like UNATTRIBUTED.
- */
-export const NO_ENTITY = "none";
+/** What a row filed under no Entity says: workshops, merch, extra pay, and sales whose package names none. */
 export const NO_ENTITY_LABEL = "No entity";
 
 /**
- * The Entity filter's options after "All entities": each live Entity, then
- * the rows filed under none. Shown only for a studio with two or more
+ * The Entity filter's options: all of them, rows filed under none included,
+ * then each live Entity. Shown only for a studio with two or more
  * (`showEntityFilter`): with one it would narrow nothing.
  */
 export const entityFilterOptions = (entities: readonly { id: string; name: string }[]): SelectMenuOption[] => [
+  { value: ALL_ENTITIES, label: "All entities" },
   ...namedOptions(entities),
-  { value: NO_ENTITY, label: NO_ENTITY_LABEL },
 ];
 
 export interface FinanceRow {
@@ -284,7 +280,7 @@ export interface FinanceFilters {
   q?: string;
   /** A Location id, or UNATTRIBUTED. Empty means every Location. */
   location?: string;
-  /** An Entity id, or NO_ENTITY. Empty means every Entity. Narrows the overview too. */
+  /** An Entity id. Empty means every Entity. Narrows the overview too. */
   entity?: string;
   needsPay?: boolean;
   /** One method category, or empty for any. Instructor pay drops out. */

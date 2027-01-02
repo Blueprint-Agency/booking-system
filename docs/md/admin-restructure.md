@@ -1178,7 +1178,7 @@ The studio's money in one place, replacing the admin Payroll surface. Full behav
 - **Admin.** Admins read the records, edit instructor pay, and say or correct who sold a sale.
 - **Workspace-agnostic.** Most purchases record no Location at all, so filtering the ledger by the switcher would silently drop them; the Location filter on the page carries an explicit **No location** choice instead.
 - **Two tabs over one period**: **Summary** (Revenue, Expenses and Profit, as a statement whose every line opens its rows, and what is not counted yet) and **Report** (every sale, refund and session's pay in one table: pay typed in the row, search, filters, Export CSV, and **Add extra pay or deduction**). The bell's `?needs_pay=1&from=&to=` opens Report on the sessions that need an amount, and the addresses of the older tabs open what they listed.
-- **Above both is what the page is about**: the period (`PeriodControl`: a month at a time, or from its menu) and the **Entity** filter (All entities, each one, **No entity**), shown only when the studio has two or more. Both narrow both tabs and the CSV together. What narrows the list is on Report, where no headline is in sight for it to seem to move.
+- **Above both is what the page is about**: the period (`PeriodControl`: a month at a time, or from its menu) and the **Entity** filter (All entities, then each one; rows filed under none count and show under All entities), shown only when the studio has two or more. Both narrow both tabs and the CSV together. What narrows the list is on Report, where no headline is in sight for it to seem to move.
 - The trial funnel is **not** here; it is the Customers page's Trials filter (§15a).
 
 ---
