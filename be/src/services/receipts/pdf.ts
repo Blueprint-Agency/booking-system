@@ -36,6 +36,11 @@ export const receiptPdfFilename = (receipt: Pick<ReceiptRow, 'displayNumber'>): 
 /** The largest the studio's logo is drawn, top right. */
 const LOGO_BOX = { width: 150, height: 48 }
 
+/** 20 mm round the page, in points, as the sheet on screen has (`html.ts`). */
+const MARGIN = 57
+/** From the bottom edge up to the footer's rule; its words end 15 mm from the edge. */
+const FOOT = 65
+
 /** PDFKit opens an image to measure it before drawing; its typings leave the method out. */
 type OpensImages = { openImage(src: Buffer): { width: number; height: number } }
 
@@ -52,7 +57,7 @@ function drawReceipt(
 ): Promise<Buffer> {
   const pdf = new PDFDocument({
     size: 'A4',
-    margins: { top: 48, bottom: 80, left: 48, right: 48 },
+    margins: { top: MARGIN, bottom: FOOT + 28, left: MARGIN, right: MARGIN },
     // Held until the end, so each page's footer can say how many pages there are.
     bufferPages: true,
     // The Receipt's own date, not the moment it was drawn: the same Receipt
@@ -142,7 +147,7 @@ function drawReceipt(
   if (!drawn) brandBottom = wrapped(doc.sellerName, right - 260, top + 4, 260, true, 13, C.ink, 'right')
 
   // The facts: a label and its value a row.
-  let y = Math.max(titleBottom, brandBottom) + 14
+  let y = Math.max(titleBottom, brandBottom) + 20
   for (const fact of doc.facts) {
     font(false, 9.5, C.muted).text(fact.label, left, y, { width: 100, lineBreak: false })
     oneLine(fact.value, left + 104, y, width / 2 - 104, false, 9.5, C.ink)
@@ -157,14 +162,14 @@ function drawReceipt(
     for (const line of lines) at = wrapped(line.text, x, at, columnWidth, line.strong, 9.5, line.strong ? C.ink : C.muted) - 1.5
     return at
   }
-  const partiesTop = y + 18
+  const partiesTop = y + 24
   const sellerBottom = block(doc.seller, left, partiesTop)
   const billBottom = doc.billTo
     ? block([{ text: doc.billTo.label, strong: true }, ...doc.billTo.lines], left + columnWidth + gutter, partiesTop)
     : partiesTop
 
   // What was paid and when, its marker beside it, and the Refund.
-  y = Math.max(sellerBottom, billBottom) + 22
+  y = Math.max(sellerBottom, billBottom) + 30
   font(true, 18, C.ink).text(doc.headline, left, y, { lineBreak: false })
   const headlineWidth = pdf.widthOfString(doc.headline)
   if (doc.chip) {
@@ -199,7 +204,7 @@ function drawReceipt(
     rule(at + 13, left, right, 0.8, C.ink)
     return at + 13
   }
-  y = tableHead(y + 14)
+  y = tableHead(y + 18)
   for (const line of doc.lines) {
     font(false, 10, C.ink)
     const height = pdf.heightOfString(line.description, { width: descWidth })
@@ -250,7 +255,7 @@ function drawReceipt(
       rule(at + 13, left, right, 0.8, C.ink)
       return at + 13
     }
-    y = room(y + 26, 16 + 13 + 24)
+    y = room(y + 34, 16 + 13 + 24)
     font(true, 12, C.ink).text(history.title, left, y, { lineBreak: false })
     y = historyHead(y + 22)
     for (const payment of history.rows) {
@@ -268,7 +273,7 @@ function drawReceipt(
   if (doc.note) {
     font(false, 8.5, C.muted)
     const height = pdf.heightOfString(doc.note, { width, lineGap: 2 })
-    y = room(y + 26, height)
+    y = room(y + 34, height)
     pdf.text(doc.note, left, y, { width, lineGap: 2 })
   }
 
@@ -279,7 +284,7 @@ function drawReceipt(
     // Drawn below the bottom margin, where text would otherwise start a new page.
     const margin = pdf.page.margins.bottom
     pdf.page.margins.bottom = 0
-    const footTop = pdf.page.height - 44
+    const footTop = pdf.page.height - FOOT
     rule(footTop)
     drawMark(pdf, left, footTop + 9, 14)
     font(false, 8, C.muted).text('Powered by ', left + 21, footTop + 12.5, { continued: true, lineBreak: false })

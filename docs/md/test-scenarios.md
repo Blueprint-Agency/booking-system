@@ -1775,6 +1775,7 @@ one entry point, `receiveClassPassEmail`, driven in tests with fixture emails fr
 | INV-116 | INV | member | **Given** a PNG logo of two million pixels, and one a row larger **When** each is checked **Then** the first is taken and the second is not, so its Receipts name the studio instead _(backend-architecture § The Receipt as a PDF)_ | UX | unit | `be/src/services/receipts/logo.test.ts` | covered |
 | INV-117 | INV | system | **Given** a logo address **When** a server fetches it for a Receipt **Then** only https to an address on the public internet is connected to and no redirect is followed; a developer's machine may use its own local host _(backend-architecture § The Receipt as a PDF)_ | tenancy | unit | `be/src/services/receipts/logo.test.ts` | covered |
 | INV-118 | INV | member | **Given** a JPEG logo of up to 4096 × 4096, and one a column wider **When** each is checked for a Receipt PDF **Then** the first is taken and goes into the PDF as it is, and the second is not taken _(backend-architecture § The Receipt as a PDF)_ | UX | unit | `be/src/services/receipts/logo.test.ts` | covered |
+| INV-124 | INV | member | **Given** a Receipt **When** it is drawn as its PDF, as its page and for the email **Then** the PDF is one sheet of A4 with 20 mm of margin, its footer ending 15 mm from the foot; the page is a sheet of the same size that prints as A4; and the email's is a card with no page size _(backend-architecture § One Receipt design)_ | UX | unit | `be/src/services/receipts/pdf.test.ts` | covered |
 
 ## ACC — Member account
 

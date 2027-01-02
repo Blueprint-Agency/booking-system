@@ -162,6 +162,51 @@ ${note}
 </div>`
 }
 
+const BLOCK = '[data-receipt-block]'
+/** A part of the Receipt, a row of its outer table: in order, header, facts, parties, headline, lines, totals, then the rest. */
+const PART = `${BLOCK}>table>tbody>tr`
+
+/**
+ * What makes the email's card a sheet of A4 on the Receipt pages, which hold
+ * the same markup: `!important` is over the card's inline styles. 210 by
+ * 297 mm with 20 mm of margin is 794 by 1123 px and 76 px at a browser's 96 to
+ * the inch. On a narrower screen it keeps that shape, its margins in
+ * proportion; on a phone it is as wide as the screen and as tall as it needs.
+ * More than a page of lines makes it longer. The footer, the last part, stands
+ * at its foot. Printed, the paper's own margins take the place of the sheet's,
+ * no row is cut in half, and a table's headings repeat on the page it runs to.
+ */
+const SHEET = `
+${BLOCK}{box-sizing:border-box;display:flex;flex-direction:column;max-width:794px!important;margin:0 auto;padding:28px 24px 24px;background:${C.paper};border:1px solid ${C.rule};border-radius:4px}
+${BLOCK}>table{flex:1;background:none!important;border:0!important}
+${BLOCK}>table,${BLOCK}>table>tbody{display:flex;flex-direction:column}
+${BLOCK}>table>tbody{flex:1}
+${PART}{display:block}
+${PART}>td{display:flow-root;padding:40px 0 0!important}
+${PART}:nth-child(1)>td{padding-top:0!important}
+${PART}:nth-child(2)>td,${PART}:nth-child(5)>td{padding-top:28px!important}
+${PART}:nth-child(3)>td{padding-top:32px!important}
+${PART}:nth-child(4)>td{padding-top:20px!important}
+${PART}:nth-child(6)>td{padding-top:4px!important}
+${PART}:last-child{margin-top:auto}
+@media (max-width:440px){
+/* The PAID marker, under the headline here, and the totals start at the left edge. */
+${BLOCK} div>span+span{margin-left:0!important}
+${BLOCK} table[align=right]{width:100%!important}
+}
+@media (min-width:600px){${BLOCK}{min-height:141.43vw;padding:9.52vw 9.52vw 7.14vw}}
+@media (min-width:794px){${BLOCK}{min-height:1123px;padding:76px 76px 57px}}
+@page{size:A4;margin:20mm 20mm 15mm}
+@media print{
+${BLOCK}{max-width:none!important;min-height:261mm;padding:0;border:0;border-radius:0}
+${BLOCK} table table tr,${BLOCK} table[align=right],${PART}:nth-last-child(-n+2){break-inside:avoid}
+${BLOCK} table table tbody:has(th){display:contents}
+${BLOCK} table table tr:has(th){display:table-header-group}
+${BLOCK} td>div:has(+table){break-after:avoid}
+${PART}:last-child{break-before:avoid}
+}
+`
+
 /** The Receipt as a page of its own: what the API sends as a Receipt's `html`, for the apps to frame. */
 export function receiptHtmlPage(doc: ReceiptDocument): string {
   return `<!doctype html>
@@ -170,6 +215,7 @@ export function receiptHtmlPage(doc: ReceiptDocument): string {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Receipt ${escapeHtml(doc.number)}</title>
+<style>${SHEET}</style>
 </head>
 <body style="margin:0;padding:0;background:transparent;">
 ${receiptHtml(doc)}
