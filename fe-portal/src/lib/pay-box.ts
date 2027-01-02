@@ -93,6 +93,18 @@ export function commit(
   return { box: { text: box.text, status: "saving" }, save: { amount: parsed.amount } };
 }
 
+/**
+ * What to keep of a box taken away with its row, or null where nothing typed in
+ * it is lost: it is at rest, holds the stored amount, is saving, or its failure
+ * has been said.
+ */
+export function leftTyping(box: PayBox, stored: number | null, { manual = false }: { manual?: boolean } = {}): PayBox | null {
+  if (box.status !== "idle" && box.status !== "invalid") return null;
+  const { box: next, save } = commit(box, stored, { manual });
+  if (next.text === null) return null;
+  return save ? failed(next.text, "The list changed while you were typing.") : next;
+}
+
 export const saved = (before: number | null): PayBox => ({ text: null, status: "saved", before });
 export const undone: PayBox = { text: null, status: "undone" };
 export const failed = (text: string, problem: string): PayBox => ({ text, status: "failed", problem });

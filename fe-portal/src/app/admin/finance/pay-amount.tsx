@@ -8,7 +8,7 @@
  * other, moves no focus and draws nothing again but itself, so amounts can be
  * typed down the list as fast as somebody can type them.
  */
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -29,6 +29,7 @@ import {
   commit,
   conflicted,
   failed,
+  leftTyping,
   payPrefix,
   RESTING,
   saved,
@@ -97,6 +98,24 @@ export function PayAmount({
   function sayIfUnseen(why: string) {
     if (!input.current?.getClientRects().length) toast.error(`Pay for ${what} was not saved. ${why}`, { duration: 12000 });
   }
+
+  // The row can go while somebody types in it: another list lands, and no blur is
+  // heard from a box taken away. Half an amount is not saved as one: it is said,
+  // and is in the box when the row is back.
+  const shownNow = useRef({ what, stored, manual });
+  useEffect(() => {
+    shownNow.current = { what, stored, manual };
+  });
+  useEffect(
+    () => () => {
+      const { what, stored, manual } = shownNow.current;
+      const left = leftTyping(now.current, stored, { manual });
+      if (!left) return;
+      drafts.set(key, left);
+      toast.warning(`Pay for ${what} was not saved. You had typed ${left.text || "nothing"}.`, { duration: 12000 });
+    },
+    [drafts, key],
+  );
 
   async function store(amount: number | null, typed: string, isUndo = false) {
     if (!api) return;

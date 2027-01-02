@@ -57,6 +57,9 @@ export function staffLine(row: Pick<FinanceRow, "processed_by" | "instructor_nam
  * amount typed in one never moves the next out from under the cursor. `keep` are
  * those to go on showing though the filter would drop them now: to be seen, and
  * undone.
+ *
+ * One made since is after them all, out of its place: put in it, it would push
+ * every row below down by one, and the last of a page onto the next as well.
  */
 export function inPlace(shown: readonly FinanceRow[], now: readonly FinanceRow[], keep: ReadonlySet<string>): FinanceRow[] {
   const fresh = new Map(now.map((r) => [rowKey(r), r]));
