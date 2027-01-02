@@ -22,20 +22,19 @@ import {
   WIDE,
 } from "@/components/ui";
 import type { Api } from "@/lib/api";
-import { formatDateTime } from "@/lib/formatters";
+import { formatShortDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { displayName } from "@/lib/person-name";
 import {
   listDismissedClassPassReview,
+  reviewLocation,
   reviewWhatLine,
   type DismissedClassPassReviewItem,
   type DismissedClassPassReviewPage,
 } from "@/lib/classpass-review";
 import { cn } from "@/lib/utils";
-import { ReviewDetails, ReviewWhat } from "./review-details";
-
-const COLUMNS =
-  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)_7rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.1fr)_10rem]";
+import { CLASSPASS_COLUMNS, ClassCells, ClassHeads, UNDER_NAME } from "./class-columns";
+import { ReviewDetails } from "./review-details";
 
 /**
  * The review items an Admin dismissed at this location, latest first, each with
@@ -96,9 +95,9 @@ export function DismissedReview({
     <TableCard>
       <div className={cn("transition-opacity", loading && "opacity-60")}>
         <DataTable label="Dismissed bookings">
-          <TableHead columns={COLUMNS}>
+          <TableHead columns={CLASSPASS_COLUMNS}>
             <ColumnHead>Customer</ColumnHead>
-            <ColumnHead>Booking</ColumnHead>
+            <ClassHeads />
             <ColumnHead>Dismissed</ColumnHead>
             <ActionsHead />
           </TableHead>
@@ -135,13 +134,13 @@ function DismissedRow({
   const timezone = useStudioZone();
   const [open, setOpen] = useState(false);
   const who = item.member_name ? displayName(item.member_name) : (item.member_email ?? "Unknown member");
-  const what = reviewWhatLine(item, (iso) => formatDateTime(timezone, iso));
-  const when = item.resolved_at && formatDateTime(timezone, item.resolved_at);
+  const what = reviewWhatLine(item, (iso) => formatShortDateTime(timezone, iso));
+  const when = item.resolved_at && formatShortDateTime(timezone, item.resolved_at);
   const by = item.dismissed_by && `by ${item.dismissed_by}`;
   const details = `classpass-dismissed-${item.id}-details`;
   return (
     <Fragment>
-      <TableRow columns={COLUMNS} className={cn(PRESSED, open && "bg-paper")}>
+      <TableRow columns={CLASSPASS_COLUMNS} className={cn(PRESSED, open && "bg-paper")}>
         <Cell className="col-span-full @[640px]:col-span-1">
           <RowToggle open={open} onToggle={() => setOpen(!open)} controls={details}>
             {who}
@@ -151,9 +150,11 @@ function DismissedRow({
             <p>{["Dismissed", by, when].filter(Boolean).join(" ")}</p>
           </div>
         </Cell>
-        <Cell className={WIDE}>
-          <ReviewWhat item={item} />
-        </Cell>
+        <ClassCells
+          name={item.class_name}
+          when={item.starts_at && formatShortDateTime(timezone, item.starts_at)}
+          where={reviewLocation(item)}
+        />
         <Cell className={WIDE}>
           {when ?? "–"}
           {by && <p className="text-xs text-muted">{by.replace(/^by/, "By")}</p>}
@@ -163,7 +164,7 @@ function DismissedRow({
             Cancelled on ClassPass
           </Cell>
         ) : (
-          <RowActions>
+          <RowActions className={UNDER_NAME}>
             <RowAction disabled={busy} onClick={onRestore} aria-label={`Restore ${who}’s booking`}>
               Restore
             </RowAction>
