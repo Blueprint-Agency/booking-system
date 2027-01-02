@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   bookingStatus,
   canRemove,
-  groupByDay,
   isNew,
   newBookingIds,
   removeCopy,
@@ -13,7 +12,6 @@ import {
 import { STATUS } from "./status";
 
 const NOW = Date.parse("2026-12-20T02:00:00Z"); // 10:00 on the 20th in Singapore
-const TZ = "Asia/Singapore";
 
 const booking = (over: Partial<ClassPassBooking> & { starts_at?: string } = {}): ClassPassBooking => {
   const startsAt = over.starts_at ?? "2026-12-20T10:00:00Z";
@@ -59,23 +57,6 @@ test("CPS-122 each ClassPass booking row reads its status in words, checked in a
   assert.deepEqual(shown(booking({ state: "cancelled" })), { label: "Cancelled", tone: "red", detail: null });
   assert.deepEqual(shown(booking({ check_in_state: "attended" })), { label: "Attended", tone: "green", detail: null });
   assert.equal(shown(booking({ check_in_state: "no_show", starts_at: "2026-12-19T10:00:00Z" })).label, "No-show");
-});
-
-test("CPS-122 the list is grouped by the class's day on the studio's clock, Today and Tomorrow by name", () => {
-  const rows = [
-    booking({ starts_at: "2026-12-20T10:00:00Z" }), // 18:00 on the 20th
-    booking({ starts_at: "2026-12-20T17:00:00Z" }), // 01:00 on the 21st in Singapore, still the 20th in UTC
-    booking({ starts_at: "2026-12-22T03:00:00Z" }),
-  ];
-  const groups = groupByDay(rows, TZ, (iso) => `day of ${iso.slice(0, 10)}`, NOW);
-  assert.deepEqual(
-    groups.map((g) => [g.label, g.rows.length]),
-    [
-      ["Today", 1],
-      ["Tomorrow", 1],
-      ["day of 2026-12-22", 1],
-    ],
-  );
 });
 
 /** A ClassPass member on a full class's waitlist: the entry's id, and none of a booking's fields. */

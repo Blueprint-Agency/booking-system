@@ -1,6 +1,6 @@
 "use client";
 import { Link } from "@/components/ui/link";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   ActionsHead,
@@ -33,20 +33,21 @@ import {
 import { ApiError, type Api } from "@/lib/api";
 import { withWantedFirst } from "@/lib/attention";
 import { ERROR_CODES } from "@/lib/error-codes";
-import { formatDateTime } from "@/lib/formatters";
+import { formatShortDateTime } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { mappableLocations } from "@/lib/classpass";
 import { displayName } from "@/lib/person-name";
 import {
   bookClassPassReviewItem,
-  canBook,
   createClassHref,
   dismissClassPassReviewItem,
   listClassesNear,
   mapClassPassReviewLocation,
   mappedSummary,
   restoreClassPassReviewItem,
+  pickClassPlace,
   restoredSummary,
+  reviewLocation,
   reviewNextStep,
   reviewReasonLabel,
   reviewWhatLine,
@@ -55,8 +56,9 @@ import {
 import { useRowBusy } from "@/lib/use-busy";
 import type { ApiScheduleEntry } from "@/lib/use-schedule";
 import { cn } from "@/lib/utils";
+import { CLASSPASS_COLUMNS, ClassCells, ClassHeads, UNDER_NAME } from "./class-columns";
 import { DismissedReview } from "./dismissed-list";
-import { ReviewDetails, ReviewWhat } from "./review-details";
+import { ReviewDetails } from "./review-details";
 
 function refusal(err: unknown): string {
   const code = err instanceof ApiError ? (err.body as { error?: string } | null)?.error : undefined;
@@ -91,9 +93,6 @@ function refusal(err: unknown): string {
 }
 
 type Locations = { id: string; name: string; archivedAt: string | null }[];
-
-const COLUMNS =
-  "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,1.3fr)_7.5rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_18rem]";
 
 /**
  * ClassPass review: every ClassPass email the importer couldn't place (or kept
@@ -192,9 +191,9 @@ export function ClassPassReview({
         ) : (
           <TableCard>
             <DataTable label="Needs review">
-              <TableHead columns={COLUMNS}>
+              <TableHead columns={CLASSPASS_COLUMNS}>
                 <ColumnHead>Customer</ColumnHead>
-                <ColumnHead>Booking</ColumnHead>
+                <ClassHeads />
                 <ColumnHead>Why it’s here</ColumnHead>
                 <ActionsHead />
               </TableHead>
@@ -277,12 +276,32 @@ function ReviewRow({
   const locationName = (id: string | null) => locations.find((l) => l.id === id)?.name;
 
   const { hint, primary } = reviewNextStep(item);
-  const bookable = canBook(item);
+  const pickPlace = pickClassPlace(item);
+  // On the row and its details alike, so an opened one reads as one block.
+  const tint = focused ? "bg-accent/5 hover:bg-accent/5" : undefined;
   const createHref = primary === "create" ? createClassHref(item, timezone) : null;
   const memberName = item.member_name ? displayName(item.member_name) : null;
   const who = memberName ?? item.member_email ?? "Unknown member";
-  const what = reviewWhatLine(item, (iso) => formatDateTime(timezone, iso));
+  const what = reviewWhatLine(item, (iso) => formatShortDateTime(timezone, iso));
   const reason = item.kind === "cancellation" ? "Cancellation" : reviewReasonLabel(item.reason);
+
+  // The picker takes the focus Pick class had, then its classes do once they
+  // load; closed, it gives it back. Focus that has gone elsewhere stays there.
+  const picker = useRef<HTMLDivElement>(null);
+  const pickButton = useRef<HTMLButtonElement>(null);
+  const giveBack = useRef(false);
+  useEffect(() => {
+    const box = picker.current;
+    if (!picking) {
+      if (giveBack.current) pickButton.current?.focus();
+      giveBack.current = false;
+    } else if (classes === null) {
+      box?.focus();
+    } else if (box?.contains(document.activeElement)) {
+      // With no classes, Cancel is all there is.
+      box.querySelector<HTMLElement>("input:checked, button:enabled")?.focus();
+    }
+  }, [picking, classes]);
 
   async function pickClass() {
     setOpened(true);
@@ -295,16 +314,60 @@ function ReviewRow({
       setClassId(found[0]?.id ?? null);
     } catch (err) {
       toast.error(refusal(err));
-      setPicking(false);
+      closePicker();
     }
   }
+
+  function closePicker() {
+    giveBack.current = picker.current?.contains(document.activeElement) ?? false;
+    setPicking(false);
+  }
+
+  const classPicker = picking && (
+    <div
+      ref={picker}
+      tabIndex={-1}
+      role="group"
+      aria-label={`Pick a class for ${who}`}
+      className="max-w-xl space-y-3 focus-visible:outline-none"
+    >
+      {classes === null ? (
+        <ContentLoading label="Finding classes" className="min-h-16" />
+      ) : classes.length === 0 ? (
+        <p className="text-sm text-muted">No classes within a day of this booking.</p>
+      ) : (
+        <RadioGroup
+          label={`Class to book ${who} into`}
+          value={classId}
+          onValueChange={setClassId}
+          disabled={busy}
+          options={classes.map((c) => ({
+            value: c.id,
+            label: [c.label, formatShortDateTime(timezone, c.starts_at), locationName(c.location_id)]
+              .filter(Boolean)
+              .join(", "),
+          }))}
+        />
+      )}
+      <div className="flex flex-wrap gap-2">
+        {classes && classes.length > 0 && (
+          <Button disabled={busy || !classId} onClick={() => classId && onBook(classId)}>
+            Book {memberName ?? "member"}
+          </Button>
+        )}
+        <Button variant="ghost" disabled={busy} onClick={closePicker}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
 
   return (
     <Fragment>
       <TableRow
         id={rowId}
-        columns={COLUMNS}
-        className={cn(PRESSED, "scroll-mt-20", open && "bg-paper", focused && "bg-accent/5 hover:bg-accent/5")}
+        columns={CLASSPASS_COLUMNS}
+        className={cn(PRESSED, "scroll-mt-20", open && "bg-paper", tint)}
       >
         <Cell className="col-span-full @[640px]:col-span-1">
           <RowToggle open={open} onToggle={() => setOpened(!open)} controls={detailsId}>
@@ -316,14 +379,16 @@ function ReviewRow({
             <p>{hint}</p>
           </div>
         </Cell>
-        <Cell className={WIDE}>
-          <ReviewWhat item={item} />
-        </Cell>
+        <ClassCells
+          name={item.class_name}
+          when={item.starts_at && formatShortDateTime(timezone, item.starts_at)}
+          where={reviewLocation(item)}
+        />
         <Cell className={WIDE}>
           {reason}
           <p className="text-xs text-muted">{hint}</p>
         </Cell>
-        <RowActions>
+        <RowActions className={UNDER_NAME}>
           {primary === "map" && (
             <RowAction disabled={busy} onClick={() => setOpened(true)} aria-label={`Map the location of ${who}’s booking`}>
               Map location
@@ -334,10 +399,20 @@ function ReviewRow({
               Create class
             </Link>
           )}
-          {bookable && (
-            <RowAction disabled={busy} onClick={() => void pickClass()} aria-label={`Pick a class for ${who}`}>
+          {pickPlace === "row" && (
+            // `RowAction`, with the ref that gives it focus back.
+            <Button
+              ref={pickButton}
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="text-accent"
+              disabled={busy}
+              onClick={() => void pickClass()}
+              aria-label={`Pick a class for ${who}`}
+            >
               Pick class
-            </RowAction>
+            </Button>
           )}
           <RowAction disabled={busy} onClick={onDismiss} aria-label={`Dismiss ${who}’s booking`}>
             Dismiss
@@ -346,7 +421,7 @@ function ReviewRow({
       </TableRow>
 
       {open && (
-        <RowDetails id={detailsId}>
+        <RowDetails id={detailsId} className={tint}>
           {primary === "map" && (
             <div className="flex flex-wrap items-center gap-2">
               <SelectMenu
@@ -363,39 +438,20 @@ function ReviewRow({
               </Button>
             </div>
           )}
-          {picking && (
-            <div className="max-w-xl space-y-3">
-              {classes === null ? (
-                <ContentLoading label="Finding classes" className="min-h-16" />
-              ) : classes.length === 0 ? (
-                <p className="text-sm text-muted">No classes within a day of this booking.</p>
-              ) : (
-                <RadioGroup
-                  label={`Class to book ${who} into`}
-                  value={classId}
-                  onValueChange={setClassId}
-                  disabled={busy}
-                  options={classes.map((c) => ({
-                    value: c.id,
-                    label: [c.label, formatDateTime(timezone, c.starts_at), locationName(c.location_id)]
-                      .filter(Boolean)
-                      .join(", "),
-                  }))}
-                />
-              )}
-              <div className="flex flex-wrap gap-2">
-                {classes && classes.length > 0 && (
-                  <Button disabled={busy || !classId} onClick={() => classId && onBook(classId)}>
-                    Book {memberName ?? "member"}
-                  </Button>
-                )}
-                <Button variant="ghost" disabled={busy} onClick={() => setPicking(false)}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          )}
+          {pickPlace === "row" && classPicker}
           <ReviewDetails item={item} />
+          {pickPlace === "details" &&
+            (classPicker || (
+              <Button
+                ref={pickButton}
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void pickClass()}
+                aria-label={`Pick a class for ${who}`}
+              >
+                Pick class
+              </Button>
+            ))}
         </RowDetails>
       )}
     </Fragment>

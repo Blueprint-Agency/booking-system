@@ -8,7 +8,6 @@ import {
   ColumnHead,
   ContentLoading,
   DataTable,
-  EmptyState,
   Facts,
   FormSection,
   LoadFailure,
@@ -30,13 +29,14 @@ import {
 } from "@/components/ui";
 import { useAttention } from "@/components/attention/attention-provider";
 import { ClassPassBookings } from "@/components/classpass/bookings-list";
+import { CLASSPASS_COLUMNS, ClassCells, ClassHeads } from "@/components/classpass/class-columns";
 import { ClassPassLocationMappings } from "@/components/classpass/location-mappings";
 import { ClassPassReview } from "@/components/classpass/review-list";
 import { ClassPassSetupGuide } from "@/components/classpass/setup-guide";
 import { ApiError, type Api } from "@/lib/api";
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { useWorkspace } from "@/lib/workspace-context";
-import { formatDateTime } from "@/lib/formatters";
+import { formatDateTime, formatShortDateTime } from "@/lib/formatters";
 import { reviewParam, withoutParams } from "@/lib/attention";
 import { listClassPassBookings, newBookingIds } from "@/lib/classpass-bookings";
 import { listClassPassReview, type ClassPassReviewItem } from "@/lib/classpass-review";
@@ -55,6 +55,7 @@ import {
 } from "@/lib/classpass";
 import type { ConfirmQuestion } from "@/lib/confirm-store";
 import { useBusy } from "@/lib/use-busy";
+import { cn } from "@/lib/utils";
 
 type Tab = "bookings" | "setup";
 
@@ -344,7 +345,11 @@ function ClassPassView() {
                     attention.refresh();
                   }}
                 />
-                <RosterCheck differences={differences ?? []} unchecked={status.roster_check.unchecked} />
+                <RosterCheck
+                  differences={differences ?? []}
+                  locations={locations}
+                  unchecked={status.roster_check.unchecked}
+                />
               </div>
             )}
           </div>
@@ -383,15 +388,18 @@ function ClassPassView() {
   );
 }
 
-const ROSTER_COLUMNS = "@[640px]:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1.2fr)]";
+/** Where the other tables have Status and actions: this one has no actions, so the difference has both. */
+const DIFFERENCE = "@[640px]:col-span-2";
 
 /** ClassPass's Daily Roster from the last week against the ClassPass bookings on the rosters. Changes nothing. */
 function RosterCheck({
   differences,
+  locations,
   unchecked,
 }: {
   /** The active location's. */
   differences: ClassPassRosterDifference[];
+  locations: { id: string; name: string }[];
   /** Rosters no location could be worked out for, so at every location. */
   unchecked: ClassPassStatus["roster_check"]["unchecked"];
 }) {
@@ -415,7 +423,7 @@ function RosterCheck({
         </Notice>
       )}
       {differences.length === 0 ? (
-        <EmptyState title="Your rosters match ClassPass’s Daily Rosters from the last week." />
+        <p className="-mt-2 text-sm text-muted">Your rosters match ClassPass’s Daily Rosters from the last week.</p>
       ) : (
         <>
           <p className="-mt-2 mb-3 text-sm text-muted">
@@ -423,17 +431,19 @@ function RosterCheck({
           </p>
           <TableCard>
             <DataTable label="Roster check">
-              <TableHead columns={ROSTER_COLUMNS}>
+              <TableHead columns={CLASSPASS_COLUMNS}>
                 <ColumnHead>Customer</ColumnHead>
-                <ColumnHead>Class</ColumnHead>
-                <ColumnHead>Difference</ColumnHead>
+                <ClassHeads />
+                <ColumnHead className={DIFFERENCE}>Difference</ColumnHead>
               </TableHead>
               {visible.map((d) => {
-                const when = `${formatDateTime(timezone, d.starts_at)}${d.class_id ? "" : ", no matching class"}`;
+                const when = formatShortDateTime(timezone, d.starts_at);
+                const where = locations.find((l) => l.id === d.location_id)?.name;
+                const unmatched = d.class_id ? null : "No matching class";
                 return (
                   <TableRow
                     key={`${d.difference}-${d.class_id ?? d.class_name}-${d.starts_at}-${d.member_name}-${d.booking_id ?? ""}`}
-                    columns={ROSTER_COLUMNS}
+                    columns={CLASSPASS_COLUMNS}
                     className={d.class_id ? PRESSED : undefined}
                   >
                     <Cell className="col-span-full font-semibold @[640px]:col-span-1">
@@ -443,17 +453,13 @@ function RosterCheck({
                         d.member_name
                       )}
                       <div className={`${NARROW} text-xs font-normal text-muted`}>
-                        <p>
-                          {d.class_name}, {when}
-                        </p>
+                        <p>{[d.class_name, when, where].filter(Boolean).join(", ")}</p>
+                        {unmatched && <p>{unmatched}</p>}
                         <p className="mt-0.5 text-sm text-ink">{ROSTER_DIFFERENCE_LABELS[d.difference]}</p>
                       </div>
                     </Cell>
-                    <Cell className={WIDE}>
-                      {d.class_name}
-                      <p className="text-xs text-muted">{when}</p>
-                    </Cell>
-                    <Cell className={WIDE}>{ROSTER_DIFFERENCE_LABELS[d.difference]}</Cell>
+                    <ClassCells name={d.class_name} when={when} where={where} note={unmatched} />
+                    <Cell className={cn(WIDE, DIFFERENCE)}>{ROSTER_DIFFERENCE_LABELS[d.difference]}</Cell>
                   </TableRow>
                 );
               })}
