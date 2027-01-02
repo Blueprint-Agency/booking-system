@@ -6,6 +6,8 @@ import { classes, ptRequests, ptSessions } from '../../db/schema/schedule'
 import { now as clockNow } from '../../lib/clock'
 import { ptSubject, recordPtSessionCancelled } from '../attention/session-updates'
 import { cancelBooking } from '../bookings/cancel'
+import { windowMinutes } from '../bookings/check-in'
+import { markedEarly } from '../bookings/early-marks'
 import { cancelPtRequest } from '../pt-sessions/cancel'
 import { endClientSessionsAt } from '../auth/auth-users'
 import { recordStaffAct } from '../auth/staff-acts'
@@ -36,23 +38,25 @@ import { MEMBER_TABLES, eraseSteps } from './member-tables'
 async function cancelWhatIsStillToCome(tenantId: string, clientId: string, actorStaffId: string): Promise<string[]> {
   const now = clockNow()
 
+  const early = markedEarly(classes.startsAt, now, await windowMinutes(db, tenantId))
   const seats = await db
-    .select({ id: bookings.id })
+    .select({ id: bookings.id, markedEarly: early })
     .from(bookings)
     .innerJoin(classes, and(eq(classes.tenantId, bookings.tenantId), eq(classes.id, bookings.classId)))
     .where(
       and(
         eq(bookings.tenantId, tenantId),
         eq(bookings.clientId, clientId),
-        eq(bookings.state, 'confirmed'),
-        // Checked in early: in the room, and no seat to give away.
-        ne(bookings.checkInState, 'attended'),
+        // Checked in once the doors opened: in the room, and no seat to give away.
+        or(and(eq(bookings.state, 'confirmed'), ne(bookings.checkInState, 'attended')), early),
         eq(classes.lifecycle, 'active'),
         gt(classes.startsAt, now),
       ),
     )
     .orderBy(classes.id)
-  for (const { id } of seats) await cancelBooking(tenantId, { bookingId: id, source: 'system', actorStaffId, credit: 'return' })
+  for (const { id, markedEarly: undoMark } of seats) {
+    await cancelBooking(tenantId, { bookingId: id, source: 'system', actorStaffId, credit: 'return', undoMark })
+  }
 
   const sessions = await db
     .select({ id: ptSessions.id, requestId: ptRequests.id })

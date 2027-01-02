@@ -3,7 +3,7 @@
  * not started, or Attended before its attendance opens (`./check-in-window.ts`).
  * Staff may make either at any time (`./status.ts`), so what the studio does to a
  * booking still to come, a Refund's Void, a Package rule change, ClassPass's own
- * cancel, does to one marked early as to one that is Booked.
+ * cancel, deleting the member, does to one marked early as to one that is Booked.
  *
  * Attended once the doors are open is not early: the member is in the room.
  */

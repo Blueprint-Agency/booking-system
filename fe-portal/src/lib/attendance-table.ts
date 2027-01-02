@@ -237,7 +237,7 @@ export function confirmCopy(
   );
   if (c.takes_place) {
     if (c.member_blocked) {
-      return { title: `${row.name} is blocked`, body: "This member is blocked. Unblock them first.", keep: "Close", confirm: null };
+      return { title: `${row.name} is blocked`, body: "Unblock them first.", keep: "Close", confirm: null };
     }
     if (c.other_booking) {
       return {

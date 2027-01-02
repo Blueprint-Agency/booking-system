@@ -166,7 +166,7 @@ test("CXL-118 the question before a booking is brought back: who cancelled it, t
   assert.equal(ask(full, { role: "instructor" }).confirm, null);
 
   const blocked = ask(broughtBack("booked", { member_blocked: true, full: true }));
-  assert.deepEqual([blocked.body, blocked.confirm], ["This member is blocked. Unblock them first.", null]);
+  assert.deepEqual([blocked.title, blocked.body, blocked.confirm], ["Ada is blocked", "Unblock them first.", null]);
 
   // Booked again since: pointed at, and never a second.
   const twice = ask(broughtBack("booked", { full: true, other_booking: { booking_id: "b2", code: "RT-2", status: "attended" } }));

@@ -727,6 +727,27 @@ describe('class waitlist over HTTP', { skip: integrationTestsEnabled ? false : S
     assert.deepEqual([moved.seat, moved.source, moved.classpassReservationId], ['online', 'classpass', `reservation-${buffered.bookingId}`])
   })
 
+  test('CUS-58 permanently deleting a member marked a No-show or Attended days before the class gives their seat to the line', async () => {
+    try {
+      for (const to of ['no_show', 'attended']) {
+        const { classId, seated } = await fullClass(one, { online: 1, waitlist: 2 })
+        const { who, bookingId } = seated[0]!
+        const waiter = await member(one)
+        await joined(waiter, classId)
+        const marked = await send('POST', `/portal/admin/bookings/${bookingId}/status`, one.admin.headers, { from: 'booked', to })
+        assert.equal(marked.status, 200, JSON.stringify(marked.body))
+        const res = await send('DELETE', `/portal/admin/clients/${who.clientId}/permanently`, one.admin.headers)
+        assert.equal(res.status, 200, JSON.stringify(res.body))
+        assert.equal((await confirmedOn(waiter, classId)).length, 1, to)
+      }
+    } finally {
+      // The packages stay as the studio's accounts, nobody's now.
+      await harness.db.execute(
+        sql`DELETE FROM client_packages WHERE client_id IS NULL AND source_class_package_id = ${one.classPackageId}`,
+      )
+    }
+  })
+
   test('CUS-47 permanently deleting a member holds no class while the payment provider is asked to forget them, and goes through when the provider fails', async () => {
     const stripeFake = await import('./stripe-fake')
     const stripe = stripeFake.installStripeFake()
