@@ -170,20 +170,22 @@ const PART = `${BLOCK}>table>tbody>tr`
  * What makes the email's card a sheet of A4 on the Receipt pages, which hold
  * the same markup: `!important` is over the card's inline styles. 210 by
  * 297 mm with 20 mm of margin is 794 by 1123 px and 76 px at a browser's 96 to
- * the inch. It is that size on every screen: the body's `min-width` is how the
- * apps know to scale it down to a narrower one (`receipt-document.tsx`). More
- * than a page of lines makes it longer. The footer, the last part, stands at
- * its foot. Printed on its own, the paper's margins take the place of the
- * sheet's, no row is cut in half, and a table's headings repeat on the page it
- * runs to. Printed in an app's frame, which marks the body `data-framed`, it
- * stays the sheet.
+ * the inch. More than a page of lines makes it longer. The footer, the last
+ * part, stands at its foot.
+ *
+ * An app that scales the sheet to fit its page marks the body `data-framed`
+ * (`receipt-document.tsx`). Marked, it is that size on every screen, its width
+ * told by the body's `min-width`, and printed it stays the sheet. Unmarked, as
+ * in a tab opened before the apps did so, it narrows with its frame; printed,
+ * the paper's margins take the place of the sheet's, no row is cut in half, and
+ * a table's headings repeat on the page it runs to.
  *
  * The parts are told apart by their order, since a mark on them would change
  * the email: a part added or moved fails INV-125's test, and its space over it
  * is set here.
  */
 const SHEET = `
-@media screen{body{min-width:794px}}
+@media screen{body[data-framed]{min-width:794px}}
 ${BLOCK}{box-sizing:border-box;display:flex;flex-direction:column;max-width:794px!important;min-height:1123px;margin:0 auto;padding:76px 76px 57px;background:${C.paper};border:1px solid ${C.rule};border-radius:4px;overflow-wrap:anywhere}
 ${BLOCK}>table{flex:1;background:none!important;border:0!important}
 ${BLOCK}>table,${BLOCK}>table>tbody{display:flex;flex-direction:column}
@@ -199,6 +201,7 @@ ${PART}:nth-child(3)>td>div:not(:last-child){margin-right:20px!important}
 ${PART}:nth-child(4)>td{padding-top:20px!important}
 ${PART}:nth-child(6)>td{padding-top:4px!important}
 ${PART}:last-child{margin-top:auto}
+@media screen and (max-width:793px){body:not([data-framed])>${BLOCK}{min-height:0;padding:28px 24px 24px}}
 @page{size:A4;margin:20mm 20mm 15mm}
 @media print{
 ${BLOCK}{border-color:transparent;-webkit-print-color-adjust:exact;print-color-adjust:exact}

@@ -18,11 +18,17 @@ import { useCallback, useEffect, useRef } from "react";
 const A4 = 297 / 210;
 
 /**
- * Everything but the frame and what it sits in is left out, and what it sits in
- * takes no space of its own. A hair under the page's height, so that rounding
- * never adds a blank second page.
+ * On screen, the window always keeps its scroll bar. Where one takes up room,
+ * it would otherwise narrow the page, so shrink the sheet, so no longer be
+ * needed and go, over and over. On `body`, not `html`, so that a dialog can
+ * still stop the page scrolling behind it.
+ *
+ * Printed, everything but the frame and what it sits in is left out, and what
+ * it sits in takes no space of its own. A hair under the page's height, so that
+ * rounding never adds a blank second page.
  */
-const PRINT = `
+const STYLES = `
+@media screen { body { overflow-y: scroll; } }
 @page { size: A4; margin: 0; }
 @media print {
   html, body, body :has([data-receipt-frame]) { display: block !important; position: static !important; width: auto !important; max-width: none !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: 0 !important; overflow: visible !important; background: none !important; }
@@ -42,7 +48,8 @@ export function ReceiptDocument({ html, title }: { html: string; title: string }
     const room = ruler.current.getBoundingClientRect().width;
     // None while it is printed: the sheet keeps the size it had.
     if (!room) return;
-    // Printed from here, the sheet keeps its own margins: this page has none.
+    // Marked before it is measured: only then is the html the whole sheet, on
+    // screen and printed from here.
     body.dataset.framed = "";
     // The sheet says how wide it is. Html that says nothing takes the room there is.
     const sheet = parseFloat(getComputedStyle(body).minWidth) || 0;
@@ -72,7 +79,7 @@ export function ReceiptDocument({ html, title }: { html: string; title: string }
 
   return (
     <div>
-      <style>{PRINT}</style>
+      <style>{STYLES}</style>
       <div ref={ruler} />
       <div ref={box} data-receipt-box className="overflow-hidden">
         <iframe

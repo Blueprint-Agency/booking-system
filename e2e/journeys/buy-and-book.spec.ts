@@ -71,6 +71,19 @@ async function isSheetOfA4(page: Page) {
     expect(printed.match(/\/Type\s*\/Page\b/g)).toHaveLength(1)
   }
   await page.setViewportSize(desktop)
+
+  // An app that does not mark the page, as an older one in a tab left open,
+  // cannot scale it: its Receipt asks for no width, so nothing is cut off.
+  const unmarked = await page.getByTitle(/^Receipt R-\d{6}$/).evaluate((frame: HTMLIFrameElement) => {
+    const { body } = frame.contentDocument!
+    const width = () => getComputedStyle(body).minWidth
+    const marked = width()
+    delete body.dataset.framed
+    const without = width()
+    body.dataset.framed = ''
+    return [marked, without]
+  })
+  expect(unmarked).toEqual(['794px', '0px'])
 }
 
 /** Stripe's hosted Checkout page, paid with the card that always succeeds. */
