@@ -545,20 +545,13 @@ export function SelectMenu({
                       id={`${baseId}-group-${n}`}
                       role="presentation"
                       className={cn(
-                        "border-b border-border px-3 pb-1.5 pt-3 text-xs font-semibold text-muted",
+                        "sticky top-0 z-10 truncate border-b border-border bg-card px-3 pb-1.5 pt-3 text-xs font-semibold text-muted",
                         n > 0 && "mt-1",
-                        // One with an explanation wraps, and is too tall to keep over its options.
-                        options[s.indexes[0]].groupDetail
-                          ? "break-words"
-                          : cn(
-                              "sticky top-0 z-10 truncate bg-card",
-                              // A list that starts with no heading keeps its top padding: stick over that too.
-                              sections[0].group === null && "-top-1",
-                            ),
+                        // A list that starts with no heading keeps its top padding: stick over that too.
+                        sections[0].group === null && "-top-1",
                       )}
                     >
                       {s.group}
-                      {options[s.indexes[0]].groupDetail && <span className="block font-normal">{options[s.indexes[0]].groupDetail}</span>}
                     </div>
                     {s.indexes.map(row)}
                   </div>

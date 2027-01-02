@@ -121,17 +121,16 @@ test("FIN-161 a payment is in the app or outside it, each in words under its hea
     seen.map((o) => [o.group ?? "", o.label, o.chosen ?? o.label]),
     [
       ["", "Any payment", "Any payment"],
-      ["In the app", "All in the app", "All in the app"],
+      ["In the app", "All", "All in the app"],
       ["In the app", "Card", "Card, in the app"],
       ["In the app", "PayNow", "PayNow, in the app"],
-      ["Outside the app", "All outside the app", "All outside the app"],
+      ["Outside the app", "All", "All outside the app"],
       ["Outside the app", "PayNow", "PayNow, outside the app"],
       ["Outside the app", "Cash", "Cash, outside the app"],
       ["Outside the app", "Bank transfer", "Bank transfer, outside the app"],
       ["Outside the app", "Card", "Card, outside the app"],
     ],
   );
-  assert.ok(seen.slice(1).every((o) => o.groupDetail));
   assert.ok(!JSON.stringify(seen).includes("Stripe"));
   const ask = (paid: string) => {
     const { through, method } = toLedger({ ...NO_FILTER, paid });
@@ -153,7 +152,7 @@ test("FIN-163 what narrows the list and is no choice is named, in words of its o
   // A line of the summary each.
   assert.equal(says("paid=stripe").paid, "Stripe payment");
   assert.equal(says("paid=not_stripe").paid, "Non-Stripe payment");
-  assert.equal(says("paid=not_stripe:paynow").paid, "PayNow, not through Stripe");
+  assert.equal(says("paid=not_stripe:paynow").paid, "PayNow (non-Stripe)");
   assert.equal(says("paid=not_recorded").paid, "Not recorded");
   // Addresses from when these were choices, and the summary's own of before.
   assert.equal(says("show=customers").what, "Sales and refunds");

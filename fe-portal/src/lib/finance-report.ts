@@ -83,13 +83,15 @@ const PAID_LABEL: Record<string, string> = {
   stripe: "Stripe payment",
   not_stripe: "Non-Stripe payment",
   not_recorded: "Not recorded",
-  ...Object.fromEntries(methods.flatMap(([m, label]) => [[`not_stripe:${m}`, `${label}, not through Stripe`], [m, label]])),
+  ...Object.fromEntries(methods.flatMap(([m, label]) => [[`not_stripe:${m}`, `${label} (non-Stripe)`], [m, label]])),
 };
 
-const IN_APP = { group: "In the app", groupDetail: "The customer paid by themselves" };
-const OUTSIDE = { group: "Outside the app", groupDetail: "Staff typed it in, or it came from the old system" };
+/** The customer paid by themselves. */
+const IN_APP = { group: "In the app" };
+/** Staff typed it in, or it came from the old system. */
+const OUTSIDE = { group: "Outside the app" };
 const paidIn = (where: typeof IN_APP, key: string, of: MethodCategory[]): SelectMenuOption[] => [
-  { value: key, label: `All ${where.group[0]!.toLowerCase()}${where.group.slice(1)}`, ...where },
+  { value: key, label: "All", chosen: `All ${where.group[0]!.toLowerCase()}${where.group.slice(1)}`, ...where },
   ...of.map((m) => ({
     value: `${key}:${m}`,
     label: METHOD_CATEGORY_LABEL[m],
