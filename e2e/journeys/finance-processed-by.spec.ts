@@ -99,7 +99,7 @@ test('FIN-113, FIN-125, FIN-156, FIN-157, FIN-158 a sale waits until staff say w
   await test.step('FIN-167 the customer and who sold it each open in a new tab, and the report stays', async () => {
     const opens = async (name: string, at: RegExp) => {
       const opened = page.waitForEvent('popup')
-      await sale(page).getByRole('link', { name: `${name}, opens in a new tab` }).click()
+      await sale(page).getByRole('link', { name: `${name} (opens in a new tab)` }).click()
       const other = await opened
       await expect(other).toHaveURL(at)
       return other

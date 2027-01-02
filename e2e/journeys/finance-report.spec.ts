@@ -389,7 +389,7 @@ test('FIN-167 the item of a pay row opens its class in a new tab, and leaves the
     await box(page, 'Hatha').fill('8o')
     const row = page.getByRole('row').filter({ has: box(page, 'Hatha') })
     const opened = page.waitForEvent('popup')
-    await row.getByRole('link', { name: 'Hatha, opens in a new tab' }).click()
+    await row.getByRole('link', { name: 'Hatha (opens in a new tab)' }).click()
     const session = await opened
     await expect(session).toHaveURL(/\/admin\/schedule\/class\/00000000-0000-4000-8000-000000000000$/)
     await session.close()
