@@ -33,6 +33,7 @@ import { classCancelWindow } from '../policy/cancel-window'
 import { tenantTimezone } from '../tenants/tenants'
 import { now as clockNow } from '../../lib/clock'
 import { nameRule, readClassRule, type NamedPackageRule } from './package-rules'
+import { mayBeCancelledAfterStart } from '../pt-sessions/started'
 
 export interface NamedRef {
   id: string
@@ -333,6 +334,8 @@ export interface PtSessionDetail {
   ptRequestId: string | null
   /** `portal` for a manual session staff created; null with no request. */
   origin: 'member' | 'portal' | null
+  /** Staff put it on, so an Admin may still cancel it once it has started. */
+  cancellableAfterStart: boolean
   lifecycle: 'active' | 'cancelled'
   startsAt: Date
   endsAt: Date
@@ -392,6 +395,7 @@ export async function getPtSessionDetail(
       roomName: rooms.name,
       origin: ptRequests.origin,
       requestClientId: ptRequests.clientId,
+      scheduledAt: ptSessions.scheduledAt,
     })
     .from(ptSessions)
     .leftJoin(staffUsers, eq(staffUsers.id, ptSessions.instructorId))
@@ -479,6 +483,7 @@ export async function getPtSessionDetail(
     id: row.id,
     ptRequestId: row.ptRequestId,
     origin: row.origin ?? null,
+    cancellableAfterStart: mayBeCancelledAfterStart(row.origin, row.scheduledAt, row.startsAt),
     lifecycle: row.lifecycle as PtSessionDetail['lifecycle'],
     startsAt: row.startsAt,
     endsAt: row.endsAt,

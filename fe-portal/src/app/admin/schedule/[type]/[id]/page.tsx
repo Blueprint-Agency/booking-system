@@ -62,6 +62,7 @@ import {
 } from "@/lib/schedule";
 import {
   canCancelSession,
+  canTakeBackSession,
   cancelSession,
   isManual,
   ptCancelConfirm,
@@ -618,7 +619,7 @@ function PtDetail({ id }: { id: string }) {
   async function cancelWithNote(note: string | null) {
     if (!api || !data?.pt_request_id) return;
     // Cancellation is against the PT request, not this session.
-    await cancelSession(api, "admin", data.pt_request_id, note);
+    await cancelSession(api, "admin", data.pt_request_id, note, canTakeBackSession(data));
     await changed();
   }
 
@@ -657,7 +658,7 @@ function PtDetail({ id }: { id: string }) {
           <DetailSection
             title={null}
             action={
-              canCancelSession(data) && (
+              (canCancelSession(data) || canTakeBackSession(data)) && (
                 <Button type="button" variant="ghost" size="sm" onClick={handleCancelPt} className="text-error hover:text-error">
                   <Ban className="h-4 w-4" />
                   Cancel session
@@ -677,7 +678,11 @@ function PtDetail({ id }: { id: string }) {
         open={cancelOpen}
         onOpenChange={setCancelOpen}
         title="Cancel session"
-        consequence={ptCancelConfirm(data)}
+        consequence={
+          canTakeBackSession(data)
+            ? `This session has already started: cancel it only if it was recorded by mistake. ${ptCancelConfirm(data)}`
+            : ptCancelConfirm(data)
+        }
         onConfirm={cancelWithNote}
         errorMessage={(err) => sessionActionErrorMessage(err, "Couldn't cancel the session", timezone)}
       />
