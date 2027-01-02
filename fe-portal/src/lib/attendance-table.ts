@@ -46,7 +46,7 @@ export interface StatusChoice {
   full?: boolean;
   /** ... and the member is on the class already, by this booking. */
   other_booking?: { booking_id: string; code: string; status: BookingStatus } | null;
-  /** Attended or a No-show, before the class starts. */
+  /** Attended before attendance opens, or a No-show before the class starts. */
   early?: boolean;
 }
 

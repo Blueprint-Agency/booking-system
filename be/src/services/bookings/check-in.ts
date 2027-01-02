@@ -672,6 +672,7 @@ export async function listCheckInDay(
       kind: s.kind,
       id: s.id,
       startsAt: s.startsAt,
+      attendanceOpensAt: checkInOpensAt(s.startsAt, minutes),
       active: true,
       capacities: s.capacities,
     })),

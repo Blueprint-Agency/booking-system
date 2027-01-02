@@ -544,7 +544,7 @@ Marking a member `attended` on a class or PT session they booked (`services/book
 _Avoid_: attendance marking, sign-in, arrival
 
 **Check-in Window**:
-How early check-in opens — the Tenant's `check_in_opens_minutes_before` on its policy row, so a member who arrives ten minutes early is ticked at the door. The Check-in desk lists a session from the moment its window opens, even one that starts after the Tenant's midnight. A scan also closes with the session's own day in the Tenant's timezone; a manual tick never closes, because cleaning up a roster afterwards is what it is for. It bounds the scan and the older tick alone: on the attendance table staff may choose Attended or No-show at any time, asked first when the session has not started (**Booking status**).
+How early check-in opens — the Tenant's `check_in_opens_minutes_before` on its policy row, so a member who arrives ten minutes early is ticked at the door. The Check-in desk lists a session from the moment its window opens, even one that starts after the Tenant's midnight. A scan also closes with the session's own day in the Tenant's timezone; a manual tick never closes, because cleaning up a roster afterwards is what it is for. It bounds the scan and the older tick alone: on the attendance table staff may choose Attended or No-show at any time, and the window only says when Attended stops asking first (**Booking status**).
 _Avoid_: grace period, early check-in, arrival window
 
 **Booking status**:

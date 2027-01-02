@@ -164,7 +164,7 @@ test("CXL-118 the question before a booking is brought back: who cancelled it, t
   assert.equal(twice.confirm, null);
 });
 
-test("CHK-81 the question before Attended or a No-show on a class still to come says it hasn't started", () => {
+test("CHK-81 the question before an early Attended or No-show says the class hasn't started", () => {
   const ask = (c: StatusChoice, unit: "credit" | "session" = "credit") => confirmCopy({ name: "Ada", status: "booked", package: null }, c, unit);
   assert.deepEqual(ask(choice("attended", { early: true })), {
     title: "Mark Ada as attended?",

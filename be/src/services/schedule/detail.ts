@@ -27,6 +27,8 @@ import { staffCancelPreview,type StaffCancelPreview } from '../bookings/staff-ca
 import type { CancellationSummary } from '../bookings/cancellation-summary'
 import type { RosterContact, RosterPackage } from '../bookings/roster-member'
 import { attendanceTable, readRosterBookings, type AttendanceTable } from '../bookings/attendance-table'
+import { windowMinutes } from '../bookings/check-in'
+import { checkInOpensAt } from '../bookings/check-in-window'
 import { classCancelWindow } from '../policy/cancel-window'
 import { tenantTimezone } from '../tenants/tenants'
 import { now as clockNow } from '../../lib/clock'
@@ -169,6 +171,7 @@ export async function getClassDetail(
     kind: 'class' as const,
     id,
     startsAt: row.startsAt,
+    attendanceOpensAt: checkInOpensAt(row.startsAt, await windowMinutes(db, tenantId)),
     active: row.lifecycle === 'active',
     capacities: { capacityOnline: row.capacityOnline, capacityBuffer: row.capacityBuffer },
   }
@@ -466,6 +469,7 @@ export async function getPtSessionDetail(
     kind: 'pt' as const,
     id,
     startsAt: row.startsAt,
+    attendanceOpensAt: checkInOpensAt(row.startsAt, await windowMinutes(db, tenantId)),
     active: row.lifecycle === 'active',
     capacities: null,
   }

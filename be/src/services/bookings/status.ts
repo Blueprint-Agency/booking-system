@@ -104,6 +104,8 @@ export interface StatusFacts {
   /** The class or session has not been cancelled. */
   sessionActive: boolean
   startsAt: Date
+  /** When attendance opens (`./check-in-window.ts`): Attended is asked about before it. */
+  attendanceOpensAt: Date
   /** Credits or sessions the booking spent: 0 on an Unlimited Plan, a ClassPass booking or a 2-on-1 partner. */
   creditsUsed: number
   /** Its cancel put them back on the package (`refund_outcome` `credit_returned`). */
@@ -163,7 +165,7 @@ export interface StatusChoice {
   other: OtherBooking | null
   /** The credit goes back to a package already over, where it can't be used. */
   packageEnded: boolean
-  /** Attended or a No-show, before the class starts. */
+  /** Attended before attendance opens, or a No-show before the class starts. */
   early: boolean
   /** Asked about before it is saved. */
   confirm: boolean
@@ -242,6 +244,8 @@ function takesAgain(b: StatusFacts, now: Date): Spend {
 export function statusOptions(b: StatusFacts, opts: { now: Date; mayCancel: boolean }): StatusChoice[] {
   const { now } = opts
   const mayCancel = opts.mayCancel && b.kind === 'class'
+  const isEarly = (to: BookingStatus) =>
+    (to === 'attended' && now < b.attendanceOpensAt) || (to === 'no_show' && now < b.startsAt)
   const choice = (to: BookingStatus, over: Partial<StatusChoice>): StatusChoice => ({
     to,
     ...nothingMoves(),
@@ -249,7 +253,7 @@ export function statusOptions(b: StatusFacts, opts: { now: Date; mayCancel: bool
     takesPlace: false,
     full: false,
     other: null,
-    early: to !== 'booked' && isLive(to) && now < b.startsAt,
+    early: isEarly(to),
     confirm: false,
     ...over,
   })
@@ -271,7 +275,7 @@ export function statusOptions(b: StatusFacts, opts: { now: Date; mayCancel: bool
   // The class went with its bookings; one marked before it did stands as it is.
   if (!b.sessionActive) return []
   const choices = LIVE.filter(to => to !== b.status).map(to =>
-    choice(to, { ...keeps(b), confirm: to === 'no_show' || (to === 'attended' && now < b.startsAt) }),
+    choice(to, { ...keeps(b), confirm: to === 'no_show' || isEarly(to) }),
   )
   if (mayCancel) {
     if (b.source !== 'classpass') choices.push(choice('late_cancel', { ...keeps(b), freesPlace: true, confirm: true }))

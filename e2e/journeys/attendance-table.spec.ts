@@ -687,10 +687,6 @@ test('CHK-104 when the class cannot be read again after a change, its page stays
   const who = page.locator('[data-testid="attendance-row"][data-status="booked"]').first()
   const row = page.locator(`[data-booking-id="${await who.getAttribute('data-booking-id')}"]`)
   await choose(row, 'Attended')
-  // Before the start it asks first.
-  const early = page.getByRole('dialog', { name: /^Mark .* as attended\?$/ })
-  await expect(early).toContainText("This class hasn't started yet")
-  await early.getByTestId('status-confirm').click()
   const stale =page.getByText("Couldn't refresh. This may be out of date.")
   await expect(stale).toBeVisible()
   await expect(row).toHaveAttribute('data-status', 'attended')

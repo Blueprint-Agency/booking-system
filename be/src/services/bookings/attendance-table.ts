@@ -46,6 +46,7 @@ export interface RosterSession {
   kind: 'class' | 'pt'
   id: string
   startsAt: Date
+  attendanceOpensAt: Date
   /** Not cancelled. */
   active: boolean
   /** The class's places; null on a private session, whose place is never taken again here. */
@@ -239,6 +240,7 @@ export async function readRosterBookings(
           source: r.bookingSource,
           sessionActive: session.active,
           startsAt: session.startsAt,
+          attendanceOpensAt: session.attendanceOpensAt,
           creditsUsed: r.creditsUsed ?? 0,
           creditReturned: r.refundOutcome === 'credit_returned',
           creditsBefore: r.creditsBefore,

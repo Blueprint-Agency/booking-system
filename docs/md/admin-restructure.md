@@ -696,7 +696,7 @@ Both admin and instructor can perform check-in (instructor scoped to own session
 
 | From | To | Asked first | Credit | Place |
 |---|---|---|---|---|
-| Booked, Attended, No-show | each other | to No-show always; to Attended before the class starts | as it is | kept |
+| Booked, Attended, No-show | each other | to No-show always; to Attended only before attendance opens | as it is | kept |
 | Booked, Attended, No-show | Late cancel | yes | stays used | freed |
 | Booked, Attended, No-show | Cancelled | yes | returned | freed |
 | Late cancel | Cancelled | yes | returned | none taken |

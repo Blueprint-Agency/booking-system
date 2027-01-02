@@ -43,7 +43,8 @@ import {
 } from './attendance-table'
 import { bringBack, recordAsLateCancel } from './bring-back'
 import { cancelBookingInTx, returnLateCancelCredit, sendCancelEmails, type CancelInput } from './cancel'
-import { markAttendance, type CheckInSource } from './check-in'
+import { markAttendance, windowMinutes, type CheckInSource } from './check-in'
+import { checkInOpensAt } from './check-in-window'
 import { lockForCancel } from './lock-for-cancel'
 import { clashError, lockMemberTime, memberClash } from './member-time'
 import { markNoShow } from './no-show'
@@ -252,6 +253,7 @@ async function holdBooking(tx: Tx, tenantId: string, bookingId: string): Promise
     throw new BadRequestError('workshop_check_in_unsupported', { message: 'Workshop attendance isn’t marked here.' })
   }
   const booking = { clientId, clientPackageId, cancelled: held.state === 'cancelled' }
+  const minutes = await windowMinutes(tx, tenantId)
 
   if (kind === 'class') {
     const [cls] = await tx
@@ -268,7 +270,14 @@ async function holdBooking(tx: Tx, tenantId: string, bookingId: string): Promise
       .limit(1)
     if (!cls) throw new NotFoundError('class_not_found')
     const { startsAt, endsAt, lifecycle, instructorId, ...capacities } = cls
-    const session: RosterSession = { kind, id: held.classId!, startsAt, active: lifecycle === 'active', capacities }
+    const session: RosterSession = {
+      kind,
+      id: held.classId!,
+      startsAt,
+      attendanceOpensAt: checkInOpensAt(startsAt, minutes),
+      active: lifecycle === 'active',
+      capacities,
+    }
     return { ...booking, session, endsAt, instructorId }
   }
   const [pt] = await tx
@@ -283,6 +292,13 @@ async function holdBooking(tx: Tx, tenantId: string, bookingId: string): Promise
     .limit(1)
   if (!pt) throw new NotFoundError('pt_session_not_found')
   const { startsAt, endsAt, lifecycle, instructorId } = pt
-  const session: RosterSession = { kind, id: held.ptSessionId!, startsAt, active: lifecycle === 'active', capacities: null }
+  const session: RosterSession = {
+    kind,
+    id: held.ptSessionId!,
+    startsAt,
+    attendanceOpensAt: checkInOpensAt(startsAt, minutes),
+    active: lifecycle === 'active',
+    capacities: null,
+  }
   return { ...booking, session, endsAt, instructorId }
 }

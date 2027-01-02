@@ -459,6 +459,16 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     )
     await changed(one.admin, bookingId, 'no_show', 'booked')
 
+    // From when attendance opens, before the start too, Attended is one click. A No-show still asks.
+    const asks = async () => {
+      const r = rowOf(await classPage(one, classId), bookingId)
+      return [optionOf(r, 'attended').confirm, optionOf(r, 'no_show').confirm]
+    }
+    harness.clock.set(shifted(startsAt, -31 * MINUTE))
+    assert.deepEqual(await asks(), [true, true])
+    harness.clock.set(shifted(startsAt, -30 * MINUTE))
+    assert.deepEqual(await asks(), [false, true])
+
     // No later limit: a roster is put right days after.
     harness.clock.set(shifted(t0, 9 * DAY))
     const late = await booked(one, await addClass(one, shifted(t0, 12 * DAY)))

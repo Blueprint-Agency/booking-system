@@ -23,6 +23,7 @@ const facts = (over: Partial<StatusFacts> = {}): StatusFacts => ({
   source: 'direct',
   sessionActive: true,
   startsAt,
+  attendanceOpensAt: at(-30 * MINUTE),
   creditsUsed: 1,
   creditReturned: false,
   creditsBefore: 0,
@@ -51,13 +52,14 @@ test('CHK-81 CHK-108 a booking may become any of the other four, a year before i
   }
 })
 
-test('CHK-34 CHK-81 a No-show is always asked about, Attended only before the class starts, and taking a mark back never', () => {
+test('CHK-34 CHK-81 a No-show is always asked about, Attended only before attendance opens, to the minute, and taking a mark back never', () => {
   const asks = (status: BookingStatus, to: BookingStatus, now: Date) => {
     const c = options({ status }, now).find(o => o.to === to)!
     return [c.confirm, c.early]
   }
-  assert.deepEqual(asks('booked', 'attended', at(-1)), [true, true])
-  assert.deepEqual(asks('booked', 'attended', at(0)), [false, false])
+  assert.deepEqual(asks('booked', 'attended', at(-30 * MINUTE - 1)), [true, true])
+  assert.deepEqual(asks('booked', 'attended', at(-30 * MINUTE)), [false, false])
+  assert.deepEqual(asks('booked', 'attended', at(-1)), [false, false])
   assert.deepEqual(asks('no_show', 'attended', at(0)), [false, false])
   assert.deepEqual(asks('booked', 'no_show', at(-1)), [true, true])
   assert.deepEqual(asks('booked', 'no_show', at(0)), [true, false])
@@ -227,7 +229,7 @@ test('CXL-106 a place is taken only on the way back, and says when the class is 
 test('CHK-109 a portal tab from before is sent only the choices it has words for, and is not told to ask before Attended', () => {
   const older = (over: Partial<StatusFacts>, now?: Date) =>
     choicesForOlderPortal(over.status ?? 'booked', options(over, now)).map(c => [c.to, c.confirm])
-  assert.deepEqual(older({}, at(-MINUTE)), [
+  assert.deepEqual(older({}, at(-DAY)), [
     ['attended', false],
     ['no_show', true],
     ['late_cancel', true],
