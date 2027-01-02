@@ -15,6 +15,7 @@ import {
   rowsUnder,
   seenAtOnce,
   sortRows,
+  statusMenuOptions,
   updatedByParts,
   updatedByText,
   type AttendanceFilter,
@@ -81,6 +82,19 @@ test("CHK-80 each choice says what it does with the credit", () => {
   // Coming, and taking a mark back, move nothing.
   assert.equal(choiceDetail(choice("attended"), "credit"), undefined);
   assert.equal(choiceDetail(choice("booked"), "credit"), undefined);
+});
+
+test("CHK-80 the menu lists the status it is now among the choices, and is empty where there is none", () => {
+  const menu = (r: AttendanceRow) => statusMenuOptions(r, "credit", ZONE).map((o) => [o.label, o.detail, o.disabled ?? false]);
+  assert.deepEqual(menu(row("Ada", "booked", { choices: [choice("no_show"), choice("attended")] })), [
+    ["Booked", undefined, false],
+    ["Attended", undefined, false],
+    ["No-show", "Credit used", false],
+  ]);
+  assert.deepEqual(menu(row("Ada", "attended", { choices: [choice("booked"), choice("no_show")] })).map(([label]) => label), ["Booked", "Attended", "No-show"]);
+  const notOpen = menu(row("Ada", "booked", { blocked: [{ to: "attended", reason: "attendance_not_open", at: null }] }));
+  assert.deepEqual(notOpen, [["Booked", undefined, false], ["Attended", "Attendance is not open yet", true]]);
+  assert.deepEqual(menu(row("Ada", "cancelled")), []);
 });
 
 test("CHK-81 what can't be chosen yet says why", () => {

@@ -692,7 +692,7 @@ Both admin and instructor can perform check-in (instructor scoped to own session
 - **Who has a row under All**: everyone who holds a place, and after them each member whose latest booking is a Late cancel. One row a member: with a live booking and an older cancelled one on the class, the live one is the row. Everything else is under **Cancelled**, which a cancelled class opens on. An older late cancel listed there can still have its credit returned.
 - **Waitlist** is the line in order, each with when they joined, what would pay and what adding them spends, and **Add to class** and **Remove** for staff who may Manage rosters, before or after the class starts; once it has, the list says when it started and adding emails nobody (spec-waitlist §10).
 
-**Status** is a dropdown, its word in green for Attended, red for No-show, amber for Late cancel and ink for Booked, with no icon for any of them. It offers only what the booking may become now, each with what it does to the credit under it. One service decides it for every page (`be/src/services/bookings/status.ts`); the portal only words it.
+**Status** is a dropdown, its word in green for Attended, red for No-show, amber for Late cancel and ink for Booked, with no icon for any of them. It lists the status it is now, ticked, and only what the booking may become, each with what it does to the credit under it. One service decides it for every page (`be/src/services/bookings/status.ts`); the portal only words it.
 
 | From | To | When | Asked first | Credit |
 |---|---|---|---|---|
