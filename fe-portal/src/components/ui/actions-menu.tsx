@@ -139,7 +139,7 @@ export function ActionsMenu({
           aria-label={label}
           popover="manual"
           onKeyDown={onKeyDown}
-          className="fixed inset-auto z-50 m-0 h-auto w-56max-w-[calc(100vw-2.5rem)] overflow-y-auto rounded-lg border border-border bg-card p-1 text-ink shadow-modal"
+          className="fixed inset-auto z-50 m-0 h-auto w-56 max-w-[calc(100vw-2.5rem)] overflow-y-auto rounded-lg border border-border bg-card p-1 text-ink shadow-modal"
         >
           {actions.map((a) => (
             <button
