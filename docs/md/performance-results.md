@@ -196,8 +196,20 @@ until the page stops changing, median of three alternated rounds:
 | Finance | 520 → 461 ms | 220 → 175 ms | 7 → 6 |
 | Receipts | 463 → 412 ms | 194 → 124 ms | 5 → 4 |
 
-Tapping a page in the menu, on a phone-sized screen with the CPU slowed four times, 100 ms and 4 Mbps,
-went from about 500 ms to 160–220 ms on most pages (two rounds, both won).
+On a phone-sized screen with the CPU slowed four times, 100 ms and 4 Mbps, on a busier machine (four
+rounds for the pages, two for the taps):
+
+| Phone | Before | After | Rounds won |
+|---|---|---|---|
+| Schedule, first visit | 1,877 ms | 1,547 ms | 3 of 4 |
+| Customers, first visit | 1,641 ms | 1,286 ms | 4 of 4 |
+| One customer, first visit | 1,621 ms | 1,494 ms | 2 of 4 |
+| Receipts, first visit | 1,540 ms | 1,560 ms | 3 of 4 |
+| Instructor schedule, first visit | 1,593 ms | 1,416 ms | 4 of 4 |
+| Customers, returning | 752 ms | 545 ms | 4 of 4 |
+| Tap Attendance in the menu | 618 ms | 299 ms | 2 of 2 |
+| Tap Receipts in the menu | 626 ms | 198 ms | 2 of 2 |
+| Tap Class packages in the menu | 878 ms | 191 ms | 2 of 2 |
 
 - Every page waited for its scripts, then for the staff member, and only then asked for its own data.
   The document now sends all three at once, and a followed link sends the next page's reads with the
@@ -211,8 +223,8 @@ went from about 500 ms to 160–220 ms on most pages (two rounds, both won).
 
 **The cost:** on a large screen the menu fetches about 90–170 KB of other pages' scripts after a first
 visit's page is up, once per deploy, and a phone about 30–70 KB. The number of page requests to Vercel
-is unchanged. **Not shown to be faster:** Schedule on a first visit, next week, typing in a search and
-Back, which were already quick. CPU profiles show no hot spot: React, the browser and the network share
+is unchanged. **Not shown to be faster:** Schedule on a first desktop visit, PT requests on one, typing in
+a search and Back. Next week may be some 10 ms slower; it makes the same one request. CPU profiles show no hot spot: React, the browser and the network share
 the time.
 
 ## CI and deploys
