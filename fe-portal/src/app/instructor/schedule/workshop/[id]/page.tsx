@@ -69,7 +69,7 @@ export default function InstructorWorkshopPage({ params }: { params: Promise<{ i
           />
         ))}
       </DetailSection>
-      <WorkshopAttendeeList role="instructor" attending={data.attending} attendees={data.attendees} />
+      <WorkshopAttendeeList attending={data.attending} attendees={data.attendees} />
     </div>
   );
 }
