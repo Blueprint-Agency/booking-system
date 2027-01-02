@@ -112,7 +112,7 @@ export function reviewNextStep(item: ClassPassReviewItem): { hint: string; prima
 }
 
 /**
- * Whether "Book into a class" can be offered, as the backend books it: a
+ * Whether "Pick class" can be offered, as the backend books it: a
  * booking whose email named the reservation and the member (the picked class
  * gives the time and place), for a member the studio has not removed.
  */
@@ -122,6 +122,16 @@ export function canBook(item: ClassPassReviewItem): boolean {
     item.reason !== "client_deleted" &&
     Boolean(item.reservation_id && item.member_email && item.member_name)
   );
+}
+
+/**
+ * Where "Pick class" is offered, when it can be: on the row when that is the
+ * advice, else in the row's details. So a row has two actions at most, the
+ * advised one and Dismiss.
+ */
+export function pickClassPlace(item: ClassPassReviewItem): "row" | "details" | null {
+  if (!canBook(item)) return null;
+  return reviewNextStep(item).primary === "book" ? "row" : "details";
 }
 
 /** Whether "Create class" can be offered: a booking whose email gave the class's time. */
@@ -152,12 +162,17 @@ export function createClassHref(item: ClassPassReviewItem, timezone: string): st
   return `/admin/schedule/new/class?${params.toString()}`;
 }
 
+/** Where the booking was for: the mapped Location, else ClassPass's name for it; null when the email named none. */
+export function reviewLocation(item: ClassPassReviewItem): string | null {
+  return item.mapped_location?.name ?? item.location_name;
+}
+
 /** What the booking was for, in one line: class, day and time, location. */
 export function reviewWhatLine(item: ClassPassReviewItem, formatWhen: (iso: string) => string): string {
   return [
     item.class_name,
     item.starts_at ? formatWhen(item.starts_at) : null,
-    item.mapped_location?.name ?? item.location_name,
+    reviewLocation(item),
   ]
     .filter(Boolean)
     .join(", ");

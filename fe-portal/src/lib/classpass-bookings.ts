@@ -5,7 +5,6 @@
 import type { Api } from "@/lib/api";
 import { staffCancelPath } from "@/lib/staff-cancel";
 import type { StatusKey } from "@/lib/status";
-import { addDays, localDate } from "@/lib/studio-time";
 
 export type ClassPassBookingRange = "upcoming" | "past";
 
@@ -134,30 +133,4 @@ export function bookingStatus(
   if (b.check_in_state === "no_show") return { status: "noShow", detail: null };
   if (isNew(b, now)) return { status: "new", detail: null };
   return { status: "confirmed", detail: b.confirmed_by ? `By ${b.confirmed_by}` : null };
-}
-
-/**
- * The rows under a heading per day of the class, on the studio's clock, in the
- * order given: "Today" and "Tomorrow" by name, any other day as its date.
- */
-export function groupByDay(
-  rows: ClassPassBooking[],
-  timezone: string,
-  dayLabel: (iso: string) => string,
-  now: number = Date.now(),
-): { day: string; label: string; rows: ClassPassBooking[] }[] {
-  const today = localDate(timezone, now);
-  const tomorrow = addDays(today, 1);
-  const out: { day: string; label: string; rows: ClassPassBooking[] }[] = [];
-  for (const row of rows) {
-    const day = localDate(timezone, row.class.starts_at);
-    let group = out.find((g) => g.day === day);
-    if (!group) {
-      const label = day === today ? "Today" : day === tomorrow ? "Tomorrow" : dayLabel(row.class.starts_at);
-      group = { day, label, rows: [] };
-      out.push(group);
-    }
-    group.rows.push(row);
-  }
-  return out;
 }
