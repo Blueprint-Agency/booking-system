@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { after, before, describe, test } from 'node:test'
 import { eq, inArray, like, or } from 'drizzle-orm'
 import { inTenantContext, integrationTestsEnabled, SKIP_REASON, startTestApp, type TestApp } from './harness'
@@ -468,6 +469,33 @@ describe('admin catalogue over HTTP', { skip: integrationTestsEnabled ? false : 
     assert.equal(archived.body.status, 'archived')
     const listed = await send('GET', '/promo-codes?status=archived', one.admin)
     assert.ok(listed.body.promo_codes.some((c: { id: string }) => c.id === code.id), 'the record of what it did is kept')
+  })
+
+  test('PRM-31 an edit that sends a new percent or amount without the kind changes it or is refused, never answered as saved with nothing changed', async () => {
+    const code = created(await newCode(one, 'KINDLESS', { kind: 'percent', percent_off: 10 }))
+    const more = await send('PATCH', `/promo-codes/${code.id}`, one.admin, { percent_off: 25 })
+    assert.equal(more.status, 200, JSON.stringify(more.body))
+    assert.equal(more.body.percent_off, 25)
+    const wrongField = await send('PATCH', `/promo-codes/${code.id}`, one.admin, { amount_off_sgd: '5.00' })
+    assert.equal(wrongField.status, 400, JSON.stringify(wrongField.body))
+    const after = (await send('GET', `/promo-codes/${code.id}`, one.admin)).body
+    assert.deepEqual([after.kind, after.percent_off, after.amount_off_sgd], ['percent', 25, null])
+  })
+
+  test('PRM-32 a refused promo code save says why in a sentence, never in a code word', async () => {
+    created(await newCode(one, 'TAKEN'))
+    const refusals = [
+      await newCode(one, 'TAKEN'),
+      await newCode(one, 'no spaces!'),
+      await newCode(one, 'NOAMOUNT', { kind: 'amount', percent_off: undefined }),
+      await newCode(one, 'BIGAMOUNT', { kind: 'amount', percent_off: undefined, amount_off_sgd: '100000.00' }),
+      await newCode(one, 'NOSCOPE', { applies_to_all: false, products: [] }),
+      await newCode(one, 'GONE', { applies_to_all: false, products: [{ product_type: 'workshop', product_id: randomUUID() }] }),
+    ]
+    for (const res of refusals) {
+      assert.ok(res.status === 400 || res.status === 409, JSON.stringify(res.body))
+      assert.match(res.body.message ?? '', /^[A-Z].* .*\.$/, JSON.stringify(res.body))
+    }
   })
 
   test('PRM-14 another studio’s admin can neither see nor change a code, and may use the same text for its own', async () => {
