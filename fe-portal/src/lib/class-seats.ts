@@ -52,6 +52,21 @@ export function bookingsToCancel(totals: { booked: number; attended: number }): 
 }
 
 /**
+ * Whether an Admin's class page offers Cancel class. An ended class was held and
+ * stays, except one recorded after it had ended (a mistake to take off), and
+ * then only once nobody is on it: `bookings_first` says to cancel them.
+ */
+export function classCancelOffer(
+  cls: { lifecycle: string; ended: boolean; createdAt: string; endsAt: string },
+  totals: { booked: number; attended: number; no_show: number },
+): "offer" | "bookings_first" | "none" {
+  if (cls.lifecycle !== "active") return "none";
+  if (!cls.ended) return "offer";
+  if (Date.parse(cls.createdAt) <= Date.parse(cls.endsAt)) return "none";
+  return totals.booked + totals.attended + totals.no_show > 0 ? "bookings_first" : "offer";
+}
+
+/**
  * How a booking reached the studio: `classpass` is a ClassPass booking,
  * which ClassPass paid for — no package, no credits.
  */

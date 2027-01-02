@@ -115,6 +115,9 @@ test("PKG-100 the Add-On is charged on top for the plan's months, and is free wi
 
 const SG = "Asia/Singapore";
 const days = (starts_at: string, ends_at: string, days_count: number) => ({ starts_at, ends_at, days_count });
+/** A moment before the retreat's first day. */
+const BEFORE = Date.parse("2027-01-02T00:00:00Z");
+
 const retreat: PricedWorkshop = {
   id: "w1",
   name: "Island Retreat",
@@ -144,7 +147,7 @@ const retreat: PricedWorkshop = {
 };
 
 test("WSP-87 a workshop is listed tier by tier under its own heading, at the price now, with the days that tier covers and where", () => {
-  const [shared, day] = workshopChoices(SG, [retreat]);
+  const [shared, day] = workshopChoices(SG, [retreat], BEFORE);
   assert.deepEqual(saleOption(shared!), {
     value: "workshop:t1",
     label: "Island Retreat · Shared room",
@@ -236,20 +239,32 @@ test("MRC-20 the button and the reply are worded for what is picked, and each sa
   assert.match(sent[1]!.done, /^Merch added\./);
 });
 
-test("WSP-87 every upcoming workshop is offered, however many pages they come in", async () => {
+test("WSP-87 every upcoming workshop is offered, then every ended one, however many pages they come in", async () => {
   const asked: unknown[] = [];
   const api = {
     get: async <T>(path: string, query?: Record<string, string | number>): Promise<T> => {
       asked.push([path, query]);
-      return { workshops: [{ ...retreat, id: `w${query!.page}` }], total: 2 } as T;
+      return { workshops: [{ ...retreat, id: `${query!.view}${query!.page}` }], total: 2 } as T;
     },
   };
-  assert.deepEqual((await fetchWorkshopsToSell(api, "c1")).map((w) => w.id), ["w1", "w2"]);
-  const page = (n: number) => [
+  assert.deepEqual(
+    (await fetchWorkshopsToSell(api, "c1")).map((w) => w.id),
+    ["upcoming1", "upcoming2", "past1", "past2"],
+  );
+  const page = (view: string, n: number) => [
     "/portal/admin/workshops/price-list",
-    { view: "upcoming", client_id: "c1", page: n, page_size: 100 },
+    { view, client_id: "c1", page: n, page_size: 100 },
   ];
-  assert.deepEqual(asked, [page(1), page(2)]);
+  assert.deepEqual(asked, [page("upcoming", 1), page("upcoming", 2), page("past", 1), page("past", 2)]);
+});
+
+test("WSP-90 a tier whose days are over says it has passed, with its date, and can still be picked", () => {
+  const after = Date.parse("2027-01-10T12:00:00Z");
+  const [shared, day] = workshopChoices(SG, [retreat], after).map(saleOption);
+  assert.equal(shared!.detail, "9 Jan – 11 Jan 2027 · 3 days · Harbour");
+  assert.equal(day!.detail, "Full · Passed · Sun 10 Jan 2027, 9:00am – 5:00pm · Harbour");
+  const [over] = workshopChoices(SG, [retreat], Date.parse("2027-02-01T00:00:00Z")).map(saleOption);
+  assert.deepEqual([over!.disabled, over!.detail], [false, "Passed · 9 Jan – 11 Jan 2027 · 3 days · Harbour"]);
 });
 
 test("PKG-100 a price is dollars, to at most the cent", () => {

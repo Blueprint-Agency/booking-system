@@ -36,7 +36,7 @@ import {
 import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
 import { payProblem, rosterEdit } from "@/lib/pay";
 import { PayInput } from "@/components/schedule/pay-input";
-import { bookingsToCancel, offersAddMember } from "@/lib/class-seats";
+import { bookingsToCancel, classCancelOffer, offersAddMember } from "@/lib/class-seats";
 import { useSessionDetail } from "@/lib/use-session-detail";
 import { roomEntered, sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
@@ -77,6 +77,7 @@ import {
 } from "@/lib/schedule";
 import {
   canCancelSession,
+  canTakeBackSession,
   cancelSession,
   isManual,
   ptCancelConfirm,
@@ -167,6 +168,10 @@ function ClassDetail({ id }: { id: string }) {
     endsAt: data.ends_at,
     lifecycle: data.lifecycle,
   });
+  const cancelOffer = classCancelOffer(
+    { lifecycle: data.lifecycle, ended: state === "completed", createdAt: data.created_at, endsAt: data.ends_at },
+    data.attendance.totals,
+  );
   return (
     <SessionPage
       role="admin"
@@ -178,7 +183,7 @@ function ClassDetail({ id }: { id: string }) {
       edited={edited}
       canAdd={offersAddMember({ kind: "class", cancelled: data.lifecycle === "cancelled", managesRosters: true })}
       waitlist={data}
-      canWorkWaitlist={state === "scheduled"}
+      canWorkWaitlist={data.lifecycle === "active"}
       onChanged={changed}
       details={
         <div className={DETAILS}>
@@ -189,9 +194,14 @@ function ClassDetail({ id }: { id: string }) {
             rooms={options.rooms}
             onSaved={changed}
             onEdited={setEdited}
-            // An ended class can't be cancelled, as on the instructor's class page.
-            onCancelClass={data.lifecycle === "active" && state !== "completed" ? () => setCancelOpen(true) : undefined}
+            // An ended class can't be cancelled, unless it was recorded by mistake.
+            onCancelClass={cancelOffer === "offer" ? () => setCancelOpen(true) : undefined}
           />
+          {cancelOffer === "bookings_first" && (
+            <p className="text-sm text-muted">
+              This class was added after it ended. To cancel it, cancel its bookings first, including any no-show.
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-3 max-[259px]:grid-cols-1 lg:grid-cols-4">
             <SeatStats seats={data} />
             <Stat label="Credit cost" value={`${data.credit_cost} credit${data.credit_cost === 1 ? "" : "s"}`} />
@@ -221,7 +231,8 @@ function ClassDetail({ id }: { id: string }) {
                 label: data.class_type?.name ?? "Class",
                 startsAt: data.starts_at,
                 bookedCount: bookingsToCancel(data.attendance.totals),
-                waitingCount: data.waiting,
+                // A line ends when the class starts, so there is nobody left to take off it.
+                waitingCount: state === "scheduled" ? data.waiting : 0,
               }
             : null
         }
@@ -608,7 +619,7 @@ function PtDetail({ id }: { id: string }) {
   async function cancelWithNote(note: string | null) {
     if (!api || !data?.pt_request_id) return;
     // Cancellation is against the PT request, not this session.
-    await cancelSession(api, "admin", data.pt_request_id, note);
+    await cancelSession(api, "admin", data.pt_request_id, note, canTakeBackSession(data));
     await changed();
   }
 
@@ -643,7 +654,7 @@ function PtDetail({ id }: { id: string }) {
           <DetailSection
             title={null}
             action={
-              canCancelSession(data) && (
+              (canCancelSession(data) || canTakeBackSession(data)) && (
                 <Button type="button" variant="ghost" size="sm" onClick={handleCancelPt} className="text-error hover:text-error">
                   Cancel session
                 </Button>
@@ -660,7 +671,11 @@ function PtDetail({ id }: { id: string }) {
         open={cancelOpen}
         onOpenChange={setCancelOpen}
         title="Cancel session"
-        consequence={ptCancelConfirm(data)}
+        consequence={
+          canTakeBackSession(data)
+            ? `This session has already started: cancel it only if it was recorded by mistake. ${ptCancelConfirm(data)}`
+            : ptCancelConfirm(data)
+        }
         onConfirm={cancelWithNote}
         errorMessage={(err) => sessionActionErrorMessage(err, "Couldn't cancel the session", timezone)}
       />

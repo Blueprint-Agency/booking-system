@@ -33,6 +33,7 @@ import {
   sessionTypeLabel,
   type PtSessionType,
 } from "@/lib/pt-manual";
+import { confirmPast } from "@/lib/past-time";
 
 export function ManualPtSessionDialog({
   role,
@@ -196,10 +197,16 @@ export function ManualPtSessionDialog({
       setErr(body);
       return;
     }
+    // Busy while the question is up, so a second press sends nothing.
     setSaving(true);
+    const past = await confirmPast("session", timezone, { startsAt: new Date(body.starts_at) });
+    if (!past) {
+      setSaving(false);
+      return;
+    }
     setErr(null);
     try {
-      await createManualSession(api, timezone, role, body);
+      await createManualSession(api, timezone, role, { ...body, ...past });
       onCreated();
     } catch (e) {
       setErr(manualSessionErrorMessage(e, timezone));
@@ -248,7 +255,6 @@ export function ManualPtSessionDialog({
               id="manual-pt-date"
               type="date"
               required
-              min={todayIso(timezone)}
               max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}

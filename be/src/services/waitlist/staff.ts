@@ -23,10 +23,10 @@ import {
 } from '../bookings/book'
 import { countSeats, seatFor } from '../bookings/seats'
 import { selectPackage, type PackageRule, type SelectionRefusal } from '../packages/selection'
-import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
+import { ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { now as clockNow } from '../../lib/clock'
 import { beforeWindow } from './rules'
-import { lineState, listForClass, waitingLine } from './line'
+import { lineState, listForClass, staffLine } from './line'
 import { classCancelWindow } from '../policy/cancel-window'
 import { blockedMember } from '../clients/blocked'
 import { sendPromotionEmails } from './promote'
@@ -138,7 +138,8 @@ export interface StaffPromoteInput {
 }
 
 /**
- * Book one waiting member onto the class (§7, Mindbody's "Add to class"):
+ * Book one waiting member onto the class (§7, Mindbody's "Add to class"), before
+ * or after it has started (`staffLine`):
  * whatever the Cancellation Window says, into the seat any staff booking takes
  * (`seatFor`): a free online seat, else a buffer seat, else an overbook seat
  * for an admin who asked, else `class_full`. The booking is paid for as any
@@ -150,7 +151,8 @@ export interface StaffPromoteInput {
  * The member is emailed as an automatic promotion would email them only while
  * the free cancel that email promises is still theirs — before the window.
  * Inside it they get the confirmation any booking staff make for a member sends
- * (prd.md §7.3), which promises none.
+ * (prd.md §7.3), which promises none. Once the class has started they are sent
+ * nothing.
  */
 export async function staffPromote(tenantId: string, input: StaffPromoteInput): Promise<BookClassResult> {
   const now = clockNow()
@@ -158,9 +160,8 @@ export async function staffPromote(tenantId: string, input: StaffPromoteInput): 
     const cls = await lockClass(tx, tenantId, input.classId)
     if (!cls || cls.lifecycle !== 'active') throw new NotFoundError('class_not_found')
     assertMayWorkClass(input.actor, cls)
-    if (cls.startsAt <= now) throw new BadRequestError('class_already_started')
 
-    const entry = (await waitingLine(tx, tenantId, cls.id, now)).find(e => e.id === input.entryId)
+    const entry = (await staffLine(tx, tenantId, [cls.id], now)).find(e => e.id === input.entryId)
     if (!entry) throw new NotFoundError('waitlist_entry_not_found')
     // Booking by hand settles a place in line, so this is a guard, not a path.
     if (await holdsSeat(tx, tenantId, entry.clientId, cls.id)) throw new ConflictError('already_booked')
@@ -218,8 +219,9 @@ export async function staffPromote(tenantId: string, input: StaffPromoteInput): 
       .set({ status: 'promoted', bookingId: booking.bookingId, resolvedAt: now, resolvedBy: input.actor.staffId })
       .where(and(eq(waitlistEntries.tenantId, tenantId), eq(waitlistEntries.id, entry.id)))
 
-    // A ClassPass member is not ours to email.
-    const email = entry.classpassReservationId
+    // A ClassPass member is not ours to email, and nobody is told "you're
+    // booked" for a class that has already started.
+    const email = entry.classpassReservationId || cls.startsAt <= now
       ? null
       : beforeWindow(cls.startsAt, await classCancelWindow(tenantId), now)
         ? ('promotion' as const)
@@ -253,7 +255,7 @@ export async function staffRemove(
     if (!cls) throw new NotFoundError('class_not_found')
     assertMayWorkClass(input.actor, cls)
 
-    const live = (await waitingLine(tx, tenantId, cls.id, now)).some(e => e.id === input.entryId)
+    const live = (await staffLine(tx, tenantId, [cls.id], now)).some(e => e.id === input.entryId)
     if (!live) throw new NotFoundError('waitlist_entry_not_found')
 
     await tx
@@ -264,7 +266,8 @@ export async function staffRemove(
           eq(waitlistEntries.tenantId, tenantId),
           eq(waitlistEntries.id, input.entryId),
           eq(waitlistEntries.classId, cls.id),
-          eq(waitlistEntries.status, 'waiting'),
+          // `expired` is a started class's line once swept.
+          inArray(waitlistEntries.status, ['waiting', 'expired']),
         ),
       )
   })
