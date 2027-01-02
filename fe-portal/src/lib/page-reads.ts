@@ -61,7 +61,7 @@ const PAGES: [address: string, reads: string[]][] = [
   ["/admin/schedule/new/workshop", [`${ADMIN}/locations`, `${ADMIN}/instructors`, `${ADMIN}/rooms`]],
   [
     `/admin/(?:schedule/workshop|workshops)/${ID}/edit`,
-    [`${ADMIN}/workshops/$1`, `${ADMIN}/locations`, `${ADMIN}/instructors`, `${ADMIN}/rooms`],
+    [`${ADMIN}/workshops/$1`, `${ADMIN}/workshops/$1/attendees`, `${ADMIN}/locations`, `${ADMIN}/instructors`, `${ADMIN}/rooms`],
   ],
   ["/instructor/pt-requests", [`${OWN}/pt-requests`]],
   ["/instructor/leave", ["/portal/leave"]],

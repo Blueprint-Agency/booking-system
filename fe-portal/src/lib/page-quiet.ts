@@ -1,6 +1,6 @@
 /**
- * "Once the page has what it came for": for a read beside the page, which would
- * otherwise reach the backend with the page's own and slow them down.
+ * "Once the page has what it came for": for work beside the page, which would
+ * otherwise reach the backend with the page's own reads and slow them down.
  */
 import { onLoadingChange } from "./loading-store";
 

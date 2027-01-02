@@ -4,6 +4,7 @@ import NextLink from "next/link";
 import { useBrand } from "@/components/brand/brand-provider";
 import { linkIntent } from "@/lib/link-intent";
 import { readPageAhead } from "@/lib/page-reads";
+import { usePageOpened } from "@/lib/use-page-opened";
 
 /**
  * `next/link`, fetching a page ahead when somebody is about to open it
@@ -19,10 +20,12 @@ import { readPageAhead } from "@/lib/page-reads";
  * data: that is asked for when the link is followed, never before
  * (`lib/page-reads.ts`), so it is as fresh as the page's own read would be.
  *
- * `onSight` keeps the frame for the menus: a handful of links, tapped with no
- * pause first, whose page then gives way to the loading frame at once however
- * slow the answer. Elsewhere a tap shows the app's own spinner (`AppLoader`)
- * until the page arrives.
+ * `onSight` is for the menus: a handful of links, tapped with no pause first.
+ * Theirs are fetched whole as they come on screen, once the page in front has
+ * what it came for. Fetching only the frame took as many requests and made the
+ * tap slower: React holds a frame it has shown for 300 ms before it shows what
+ * replaces it, however soon that is there. Elsewhere a tap shows the app's own
+ * spinner (`AppLoader`) until the page arrives.
  */
 export function Link({
   onSight = false,
@@ -37,10 +40,11 @@ export function Link({
   onClick,
   ...props
 }: Omit<ComponentProps<typeof NextLink>, "prefetch"> & {
-  /** Fetch the loading frame as soon as the link is on screen. For a menu, not a list. */
+  /** Fetch the page's code as soon as the link is on screen. For a menu, not a list. */
   onSight?: boolean;
 }) {
   const { timezone } = useBrand();
+  const opened = usePageOpened();
   const [wanted, setWanted] = useState(false);
   const [intent] = useState(() => linkIntent(setWanted));
   useEffect(() => intent.stop, [intent]);
@@ -48,7 +52,7 @@ export function Link({
   return (
     <NextLink
       {...props}
-      prefetch={wanted ? true : onSight ? "auto" : false}
+      prefetch={wanted || (onSight && opened)}
       onMouseEnter={(e) => {
         intent.arrive();
         onMouseEnter?.(e);

@@ -29,7 +29,7 @@ import { twoFactorClient } from "better-auth/client/plugins";
 import { getApiBaseUrl } from "@/lib/api-url";
 import { portalAuthBasePath, portalAuthPool } from "@/lib/auth-pool";
 import { clearCatalogCache } from "@/lib/catalog";
-import { dropEarlyReads, fetchFromApi } from "@/lib/early-reads";
+import { dropEarlyReads, fetchFromApi, noteAppStarted } from "@/lib/early-reads";
 import { noteMaintenance } from "@/lib/maintenance";
 import { onSessionExpired } from "@/lib/session-expiry";
 import { clearTelemetryUser } from "@/lib/telemetry";
@@ -132,10 +132,11 @@ interface SessionAtom {
 /**
  * Asks who the session is from `instrumentation-client.ts`, before React has
  * drawn anything. On a studio's portal the answer is already on its way: the
- * document's head sent for it, and for the staff member (`early-reads.ts`). It
+ * document itself sent for it, and for the staff member (`early-reads.ts`). It
  * lands in Better Auth's store, which asks once however many are listening.
  */
 export function readAhead(): void {
+  noteAppStarted();
   const session = portalAuth.$store.atoms.session as SessionAtom | undefined;
   // Listening keeps the store alive from here on. Left to itself it would ask
   // from a timer, which on a slow machine fires only once React is done drawing.

@@ -1,7 +1,7 @@
 /**
  * The reads a page is certain to make, sent before the page is there to make
  * them: with the document when the portal is opened (`earlyReadsScript`, an
- * inline `<head>` script, while the page's own scripts are still on their way),
+ * inline script (`app/layout.tsx`), while the page's own are still on their way),
  * and with the click when a link is followed (`sendEarlyReads`). Which page
  * reads what is `page-reads.ts`.
  *
@@ -63,6 +63,7 @@ interface EarlyReads {
 declare global {
   interface Window {
     __earlyReads?: EarlyReads;
+    __appStarted?: boolean;
   }
 }
 
@@ -105,7 +106,12 @@ function one(u,p){u=fill(u);if(u===null)return;u=${json(apiBaseUrl)}+u;if(r[u])r
 var f=fetch(u,{headers:{Accept:"application/json",Authorization:"Bearer "+t,"X-Tenant-Slug":${json(slug)}},credentials:"omit",cache:"no-store",signal:AbortSignal.timeout(${MAX_AGE_MS})}).then(function(s){return s.arrayBuffer().then(function(d){return new Response(d.byteLength?d:null,{status:s.status,statusText:s.statusText,headers:s.headers})})});
 f.catch(function(){});r[u]={auth:"Bearer "+t,at:Date.now(),page:p,response:f}}
 shell.forEach(function(u){one(u,null)});page.forEach(function(u){one(u,path)})}
-send(${json(shell)},${json(page)},location.pathname)${warnUnread ? WARN_UNREAD : ""}}catch(e){}})()`;
+if(!window.__appStarted)send(${json(shell)},${json(page)},location.pathname)${warnUnread ? WARN_UNREAD : ""}}catch(e){}})()`;
+}
+
+/** The app is running, and asks for itself: a script that only now gets its turn has nothing to send. */
+export function noteAppStarted(): void {
+  window.__appStarted = true;
 }
 
 const WARN_UNREAD = `;window.addEventListener("load",function(){setTimeout(function(){var l=Object.keys(E.reads);if(l.length)console.warn("[early-reads] sent early, read by nobody (lib/page-reads.ts):",l)},15000)})`;

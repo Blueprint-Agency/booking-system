@@ -53,7 +53,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     <html lang="en" className={sans.variable}>
-      <head>
+      <body className="font-sans antialiased bg-paper text-ink">
+        {/* First in the body, not in the head: an inline script waits for the
+            stylesheet, and there it would hold up the head's other scripts. */}
         {slug && address && (
           <script
             // The browser hides a nonce from script, so React cannot match it on hydration.
@@ -70,8 +72,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             }}
           />
         )}
-      </head>
-      <body className="font-sans antialiased bg-paper text-ink">
         <AppLoader />
         <BrandProvider brand={brand}>
           {superPortal ? children : <MaintenanceGate>{children}</MaintenanceGate>}
