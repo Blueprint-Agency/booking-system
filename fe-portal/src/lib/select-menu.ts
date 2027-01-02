@@ -9,8 +9,6 @@ export interface SelectMenuOption {
   trailing?: string;
   /** The heading this option sits under. Options of one group come together. */
   group?: string;
-  /** What the heading means, in smaller words beside it. */
-  groupDetail?: string;
   /** What a filter's closed button says for it, where the heading is needed to tell two of one name apart. */
   chosen?: string;
   /** Shown but not to be chosen: the keyboard skips it. */

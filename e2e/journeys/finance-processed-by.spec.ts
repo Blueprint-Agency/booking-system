@@ -165,7 +165,7 @@ test('PKG-140, FIN-161 a sale paid by bank transfer is added from the form, and 
   await expect(sale(page)).toHaveCount(1)
   await expect(sale(page)).toContainText('Bank transfer')
   await expect(sale(page)).toContainText('Outside the app')
-  await pick(/^In the app/, 'All in the app')
+  await pick(/^In the app/, 'All')
   await expect(page.getByText('Nothing matches these filters')).toBeVisible()
 })
 

@@ -200,31 +200,26 @@ test('FIN-161, FIN-162, FIN-164 two dropdowns say what is listed and where it wa
 
   await paid.click()
   const outside = page.getByRole('group', { name: /^Outside the app/ })
-  await expect(outside).toContainText('Staff typed it in, or it came from the old system')
+  await expect(outside.getByRole('option').first()).toHaveText('All')
   await outside.getByRole('option', { name: 'PayNow', exact: true }).click()
   await expect(paid).toContainText('PayNow, outside the app')
   await expect(page.getByText('Couldn\'t load the report.')).toBeVisible()
   expect([asked.at(-1)!.get('through'), asked.at(-1)!.get('method')]).toEqual(['outside', 'paynow'])
-  await expect(page.getByText(/^Showing:/)).toHaveCount(0)
 })
 
-test('FIN-163 a line of the summary that is no choice of the filters is named over the list, and cleared there', async ({ page }) => {
+test('FIN-163 a line of the summary that is no choice of the filters is named by its dropdown, and Clear filters takes it off', async ({ page }) => {
   await threeToSet(page)
   await openReport(page, 'tab=summary')
   await page.getByRole('region', { name: 'Revenue' }).getByRole('button', { name: /^Non-Stripe payment/ }).click()
   const paid = page.getByRole('combobox', { name: 'Paid with' })
-  const showing = page.getByText('Showing: Non-Stripe payment')
-  await expect(showing).toBeVisible()
   await expect(paid).toContainText('Non-Stripe payment')
   await expect(page).toHaveURL(/paid=not_stripe/)
-  await page.getByRole('button', { name: 'Clear Non-Stripe payment' }).click()
-  await expect(showing).toHaveCount(0)
+  await page.getByRole('button', { name: 'Clear filters' }).click()
   await expect(paid).toContainText('Any payment')
   await expect(page).not.toHaveURL(/paid=/)
 
   // An address from when Credit was a choice.
   await openReport(page, 'tab=report&type=type:credit')
-  await expect(page.getByText('Showing: Credit')).toBeVisible()
   await expect(page.getByRole('combobox', { name: 'Show' })).toContainText('Credit')
 })
 
