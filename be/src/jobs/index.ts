@@ -226,15 +226,26 @@ const SCHEDULES: Record<keyof typeof scheduledJobs, string> = {
 /** Seconds between two jobs due in the same minute. A run with nothing to do takes a fraction of one. */
 const APART_S = 4
 
+/**
+ * `schedule`, starting some seconds into its minute, behind the job before it
+ * in the list: all ten at once took ten connections and the server's one core
+ * from requests. Past the fifteenth job the seconds start again at nought,
+ * because node-cron refuses a sixtieth and no later job would be registered.
+ */
+export const startingApart = (schedule: string, position: number): string => `${(position * APART_S) % 60} ${schedule}`
+
+/** What `registerJobs` hands to the scheduler: each job's name and when it ticks. */
+export const jobCrons = (Object.keys(SCHEDULES) as Array<keyof typeof SCHEDULES>).map((name, i) => ({
+  name,
+  cron: startingApart(SCHEDULES[name], i),
+}))
+
 export async function registerJobs() {
   // First, and needing no database: one that is briefly away at boot must not
   // leave a server that answers requests and never runs a job.
   // `noOverlap`: a tick that finds the job's last run still going is skipped.
-  // Each job starts some seconds into its minute, behind the one before it: all
-  // ten at once took ten connections and the server's one core from requests.
-  for (const [i, name] of (Object.keys(SCHEDULES) as Array<keyof typeof SCHEDULES>).entries()) {
-    const second = i * APART_S
-    cron.schedule(`${second} ${SCHEDULES[name]}`, scheduledJobs[name], { name, noOverlap: true, timezone: 'UTC' })
+  for (const job of jobCrons) {
+    cron.schedule(job.cron, scheduledJobs[job.name], { name: job.name, noOverlap: true, timezone: 'UTC' })
   }
 
   // Prime the feature-flag cache — per tenant, since a flag is a tenant's own

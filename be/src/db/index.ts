@@ -42,17 +42,18 @@ const POOL_SIZE = 20
 const BARE_POOL_SIZE = 4
 
 /**
- * A connection is replaced after a day, and closed after an hour unused.
+ * A connection is replaced after a day, and closed after 15 minutes unused.
  *
  * A new one is expensive: its first request reads Postgres's catalogue and
  * plans every statement from nothing, two to ten times the wait of the same
  * request on one that has seen it. The driver's default replaces each after 30
  * to 60 minutes, so at a studio's pace most requests met a new one. Unused ones
  * are closed because what makes one fast is memory: about 40 MB once it has
- * seen every page.
+ * seen every page. One busy minute can leave 16 that warm, over half of what
+ * the database's container may use, so they are not kept for long after it.
  */
 const MAX_LIFETIME_S = 24 * 60 * 60
-const IDLE_TIMEOUT_S = 60 * 60
+const IDLE_TIMEOUT_S = 15 * 60
 
 /**
  * How long a connection may sit in an open transaction with nothing to do
@@ -67,7 +68,7 @@ const SESSION_SETTINGS = {
   idle_in_transaction_session_timeout: IDLE_IN_TRANSACTION_MS,
   // Compiling a plan to machine code pays off over seconds, and no query here
   // runs that long: it only ever added its 50 ms or more to the plans Postgres
-  // guessed would be expensive.
+  // guessed would be expensive. It costs memory too: about 9 MB a connection.
   jit: 'off',
 }
 

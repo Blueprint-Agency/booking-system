@@ -651,6 +651,10 @@ async function readSessionInGoodStanding(pool: AuthPool, bearerToken: string): P
  * request's own transaction, so each of them waited for the first to finish,
  * whatever that one was doing. The one that takes the row's lock writes it; the
  * others find it held, and a session that is merely due is still a good one.
+ *
+ * So for staff and members. The super portal's requests are not transactions:
+ * the lock goes as soon as it is taken, and each may extend the session, which
+ * makes none of them wait.
  */
 async function claimExtension(pool: AuthPool, token: string): Promise<boolean> {
   const sessions = {

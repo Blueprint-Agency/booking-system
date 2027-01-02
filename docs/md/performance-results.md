@@ -70,18 +70,20 @@ is the same studio with five times the history. 67 kinds of request, 40 of each,
 | Job that expires waitlists, every studio, five years | 93 ms | 7 ms |
 
 1. **The driver replaced every database connection after 30 to 60 minutes**, and the next request on it
-   planned everything from nothing. They are kept for a day, and closed after an hour unused. In the quiet
+   planned everything from nothing. They are kept for a day, and closed after 15 minutes unused. In the quiet
    studio above, the old code's connections were closed at the rate the driver does for about 2 to 3 requests
    a minute; with none closed it was as fast as the new. The one used last is used next, so that few hold
    the memory (`be/src/db/index.ts`).
 2. **Postgres compiled plans it guessed would be expensive**, which cost 50 ms and saved nothing. Off.
-3. **A page's calls queued behind one another to extend the same session.** One extends it, the rest go on.
+3. **A page's calls queued behind one another to extend the same session.** For staff and members one
+   extends it and the rest go on.
 4. **Two jobs read every session and class there has ever been** to find the few still open.
 5. **All ten jobs began in the same second.** They begin four seconds apart.
 
 **Memory:** a connection that has seen every page holds about 40 MB and levels off there. Twenty of them
-would be 800 MB of the container's 1 GB, which is why the unused ones are closed. Six busy at once held
-235 MB in all after 3,700 requests.
+would be 800 MB of the container's 1 GB, and one busy minute left about 16 warm (560–640 MB), which is why
+the unused ones are closed after 15 minutes. Six busy at once held 235 MB in all after 3,700 requests.
+**Leave Postgres's plan compiling (`jit`) off:** with it on, a warm connection holds about 49 MB.
 
 **Tried and dropped:** sparing new connections Postgres's list of types (1 to 2 ms each, and they are rare
 now), and reading the bouncing addresses another way (fewer pages with one year of mail, as many with five).
