@@ -1,7 +1,11 @@
 "use client";
 import { cn } from "@/lib/utils";
 
-/** The same data drawn another way: Day, Week, Month, List. Other rows, or another part of a page, are tabs. */
+/**
+ * The same data drawn another way: Day, Week, Month, List. Other rows, or another
+ * part of a page, are tabs; inside a tab, a list in two or three parts is this,
+ * each with how many it holds.
+ */
 export function Segments<T extends string>({
   label,
   options,
@@ -10,7 +14,7 @@ export function Segments<T extends string>({
 }: {
   /** What is being chosen, for a screen reader. */
   label?: string;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; count?: number }[];
   value: T;
   onChange: (value: T) => void;
 }) {
@@ -33,6 +37,7 @@ export function Segments<T extends string>({
           )}
         >
           {o.label}
+          {o.count !== undefined && <span className="ml-1.5 font-normal tabular-nums">{o.count}</span>}
         </button>
       ))}
     </div>
