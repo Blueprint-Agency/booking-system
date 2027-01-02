@@ -7,7 +7,7 @@ import {
   instructorOption,
   useInstructorsOnLeave,
 } from "@/components/schedule/instructor-leave";
-import { currentHourTime } from "@/lib/formatters";
+import { EARLIEST_DATE, LATEST_DATE, currentHourTime } from "@/lib/formatters";
 import { confirmPast } from "@/lib/past-time";
 import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -189,6 +189,8 @@ export function ScheduleFromCorporateRequestDialog({
             <Label>Date</Label>
             <Input
               type="date"
+              min={EARLIEST_DATE}
+              max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />

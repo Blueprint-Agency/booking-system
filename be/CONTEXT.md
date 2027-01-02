@@ -460,7 +460,7 @@ A class's two kinds of seat (`bookings.seat`, counted only by `services/bookings
 _Avoid_: max capacity, total capacity, spots (outside the member app, where `spots_left` means free Online Seats)
 
 **Recorded after the fact**:
-Staff adding what already happened: a class created after it ended (they say yes to "this is in the past"; a Class Series cannot), a corporate session scheduled for a past time, a member added to a class, from its waitlist or not, or a workshop place sold once the workshop is over. It is the same thing as any other, with the same money, seats, clashes and pay, and nobody is sent a "you're booked", reminder or assignment notice for it. Members can never book, join or buy in the past.
+Staff adding what already happened: a class created after it ended (they say yes to "this is in the past"; a Class Series cannot), a corporate session scheduled for a past time, a member added to a class, from its waitlist or not, or a workshop place sold once the workshop is over. It is the same thing as any other, with the same money, seats, clashes and pay, and nobody is sent a "you're booked", reminder or assignment notice for it. A class recorded by mistake can be cancelled by an Admin once nobody is on it; any other ended class cannot. Members can never book, join or buy in the past.
 _Avoid_: backfill, backdated booking
 
 **Cancellation Window**:

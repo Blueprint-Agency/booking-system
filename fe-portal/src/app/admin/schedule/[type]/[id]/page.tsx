@@ -21,7 +21,7 @@ import {
 import { classDraft, classPatch, draftEdited, startedClassDraft, type ClassDraft } from "@/lib/class-draft";
 import { payProblem, rosterEdit } from "@/lib/pay";
 import { PayInput } from "@/components/schedule/pay-input";
-import { bookingsToCancel, offersAddMember } from "@/lib/class-seats";
+import { bookingsToCancel, classCancelOffer, offersAddMember } from "@/lib/class-seats";
 import { useSessionDetail } from "@/lib/use-session-detail";
 import { roomEntered, sameValue } from "@/lib/unsaved-changes";
 import { useUnsavedChanges } from "@/lib/use-unsaved-changes";
@@ -154,6 +154,10 @@ function ClassDetail({ id }: { id: string }) {
     endsAt: data.ends_at,
     lifecycle: data.lifecycle,
   });
+  const cancelOffer = classCancelOffer(
+    { lifecycle: data.lifecycle, ended: state === "completed", createdAt: data.created_at, endsAt: data.ends_at },
+    data.attendance.totals,
+  );
   return (
     <SessionPage
       role="admin"
@@ -176,9 +180,14 @@ function ClassDetail({ id }: { id: string }) {
             rooms={options.rooms}
             onSaved={changed}
             onEdited={setEdited}
-            // An ended class can't be cancelled, as on the instructor's class page.
-            onCancelClass={data.lifecycle === "active" && state !== "completed" ? () => setCancelOpen(true) : undefined}
+            // An ended class can't be cancelled, unless it was recorded by mistake.
+            onCancelClass={cancelOffer === "offer" ? () => setCancelOpen(true) : undefined}
           />
+          {cancelOffer === "bookings_first" && (
+            <p className="text-sm text-muted">
+              This class was added after it ended. To cancel it, cancel its bookings first, including any no-show.
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-3 max-[259px]:grid-cols-1 lg:grid-cols-4">
             <SeatStats seats={data} />
             <Stat label="Credit cost" value={`${data.credit_cost} credit${data.credit_cost === 1 ? "" : "s"}`} />
