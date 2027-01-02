@@ -1,30 +1,19 @@
 /**
- * **Instructor Permissions** (be/CONTEXT.md § Staff, be/docs/adr/0012): three
- * switches an Admin sets per Instructor. The backend refuses, the portal hides;
- * this is the one place the portal decides what to hide, so every button and
- * nav item that depends on a switch asks `mayDo` rather than reading the role.
+ * **Instructor Permissions** (be/CONTEXT.md § Staff, be/docs/adr/0012 and 0019):
+ * two switches an Admin sets per Instructor. The backend refuses, the portal
+ * hides; this is the one place the portal decides what to hide, so every button
+ * and nav item that depends on a switch asks `mayDo` rather than reading the role.
  */
 import type { StaffRole } from "@/types";
 
-/** Every Instructor Permission, in the order the Staff page lists them. */
-export const INSTRUCTOR_PERMISSIONS = [
-  "schedule_classes",
-  "take_pt_bookings",
-  "manage_rosters",
-] as const;
+/** Every Instructor Permission an Admin can switch, in the order the Staff page lists them. */
+export const INSTRUCTOR_PERMISSIONS = ["schedule_classes", "take_pt_bookings"] as const;
 
 export type InstructorPermission = (typeof INSTRUCTOR_PERMISSIONS)[number];
 
 export const PERMISSION_LABEL: Record<InstructorPermission, string> = {
   schedule_classes: "Schedule classes",
-  take_pt_bookings: "Take PT bookings",
-  manage_rosters: "Manage rosters",
-};
-
-export const PERMISSION_HINT: Record<InstructorPermission, string> = {
-  schedule_classes: "Create classes and weekly series, and cancel a class they lead.",
-  take_pt_bookings: "See the PT request queue, take requests, and cancel a PT session they lead.",
-  manage_rosters: "Add members to their classes, work the waitlist, and cancel a member's booking.",
+  take_pt_bookings: "Manage PT sessions",
 };
 
 function isPermission(key: unknown): key is InstructorPermission {
@@ -33,12 +22,21 @@ function isPermission(key: unknown): key is InstructorPermission {
 
 /**
  * The known permissions in `keys`, in the canonical order. A key this portal
- * does not know (one the backend added later) is dropped: no button asks for
- * it, so it can grant nothing here.
+ * does not know (one the backend added later, or `manage_rosters`, which every
+ * Instructor holds) is dropped: no button asks for it.
  */
 export function knownPermissions(keys: readonly unknown[] | null | undefined): InstructorPermission[] {
   const held = new Set((keys ?? []).filter(isPermission));
   return INSTRUCTOR_PERMISSIONS.filter(k => held.has(k));
+}
+
+/**
+ * What a save sends for the switches that are on. `manage_rosters` goes with
+ * them: a backend from before it stopped being a switch replaces the whole
+ * grant, and would take the roster away.
+ */
+export function permissionsToSave(on: readonly InstructorPermission[]): string[] {
+  return [...on, "manage_rosters"];
 }
 
 /**

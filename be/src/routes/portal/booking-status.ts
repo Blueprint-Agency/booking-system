@@ -39,7 +39,6 @@ export function bookingStatusRoutes(source: CheckInSource) {
         to,
         staffId: c.get('staffUserId'),
         source,
-        managesRosters: c.get('staffPermissions').has('manage_rosters'),
         credit,
         overbook,
         allowClash: allow_clash,

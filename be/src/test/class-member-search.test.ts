@@ -417,7 +417,7 @@ describe('Add member’s search for a class', { skip: integrationTestsEnabled ? 
     assert.deepEqual([across.status, across.body.error], [404, 'class_not_found'])
   })
 
-  test('CUS-53 an Instructor searches only for a class they lead, and only with Manage rosters; nobody for a cancelled one', async () => {
+  test('CUS-53 an Instructor searches only for a class they lead, whatever their switches; nobody for a cancelled one', async () => {
     const classId = await addClass(one)
     const other = await searchAs(one.otherCoach, 'instructor', classId, 'an')
     assert.deepEqual([other.status, other.body.error], [403, 'not_your_session'])
@@ -426,8 +426,8 @@ describe('Add member’s search for a class', { skip: integrationTestsEnabled ? 
       harness.db.execute(sql`UPDATE instructors SET permissions = ${list}::instructor_permission[] WHERE staff_user_id = ${one.coach.row.id}`)
     await permit('{schedule_classes}')
     try {
-      const barred = await searchAs(one.coach, 'instructor', classId, 'an')
-      assert.deepEqual([barred.status, barred.body.error], [403, 'forbidden_permission'])
+      const own = await searchAs(one.coach, 'instructor', classId, 'an')
+      assert.deepEqual([own.status, own.body.error], [200, undefined])
     } finally {
       await permit('{schedule_classes,take_pt_bookings,manage_rosters}')
     }

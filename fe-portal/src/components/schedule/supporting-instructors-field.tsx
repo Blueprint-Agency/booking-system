@@ -37,8 +37,12 @@ export function SupportingInstructorsField({
   disabled = false,
   saving = false,
   payLockedFor = [],
+  alreadyOn = [],
 }: {
+  /** Who may be picked. */
   instructors: CatalogInstructor[];
+  /** Who was on the event when it was read: named here even when no longer among `instructors`. */
+  alreadyOn?: readonly CatalogInstructor[];
   mainInstructorId: string;
   value: SupportingRow[];
   onChange: (rows: SupportingRow[]) => void;
@@ -76,7 +80,7 @@ export function SupportingInstructorsField({
       <Label>Supporting instructors</Label>
       <div className="space-y-3">
         {value.map((s, idx) => {
-          const picked = instructors.find((i) => i.id === s.instructorId);
+          const picked = [...instructors, ...alreadyOn].find((i) => i.id === s.instructorId);
           const name = picked?.name ?? "Unknown";
           return (
             <div key={s.instructorId} className="grid gap-4 sm:grid-cols-2">

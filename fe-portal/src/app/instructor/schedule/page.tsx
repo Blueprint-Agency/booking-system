@@ -87,7 +87,7 @@ export default function InstructorSchedulePage() {
   const timezone = useStudioZone();
   // New class, Repeat weekly and Cancel are Schedule classes; the timetable is not.
   const canSchedule = may("schedule_classes");
-  // A PT session put on their calendar (from a request or by hand) is Take PT bookings'.
+  // A PT session put on their calendar (from a request or by hand) is Manage PT sessions'.
   const canTakePt = may("take_pt_bookings");
   const addKinds = ADD_KINDS.filter((k) => (k.kind === "class" ? canSchedule : canTakePt));
 

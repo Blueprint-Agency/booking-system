@@ -77,16 +77,28 @@ export function ptBookingWindowProblem(minDays: number, maxDays: number): string
   return null;
 }
 
+/** Under an instructor picker for PT that has nobody in it. */
+export const NO_PT_INSTRUCTORS =
+  "No instructor can be chosen for PT sessions. Turn on Manage PT sessions for one on the Staff page.";
+
 /**
  * Who the scheduling form starts on: the package's Bound Instructor while they
- * are still active, else nobody (""), so an admin always says who runs it. An
- * archived one is not quietly replaced by another name.
+ * can be chosen for PT, else nobody (""), so an admin always says who runs it.
+ * One archived or switched off is not quietly replaced by another name.
  */
 export function ptInitialInstructor(
   bound: { id: string } | null,
-  active: { id: string }[],
+  offered: { id: string }[],
 ): string {
-  return bound && active.some((i) => i.id === bound.id) ? bound.id : "";
+  return bound && offered.some((i) => i.id === bound.id) ? bound.id : "";
+}
+
+/**
+ * Who an existing session's Main instructor picker lists: whoever can be chosen
+ * for PT, and the one already on it, who stays whatever their switch says since.
+ */
+export function ptMainChoices<T extends { id: string; name: string }>(offered: T[], current: T | null): T[] {
+  return !current || offered.some((i) => i.id === current.id) ? offered : [current, ...offered];
 }
 
 /**

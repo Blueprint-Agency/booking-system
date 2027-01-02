@@ -545,7 +545,7 @@ The dead `/checkout` page from the earlier spec is gone. `/checkout` is now a re
 6. **Home studio, restated** *(unlimited)* — "Your home studio is Harbour Studio for the next 6 months." directly above Pay, so the member passes the irreversible choice twice before money moves.
 7. **Pay.** A discount that takes the total to $0 skips the payment step entirely and grants immediately, the same free path packages and free workshop tiers already use.
 
-**Your instructor** *(Instructor-Bound PT package)* — the studio's active instructors as radios (`GET /public/instructors`), each with their Profile picture (if they have one), name and bio; Pay stays disabled and reads "Choose your instructor to continue" until one is picked.
+**Your instructor** *(Instructor-Bound PT package)* — the instructors the studio offers for private sessions (Manage PT sessions on) as radios (`GET /public/instructors`), each with their Profile picture (if they have one), name and bio; Pay stays disabled and reads "Choose your instructor to continue" until one is picked. With nobody offered, the picker's place says that no instructor is taking private sessions right now and to contact the studio, and Pay reads "No instructor available right now". One switched off while the page is open is refused in words, and the picker drops them.
 
 **Two entry points for a standalone Add-On purchase** against a plan the member already holds — no new Unlimited purchase involved: the nudge on a blocked class (below), and the plan card on the account page. Same review page, entered with the target plan's id instead of a catalogue item.
 

@@ -4,6 +4,7 @@ import {
   ptBookingWindowProblem,
   ptFilterFor,
   ptInitialInstructor,
+  ptMainChoices,
   ptNoteOrNull,
   ptOffProposal,
   ptRequestSummary,
@@ -131,6 +132,14 @@ test("PT-194 the scheduling form starts on the Bound Instructor while they are a
   assert.strictEqual(ptInitialInstructor({ id: "i2" }, active), "i2");
   assert.strictEqual(ptInitialInstructor(null, active), "");
   assert.strictEqual(ptInitialInstructor({ id: "archived" }, active), "");
+});
+
+test("STF-68 an existing session keeps its instructor in the picker once they can't be chosen for PT, and lists them once while they can", () => {
+  const offered = [{ id: "i1", name: "Asha" }];
+  const off = { id: "i9", name: "Ben" };
+  assert.deepStrictEqual(ptMainChoices(offered, off), [off, ...offered]);
+  assert.deepStrictEqual(ptMainChoices(offered, offered[0]!), offered);
+  assert.deepStrictEqual(ptMainChoices(offered, null), offered);
 });
 
 test("PT-194 a session is not scheduled until an admin picks who runs it, and the form says which choice is missing", () => {

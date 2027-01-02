@@ -13,7 +13,7 @@ import { BTN_PRIMARY } from "@/components/ui/styles";
 import { getMemberToken, useMemberSession } from "@/lib/member-auth";
 import { fetchApi } from "@/lib/api-url";
 import { ERROR_CODES } from "@/lib/error-codes";
-import { checkoutErrorMessage, promoCodeNotNeeded } from "@/lib/checkout-messages";
+import { checkoutErrorMessage, NO_INSTRUCTOR_OFFERED, promoCodeNotNeeded } from "@/lib/checkout-messages";
 import { blockedByPayments, NO_ONLINE_PAYMENTS, usePaymentWays } from "@/lib/online-payments";
 import { nextPaymentStep, paidBy, payingBy, type PaymentWay } from "@/lib/online-payments-rule";
 import { PaymentWayPicker } from "@/components/checkout/payment-way-picker";
@@ -157,8 +157,11 @@ function CheckoutContent() {
   // backend refuses a pick that arrives on one either way.
   const [instructorId, setInstructorId] = useState<string | null>(null);
   const isBoundPt = pkg?._kind === "pt" && pkg.instructor_bound;
-  const { data: instructors, loading: instructorsLoading } = useInstructors();
-  const needsInstructor = isBoundPt && !instructorId;
+  const { data: instructors, refresh: refreshInstructors } = useInstructors();
+  // A pick the studio has stopped offering since is no pick.
+  const pickedInstructor = (isBoundPt && instructors?.find((i) => i.id === instructorId)) || null;
+  const needsInstructor = isBoundPt && !pickedInstructor;
+  const noneOffered = isBoundPt && instructors?.length === 0;
 
   // Who the purchase is billed to: one of the member's Billing details,
   // printed on the Receipt as Bill to. The picker selects the default. Every
@@ -308,7 +311,7 @@ function CheckoutContent() {
             location_id: chosenLocation?.id,
             // Only ever sent for a bound PT package — the server refuses a pick
             // on anything else rather than ignoring it.
-            instructor_id: isBoundPt ? instructorId ?? undefined : undefined,
+            instructor_id: pickedInstructor?.id,
             cross_location_add_on: isUnlimited && addOn,
             billing_details_id: wantsBillTo ? billingDetailsId ?? undefined : undefined,
           };
@@ -329,6 +332,8 @@ function CheckoutContent() {
           setPromoApplied(null);
           setPromoError(data.message ?? "That code can't be used on this purchase.");
         } else {
+          // Switched off while this page was open: the picker drops them.
+          if (data.error === ERROR_CODES.instructor_not_active) void refreshInstructors();
           // The server writes the sentence for a refused Part Payment amount —
           // it is the only side that knows the balance — so print it rather
           // than deriving a second, quieter version of the same rule.
@@ -583,17 +588,12 @@ function CheckoutContent() {
             {isBoundPt && (
               <div className="mt-4 pb-4 border-b border-ink/5">
                 <p className="text-sm font-medium text-ink mb-1">Your instructor</p>
-                {instructorsLoading ? (
+                {!instructors ? (
                   <p className="text-xs text-muted py-3">Loading…</p>
-                ) : !instructors?.length ? (
-                  // useInstructors swallows a failed fetch into an empty list,
-                  // so this branch is also a studio with nobody on its roster.
-                  // The sentence has to be true of both — without it, Pay sits
-                  // disabled above a picker with nothing to click and no reason.
-                  <p className="text-sm text-error py-2">
-                    We couldn&apos;t show any instructors for this package. Refresh the page, or
-                    contact the studio if this keeps happening.
-                  </p>
+                ) : noneOffered ? (
+                  // Without it, Pay sits disabled above a picker with nothing to
+                  // click and no reason.
+                  <p className="text-sm text-error py-2">{NO_INSTRUCTOR_OFFERED.reason}</p>
                 ) : (
                   <>
                     <p className="text-xs text-muted mb-3">
@@ -812,13 +812,10 @@ function CheckoutContent() {
 
           {/* The same restatement for a binding: the member reads the name once
               in the picker and once more on the way to paying. */}
-          {isBoundPt && instructorId && (
+          {pickedInstructor && (
             <p className="text-sm text-ink text-center">
               Your sessions will be with{" "}
-              <span className="font-medium">
-                {instructors?.find((i) => i.id === instructorId)?.name}
-              </span>
-              .
+              <span className="font-medium">{pickedInstructor.name}</span>.
             </p>
           )}
 
@@ -834,7 +831,9 @@ function CheckoutContent() {
                 needsHomeStudio
                   ? "Choose your home studio to continue"
                   : needsInstructor
-                    ? "Choose your instructor to continue"
+                    ? noneOffered
+                      ? NO_INSTRUCTOR_OFFERED.label
+                      : "Choose your instructor to continue"
                     : needsBillTo
                       ? billToPayLabel(billToStatus, false)!
                       : partBlocked

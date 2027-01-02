@@ -58,8 +58,6 @@ export interface ChangeStatusInput {
   to: BookingStatus
   staffId: string
   source: CheckInSource
-  /** Manage rosters, which cancelling a booking or bringing one back needs. An Admin always has it. */
-  managesRosters: boolean
   /** What they were told becomes of the credit. Left out, the change does what it can. */
   credit?: CreditEffect
   /** An Admin was told the class is full, and goes over. Ignored for an Instructor. */
@@ -83,13 +81,11 @@ const STATUS_NAME: Record<BookingStatus, string> = {
 }
 
 export async function changeBookingStatus(tenantId: string, input: ChangeStatusInput): Promise<ChangeStatusResult> {
-  const { bookingId, from, to, staffId, source, managesRosters } = input
+  const { bookingId, from, to, staffId, source } = input
   const changesRoster = !isLive(from) || !isLive(to)
-  // Before anything is said of the booking, as the permission on a cancel is.
-  if (changesRoster && !managesRosters) throw new ForbiddenError('forbidden_permission', { required: 'manage_rosters' })
   const reader = {
     timezone: await tenantTimezone(tenantId),
-    mayCancel: managesRosters,
+    mayCancel: true,
     withContact: source === 'admin',
   }
 

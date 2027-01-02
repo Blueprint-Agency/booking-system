@@ -4,6 +4,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   ActionsHead,
+  ActionsMenu,
   Avatar,
   Button,
   Cell,
@@ -33,6 +34,7 @@ import {
   WIDE,
 } from "@/components/ui";
 import { ApiError } from "@/lib/api";
+import { clearCatalogCache } from "@/lib/catalog";
 import { useAttention } from "@/components/attention/attention-provider";
 import { withoutParams } from "@/lib/attention";
 import { staffLinkTarget, staffTabFor, type StaffLinkTarget, type StaffTab } from "@/lib/staff-deep-link";
@@ -50,9 +52,11 @@ import { isPlaceholderEmail } from "@/lib/placeholder-email";
 import {
   INSTRUCTOR_PERMISSIONS,
   knownPermissions,
+  permissionsToSave,
   type InstructorPermission,
 } from "@/lib/instructor-permissions";
 import { PermissionSwitches } from "@/components/staff/permission-switches";
+import { PermissionsDialog } from "@/components/staff/permissions-dialog";
 import {
   StaffEditDialog,
   type PendingEmail,
@@ -170,6 +174,7 @@ function StaffView() {
   // A dialog's Restore, which closes the dialog and so has no row to wait on.
   const { run: runRestore } = useRowBusy();
   const [editTarget, setEditTarget] = useState<StaffApiRow | null>(null);
+  const [permissionsTarget, setPermissionsTarget] = useState<StaffApiRow | null>(null);
 
   const replaceRow = (row: StaffApiRow) =>
     setData((was) => was && { ...was, staff: was.staff.map((s) => (s.id === row.id ? row : s)) });
@@ -283,8 +288,12 @@ function StaffView() {
     }
   }
 
-  // A row's switch saves at once, the whole grant replacing what is stored; the
-  // row shows the server's answer, so a refusal leaves the switch as it was.
+  /** Permissions are an Instructor's only, and an archived one's are left alone. */
+  function canSetPermissions(target: StaffApiRow): boolean {
+    return canManageStaff && target.status !== "archived" && target.role === "instructor";
+  }
+
+  // The whole grant, replacing what is stored. A refusal leaves the dialog open.
   async function handlePermissions(
     target: StaffApiRow,
     permissions: InstructorPermission[],
@@ -292,10 +301,13 @@ function StaffView() {
     if (!api) return;
     try {
       const updated = await api.patch<StaffApiRow>(`/portal/admin/staff/${target.id}`, {
-        permissions,
+        permissions: permissionsToSave(permissions),
       });
       replaceRow(updated);
-      toast.success(`${target.name}'s permissions updated.`);
+      // The PT forms list instructors from it.
+      clearCatalogCache();
+      setPermissionsTarget(null);
+      toast.success(`${target.name}’s permissions saved.`);
     } catch (err) {
       toast.error(refusal(err, "Update failed"));
     }
@@ -340,7 +352,7 @@ function StaffView() {
       await api.post("/portal/admin/staff/invite", {
         email,
         role,
-        ...(role === "instructor" ? { permissions } : {}),
+        ...(role === "instructor" ? { permissions: permissionsToSave(permissions) } : {}),
       });
       toast.success(`Invitation sent to ${email}.`);
       setInviteDialog(false);
@@ -392,15 +404,16 @@ function StaffView() {
     <PeopleTable
       key={tab}
       people={shown}
-      archived={tab === "archived"}
+      tab={tab}
       selfId={currentStaff?.id ?? null}
       onOpen={setEditTarget}
+      canSetPermissions={canSetPermissions}
+      onPermissions={setPermissionsTarget}
       canArchive={canArchiveTarget}
       onArchive={setArchiveTarget}
       canManageArchived={canManageArchived}
       onRestore={handleRestore}
       onDelete={handleDelete}
-      onPermissionsChange={canManageStaff ? handlePermissions : undefined}
     />
   );
   const empty = { admins: "No active admins yet.", instructors: "No active instructors yet.", archived: "No archived staff." }[tab];
@@ -469,6 +482,14 @@ function StaffView() {
           defaultRole={tab === "admins" ? "admin" : "instructor"}
           onSubmit={handleInvite}
           onClose={() => setInviteDialog(false)}
+        />
+      )}
+
+      {permissionsTarget && (
+        <PermissionsDialog
+          staff={permissionsTarget}
+          onSave={(permissions) => handlePermissions(permissionsTarget, permissions)}
+          onClose={() => setPermissionsTarget(null)}
         />
       )}
 
@@ -663,46 +684,51 @@ function InvitationTable({
 
 // ---------------- People ----------------
 
-const PEOPLE_COLUMNS =
-  "@[640px]:grid-cols-[minmax(0,1fr)_7rem_10rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_7rem_11rem]";
-const ARCHIVED_COLUMNS =
-  "@[640px]:grid-cols-[minmax(0,1fr)_6rem_7rem_13rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_6rem_7rem_14rem]";
+const PEOPLE_COLUMNS: Record<StaffTab, string> = {
+  admins: "@[640px]:grid-cols-[minmax(0,1fr)_7rem_10rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_7rem_11rem]",
+  instructors:
+    "@[640px]:grid-cols-[minmax(0,1fr)_7rem_17rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_7rem_6rem_17rem]",
+  archived:
+    "@[640px]:grid-cols-[minmax(0,1fr)_6rem_7rem_13rem] @[900px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_6rem_7rem_14rem]",
+};
 
 interface PeopleActions {
   onOpen: (s: StaffApiRow) => void;
+  canSetPermissions: (s: StaffApiRow) => boolean;
+  onPermissions: (s: StaffApiRow) => void;
   canArchive: (s: StaffApiRow) => boolean;
   onArchive: (s: StaffApiRow) => void;
   canManageArchived: (s: StaffApiRow) => boolean;
   onRestore: (s: StaffApiRow) => Promise<void>;
   onDelete: (s: StaffApiRow) => Promise<void>;
-  /** Saves an Instructor's switches; absent, the row shows none. */
-  onPermissionsChange?: (s: StaffApiRow, next: InstructorPermission[]) => Promise<void>;
 }
 
 function PeopleTable({
   people,
-  archived,
+  tab,
   selfId,
   ...actions
 }: {
   people: StaffApiRow[];
-  /** Both roles together, so each row says its own. */
-  archived: boolean;
+  /** Archived holds both roles together, so each of its rows says its own. */
+  tab: StaffTab;
   selfId: string | null;
 } & PeopleActions) {
   const { visible, pagination } = usePaged(people);
+  const archived = tab === "archived";
   return (
     <TableCard>
       <DataTable label="Staff">
-        <TableHead columns={archived ? ARCHIVED_COLUMNS : PEOPLE_COLUMNS}>
+        <TableHead columns={PEOPLE_COLUMNS[tab]}>
           <ColumnHead>Name</ColumnHead>
           <ColumnHead className="hidden @[900px]:flex">Email</ColumnHead>
           {archived && <ColumnHead>Role</ColumnHead>}
           <ColumnHead>{archived ? "Archived" : "Joined"}</ColumnHead>
+          {tab === "instructors" && <ColumnHead className="hidden @[900px]:flex">PT sessions</ColumnHead>}
           <ActionsHead />
         </TableHead>
         {visible.map((s) => (
-          <PersonRow key={s.id} staff={s} archived={archived} isSelf={s.id === selfId} {...actions} />
+          <PersonRow key={s.id} staff={s} tab={tab} isSelf={s.id === selfId} {...actions} />
         ))}
       </DataTable>
       <Pagination {...pagination} noun="staff" />
@@ -712,18 +738,49 @@ function PeopleTable({
 
 function PersonRow({
   staff: s,
-  archived,
+  tab,
   isSelf,
   onOpen,
+  canSetPermissions,
+  onPermissions,
   canArchive,
   onArchive,
   canManageArchived,
   onRestore,
   onDelete,
-  onPermissionsChange,
-}: { staff: StaffApiRow; archived: boolean; isSelf: boolean } & PeopleActions) {
+}: { staff: StaffApiRow; tab: StaffTab; isSelf: boolean } & PeopleActions) {
   const timezone = useStudioZone();
   const [busy, run] = useBusy();
+  const archived = tab === "archived";
+  const ptSessions = tab === "instructors" ? (knownPermissions(s.permissions).includes("take_pt_bookings") ? "Yes" : "No") : null;
+  // Buttons where there are columns, the three-dot menu on a phone: the same actions.
+  // Info opens read-only; its dialog has the Edit button, for a viewer who may.
+  const actions: { word: string; name: string; danger?: boolean; waits?: boolean; onSelect: () => void }[] = [
+    { word: "Info", name: `Info for ${s.name}`, onSelect: () => onOpen(s) },
+  ];
+  if (canSetPermissions(s)) {
+    actions.push({ word: "Permissions", name: `Permissions for ${s.name}`, onSelect: () => onPermissions(s) });
+  }
+  if (canArchive(s)) {
+    actions.push({ word: "Archive", name: `Archive ${s.name}`, danger: true, onSelect: () => onArchive(s) });
+  }
+  if (canManageArchived(s)) {
+    actions.push(
+      { word: "Restore", name: `Restore ${s.name}`, waits: true, onSelect: () => void run(() => onRestore(s)) },
+      {
+        word: "Delete",
+        name: `Delete ${s.name}`,
+        danger: true,
+        waits: true,
+        onSelect: () =>
+          void run(() => onDelete(s), {
+            title: `Delete ${s.name}?`,
+            body: "They will be removed from the portal and can’t be restored.",
+            action: "Delete",
+          }),
+      },
+    );
+  }
   const day = (iso: string) => formatDate(timezone, iso, "d MMM yyyy");
   const since = archived
     ? { word: "Archived", when: s.archived_at ? day(s.archived_at) : null }
@@ -742,8 +799,8 @@ function PersonRow({
     </>
   );
   return (
-    <TableRow columns={archived ? ARCHIVED_COLUMNS : PEOPLE_COLUMNS} className="items-center">
-      <Cell className="col-span-full flex items-center gap-3 @[640px]:col-span-1">
+    <TableRow columns={PEOPLE_COLUMNS[tab]} className="items-center">
+      <Cell className="flex items-center gap-3">
         <Avatar name={s.name} src={s.photo_url} size={36} className="max-md:self-start" />
         <div className="min-w-0">
           <p>
@@ -757,6 +814,7 @@ function PersonRow({
               {archived ? since.word.toLowerCase() : since.word} {since.when}
             </p>
           )}
+          {ptSessions && <p className={cn(NOT_ROOMY, "text-xs text-muted")}>PT sessions: {ptSessions}</p>}
         </div>
       </Cell>
       <Cell className={cn(ROOMY, "text-muted")}>{email}</Cell>
@@ -765,52 +823,21 @@ function PersonRow({
         {/* The heading says Joined. */}
         {since.word === "Invited" && since.when ? `Invited ${since.when}` : (since.when ?? "–")}
       </Cell>
-      <RowActions>
-        {/* Opens read-only; the Edit button lives inside the dialog and appears
-            only for a viewer who outranks this person. */}
-        <RowAction onClick={() => onOpen(s)} aria-label={`View ${s.name}`}>
-          View
-        </RowAction>
-        {canArchive(s) && (
-          <RowAction onClick={() => onArchive(s)} aria-label={`Archive ${s.name}`}>
-            Archive
+      {ptSessions && <Cell className={cn(ROOMY, ptSessions === "No" && "text-muted")}>{ptSessions}</Cell>}
+      <RowActions className={WIDE}>
+        {actions.map((a) => (
+          <RowAction key={a.word} danger={a.danger} disabled={a.waits && busy} onClick={a.onSelect} aria-label={a.name}>
+            {a.word}
           </RowAction>
-        )}
-        {canManageArchived(s) && (
-          <>
-            <RowAction disabled={busy} onClick={() => void run(() => onRestore(s))} aria-label={`Restore ${s.name}`}>
-              Restore
-            </RowAction>
-            <RowAction
-              danger
-              disabled={busy}
-              onClick={() =>
-                void run(() => onDelete(s), {
-                  title: `Delete ${s.name}?`,
-                  body: "They will be removed from the portal and can’t be restored.",
-                  action: "Delete",
-                })
-              }
-              aria-label={`Delete ${s.name}`}
-            >
-              Delete
-            </RowAction>
-          </>
-        )}
+        ))}
       </RowActions>
-      {/* An Admin's row has none: the switches never gate an Admin. */}
-      {!archived && s.role === "instructor" && onPermissionsChange && (
-        // Clear of View and Archive on a touch screen, where a switch answers 13px past its edge.
-        <Cell className="col-span-full pb-1 pt-2 pointer-coarse:pt-4 @[640px]:pl-[48px]">
-          <PermissionSwitches
-            compact
-            idPrefix={`perm-${s.id}`}
-            value={knownPermissions(s.permissions)}
-            onChange={(next) => void run(() => onPermissionsChange(s, next))}
-            disabled={busy}
-          />
-        </Cell>
-      )}
+      {/* Its dots level with the name, at the row's edge. */}
+      <Cell className={cn(NARROW, "-mr-3 -mt-2 self-start")}>
+        <ActionsMenu
+          label={`More options for ${s.name}`}
+          actions={actions.map((a) => ({ key: a.word, label: a.word, danger: a.danger, onSelect: a.onSelect }))}
+        />
+      </Cell>
     </TableRow>
   );
 }
@@ -837,7 +864,7 @@ function InviteStaffDialog({
 }) {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>(defaultRole);
-  // All three on: the common case needs no clicks, and matches the backend's default.
+  // Both on: the common case needs no clicks, and matches the backend's default.
   const [permissions, setPermissions] = useState<InstructorPermission[]>([
     ...INSTRUCTOR_PERMISSIONS,
   ]);
@@ -880,7 +907,7 @@ function InviteStaffDialog({
         </div>
 
         {role === "instructor" && (
-          <div className="space-y-2">
+          <div>
             <Label>Permissions</Label>
             <PermissionSwitches
               idPrefix="invite-perm"

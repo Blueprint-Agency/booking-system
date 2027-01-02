@@ -15,8 +15,7 @@ import type { AttentionContext, AttentionProvider, CountScope, ProviderItem } fr
  * online seats fill, the line empties, or the class starts.
  *
  *   - Admins: every such class in the studio.
- *   - Instructors who may Manage rosters, which adding from the waitlist takes:
- *     the classes they are main instructor of, never a colleague's.
+ *   - Instructors: the classes they are main instructor of, never a colleague's.
  *
  * The seat and line counts are the ones the waitlist itself keeps: bookings
  * holding an `online` seat (`countSeats`), a No-show's included, and `waiting` entries on a class
@@ -49,7 +48,7 @@ const freeSeats = (n: number) => (n === 1 ? 'Free seat' : `${n} free seats`)
 export const waitlistSeatFree: AttentionProvider = {
   kind: 'waitlist_seat_free',
   group: 'classes_sessions',
-  appliesTo: ctx => ctx.role === 'admin' || ctx.permissions.has('manage_rosters'),
+  appliesTo: () => true,
   count: async (ctx, scope) => {
     const [row] = await db.select({ n: count() }).from(classes).where(await filter(ctx, scope))
     return row?.n ?? 0

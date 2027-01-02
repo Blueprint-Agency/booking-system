@@ -97,7 +97,7 @@ export interface RosterBooking {
 
 /**
  * Every booking of these sessions, by session id, each list in name order.
- * `mayCancel` is whether the reader may cancel a booking (Manage rosters), and
+ * `mayCancel` is whether a booking may be cancelled from this list, and
  * `withContact` whether they are given members' phones and emails (Admins).
  */
 export async function readRosterBookings(

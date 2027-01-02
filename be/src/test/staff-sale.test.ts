@@ -336,6 +336,36 @@ describe('a package staff add, as a sale', { skip: integrationTestsEnabled ? fal
     assert.equal((await receiptsOf(guest)).length, 1)
   })
 
+  test('PKG-143 staff bind a PT package only to an active instructor who may manage PT sessions, as they sell it and after; one already bound stays bound when switched off', async () => {
+    const quiet = await fixtures.staffAt(one, fixtures.at('quiet-instructor'), 'instructor')
+    const promoted = await fixtures.staffAt(one, fixtures.at('promoted'), 'admin')
+    await harness.db.insert(schema.instructors).values([
+      { tenantId: one.id, staffUserId: quiet.row.id },
+      { tenantId: one.id, staffUserId: promoted.row.id },
+    ])
+    const clientId = await member()
+    const pt = { package_kind: 'pt', price_sgd: '500', package_id: boundPtId }
+    await refused(add(clientId, { ...pt, instructor_id: promoted.row.id }), 400, 'instructor_not_active')
+    const sold = await added(add(clientId, { ...pt, instructor_id: quiet.row.id }))
+
+    await harness.db
+      .update(schema.instructors)
+      .set({ permissions: ['schedule_classes', 'manage_rosters'] })
+      .where(eq(schema.instructors.staffUserId, quiet.row.id))
+    assert.equal((await row(sold)).boundInstructorId, quiet.row.id)
+    await refused(add(clientId, { ...pt, instructor_id: quiet.row.id }), 400, 'instructor_not_active')
+
+    const bind = (id: string) =>
+      call(admin.headers, 'POST', `/portal/admin/clients/${clientId}/packages/${sold}/bound-instructor`, {
+        instructor_id: id,
+        reason: 'Changed coach',
+      })
+    const moved = await bind(instructor.row.id)
+    assert.equal(moved.status, 200, moved.text)
+    await refused(bind(quiet.row.id), 400, 'instructor_not_active')
+    assert.equal((await row(sold)).boundInstructorId, instructor.row.id)
+  })
+
   test('PKG-96 the Cross-Location Add-On is charged on top at the studio’s rate, and is free with a gift', async () => {
     const [policy] = await harness.db.select().from(schema.globalPolicy).where(eq(schema.globalPolicy.tenantId, one.id))
     const addOnCents = Math.round(Number(policy!.crossLocationRateSgd) * 100) * 2

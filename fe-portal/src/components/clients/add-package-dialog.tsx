@@ -19,7 +19,8 @@ import {
 import { useStudioZone } from "@/components/brand/brand-provider";
 import { PaymentMethodField } from "@/components/sales/payment-method";
 import { ProcessedByField } from "@/components/sales/processed-by";
-import { fetchBindableInstructors, type CatalogInstructor } from "@/lib/catalog";
+import { fetchPtInstructors, type CatalogInstructor } from "@/lib/catalog";
+import { NO_PT_INSTRUCTORS } from "@/lib/pt-requests";
 import { workshopClashWarning, type TimeClash } from "@/lib/time-clash";
 import { useBusy } from "@/lib/use-busy";
 import { fetchWorkshopsToSell } from "@/lib/workshop-prices";
@@ -95,7 +96,7 @@ export function AddPackageDialog({
     Promise.all([
       api.get<{ class_packages: CatalogClassPackage[] }>("/portal/admin/class-packages?status=active"),
       api.get<{ pt_packages: CatalogPtPackage[] }>("/portal/admin/pt-packages?status=active"),
-      fetchBindableInstructors(api),
+      fetchPtInstructors(api),
       api.get<{ global_policy: { cross_location_rate_sgd: string } }>("/portal/admin/policy"),
       // Packages can still be sold without these two, as long as the form says they are missing.
       api.get<{ merch: CatalogMerch[] }>("/portal/admin/merch").catch(() => null),
@@ -248,6 +249,7 @@ export function AddPackageDialog({
               placeholder="Select an instructor"
               options={namedOptions(instructors)}
             />
+            {instructors.length === 0 && <p className="text-xs text-warning-ink">{NO_PT_INSTRUCTORS}</p>}
           </div>
         )}
 

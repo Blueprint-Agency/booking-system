@@ -29,9 +29,10 @@ import { ptSessionDetailJson } from '../pt-session-detail'
  *                                    A class's Add member has its own search
  *                                    (`../class-booking.ts`).
  *
- * The roster read is what an Instructor needs to teach and is ungated; the
- * member search serves only adding someone, so it is the **Manage rosters**
- * Instructor Permission (be/docs/adr/0012).
+ * The roster read is what an Instructor needs to teach and is ungated. The
+ * member search reads the whole studio's members and serves only a private
+ * session, so it is the **Manage PT sessions** Instructor Permission
+ * (be/docs/adr/0019).
  */
 
 const searchQuery = z.object({ q: z.string().trim().min(1).max(100) })
@@ -39,7 +40,7 @@ const searchQuery = z.object({ q: z.string().trim().min(1).max(100) })
 const app = new Hono()
   .get('/sessions/class/:id/roster', zValidator('param', idParam), async c => {
     const { id } = c.req.valid('param')
-    const d = await getOwnClassDetail(tenantId(c), id, c.get('staffUserId'), c.get('staffPermissions').has('manage_rosters'))
+    const d = await getOwnClassDetail(tenantId(c), id, c.get('staffUserId'))
     return c.json(classDetailJson(d, { admin: false }))
   })
   .get('/sessions/pt/:id/roster', zValidator('param', idParam), async c => {
@@ -51,7 +52,7 @@ const app = new Hono()
     const { id } = c.req.valid('param')
     return c.json(workshopAttendeesJson(await getOwnWorkshopAttendees(tenantId(c), id, c.get('staffUserId'))))
   })
-  .get('/clients', requirePermission('manage_rosters'), zValidator('query', searchQuery), async c => {
+  .get('/clients', requirePermission('take_pt_bookings'), zValidator('query', searchQuery), async c => {
     const rows = await searchClients(tenantId(c), c.req.valid('query').q)
     return c.json({ clients: rows.map(r => ({ id: r.id, name: r.name, email: r.email })) })
   })

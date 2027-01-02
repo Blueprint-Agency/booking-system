@@ -8,8 +8,8 @@ import { ptRequestRoutes } from '../pt-request-routes'
 // package bound to someone else is neither listed nor schedulable here. There is
 // no approve/decline: scheduling is the implicit approval. See be-portal.md §3c.
 //
-// Every route here is the **Take PT bookings** Instructor Permission
-// (be/docs/adr/0012), the queue read included: it names the members behind
+// Every route here is the **Manage PT sessions** Instructor Permission
+// (be/docs/adr/0012 and 0019), the queue read included: it names the members behind
 // every unbound request. A PT session an admin schedules for the instructor is
 // taught from the timetable and check-in desk, which this does not gate.
 //

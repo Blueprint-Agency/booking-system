@@ -7,7 +7,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '../../shared/erro
 import { sendPackagePurchaseEmail } from '../notifications/send-purchase-email'
 import { globalPolicy } from '../../db/schema/policy'
 import { listLocations } from '../catalog/locations'
-import { listActiveInstructors } from '../schedule/client-catalog'
+import { listPtInstructors } from '../schedule/client-catalog'
 import { bestPrice, listActivePromotionsFor } from './promotions'
 import { isVoided, packageHolds, refuseIfOnHold, type Tx } from './ledger'
 import { computeActive, crossLocationMonths, crossLocationPriceSgd } from './validity'
@@ -111,16 +111,16 @@ export function locationForPurchase(kind: PackageKind, locationId: string | null
  * an admin can bind a package sold open later without a second flag to keep in
  * step, and flipping the catalogue flag moves future sales only.
  *
- * `activeInstructorIds` is the same set the checkout picker is fed from, so a
- * member cannot pick anybody the rule would then refuse. Someone who has left
- * is not in it: the studio may not sell sessions with an instructor who cannot
- * teach them.
+ * `ptInstructorIds` is the same set the checkout picker is fed from, so a
+ * member cannot pick anybody the rule would then refuse. Someone who has left,
+ * or may not Manage PT sessions, is not in it: the studio may not sell sessions
+ * with an instructor who will not teach them.
  */
 export function instructorForPurchase(
   kind: PackageKind,
   instructorBound: boolean,
   instructorId: string | null | undefined,
-  activeInstructorIds: string[],
+  ptInstructorIds: string[],
 ): string | null {
   // An unbound package — and every kind that is not PT at all — asks the member
   // nothing, so a choice arriving on one is a mistake rather than a preference
@@ -130,7 +130,7 @@ export function instructorForPurchase(
     return null
   }
   if (!instructorId) throw new BadRequestError('pt_bound_requires_instructor')
-  if (!activeInstructorIds.includes(instructorId)) {
+  if (!ptInstructorIds.includes(instructorId)) {
     throw new BadRequestError('instructor_not_active')
   }
   return instructorId
@@ -155,8 +155,8 @@ export type BoundInstructorChange =
  * the member's adjustment history, and a history that gains a row recording no
  * change is worse than one that never gained it.
  *
- * `activeInstructorIds` gates only the instructor being moved TO. A package
- * bound to somebody since archived stays bound and shows as such (§39), so
+ * `ptInstructorIds` gates only the instructor being moved TO. A package bound
+ * to somebody since archived or switched off stays bound (§39), so
  * their absence from the roster must never be what stops an admin rebinding or
  * clearing it.
  */
@@ -164,12 +164,12 @@ export function boundInstructorChange(
   kind: PackageKind,
   currentInstructorId: string | null,
   nextInstructorId: string | null,
-  activeInstructorIds: string[],
+  ptInstructorIds: string[],
 ): BoundInstructorChange {
   // The kind decides first. Answering "unchanged" for a Credit Bundle would
   // imply the action exists for it and simply had nothing to do.
   if (kind !== 'pt') return { ok: false, refusal: 'bound_instructor_requires_pt' }
-  if (nextInstructorId && !activeInstructorIds.includes(nextInstructorId)) {
+  if (nextInstructorId && !ptInstructorIds.includes(nextInstructorId)) {
     return { ok: false, refusal: 'instructor_not_active' }
   }
   if (currentInstructorId === nextInstructorId) {
@@ -253,7 +253,7 @@ export async function resolveBoundInstructor(
 ): Promise<string | null> {
   const roster =
     kind === 'pt' && instructorBound && instructorId
-      ? (await listActiveInstructors(tenantId)).map(i => i.id)
+      ? (await listPtInstructors(tenantId)).map(i => i.id)
       : []
   return instructorForPurchase(kind, instructorBound, instructorId, roster)
 }
@@ -598,8 +598,8 @@ export async function grantPackage(
   const locationId = locationForPurchase(kind, input.locationId)
   // A grant decided now applies the rule against the roster as it stands now. A
   // sale already paid for keeps the pick checkout accepted (`alreadySold`): an
-  // instructor archived since stays bound, as one archived after the grant
-  // would, and the Admin rebinds or refunds it.
+  // instructor archived or switched off since stays bound, as one archived after
+  // the grant would, and the Admin rebinds or refunds it.
   const boundInstructorId = input.alreadySold
     ? (kind === 'pt' ? input.instructorId ?? null : null)
     : await resolveBoundInstructor(tenantId, kind, instructorBound, input.instructorId)

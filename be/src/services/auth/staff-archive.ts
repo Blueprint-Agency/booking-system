@@ -48,6 +48,7 @@ import {
   ensureInstructorProfile,
   resolveInstructorPermissions,
   withInstructorPermissions,
+  withRosters,
   writeInstructorPermissions,
 } from './instructor-permissions'
 import { recordStaffAct } from './staff-acts'
@@ -482,17 +483,17 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
   // Only an admin acts as a member, so the role takes those sessions with it.
   if (changingRole && !isTopRank(row.role)) await endImpersonationsBy(db, tenantId, target.authUserId)
   // An Instructor's profile row is where their permissions live. A staff member
-  // made an Instructor here gets one with the default, all three, unless they
+  // made an Instructor here gets one with the default, everything, unless they
   // already have one from before a promotion — that one is kept as it is. A
   // change of role to Admin leaves the row alone, permissions included.
   if (changingRole && row.role === 'instructor') await ensureInstructorProfile(db, tenantId, targetStaffId)
   if (patch.permissions !== undefined) {
-    // What they held before this save: their row, or the default of all three.
+    // What they held before this save: their row, or the default.
     const held = await resolveInstructorPermissions({ id: targetStaffId, tenantId, role: 'instructor' })
     await writeInstructorPermissions(db, tenantId, targetStaffId, patch.permissions)
     // Told what changed, in this transaction; a save that changes
     // nothing, or an admin editing themselves, tells no one.
-    const now = new Set(patch.permissions)
+    const now = new Set(withRosters(patch.permissions))
     const granted = ALL_INSTRUCTOR_PERMISSIONS.filter(k => now.has(k) && !held.has(k))
     const revoked = ALL_INSTRUCTOR_PERMISSIONS.filter(k => !now.has(k) && held.has(k))
     if ((granted.length > 0 || revoked.length > 0) && targetStaffId !== actorStaffId) {

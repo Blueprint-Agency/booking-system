@@ -11,7 +11,6 @@ import {
   knownPermissions,
   type InstructorPermission,
 } from "@/lib/instructor-permissions";
-import { PermissionSwitches } from "./permission-switches";
 import { PendingEmailNotice, StaffEmailChange } from "./staff-email-change";
 import {
   Avatar,
@@ -104,8 +103,6 @@ export interface StaffEditPatch {
   bio?: string | null;
   languages?: string[];
   role?: StaffEditableFields["role"];
-  /** The whole grant, replacing what is stored. An Instructor's only. */
-  permissions?: InstructorPermission[];
   annual_leave_days?: number;
   medical_leave_days?: number;
   study_leave_days?: number;
@@ -267,7 +264,6 @@ export function StaffEditDialog({
             onChangeEmail={emailChangeable ? changeEmail : undefined}
             onPendingEmailChange={setPendingEmail}
             submitting={submitting}
-            onPermissionsTouched={() => setProfileTouched(true)}
             onSubmit={save}
             onCancel={() => setEditing(false)}
           />
@@ -549,7 +545,6 @@ function StaffProfileForm({
   onChangeEmail,
   onPendingEmailChange,
   submitting,
-  onPermissionsTouched,
   onSubmit,
   onCancel,
 }: {
@@ -559,19 +554,10 @@ function StaffProfileForm({
   onChangeEmail?: () => void;
   onPendingEmailChange: (pending: PendingEmail | null) => void;
   submitting: boolean;
-  /** The switches are buttons, so the dialog hears of a change from here. */
-  onPermissionsTouched: () => void;
   onSubmit: (patch: StaffEditPatch) => void | Promise<void>;
   onCancel: () => void;
 }) {
   const [role, setRole] = useState(staff.role);
-  const storedPermissions = knownPermissions(staff.permissions);
-  const [permissions, setPermissions] = useState(storedPermissions);
-  // Switches only for an Instructor who stays one. A promotion takes none (they
-  // are refused on an Admin); a demotion keeps the grant the backend holds —
-  // all three, or what they had before — which this row, an Admin's, cannot show.
-  const editsPermissions = canChangeRole && staff.role === "instructor" && role === "instructor";
-  const permissionsChanged = permissions.join() !== storedPermissions.join();
   const [firstName, setFirstName] = useState(staff.first_name ?? "");
   const [lastName, setLastName] = useState(staff.last_name ?? "");
   const [phone, setPhone] = useState(staff.phone ?? "");
@@ -625,7 +611,6 @@ function StaffProfileForm({
         .filter(Boolean),
       // Only a real change: the server refuses `role` from anyone but an admin.
       ...(canChangeRole && role !== staff.role ? { role } : {}),
-      ...(editsPermissions && permissionsChanged ? { permissions } : {}),
       // Every leave field goes only if the admin moved it off what the server
       // sent — never off a placeholder.
       ...(assigned && annualLeave !== staff.annual_leave_days
@@ -707,21 +692,6 @@ function StaffProfileForm({
               Their instructor permissions can be set once this is saved.
             </p>
           )}
-        </div>
-      )}
-
-      {editsPermissions && (
-        <div className="space-y-2">
-          <Label>Permissions</Label>
-          <PermissionSwitches
-            idPrefix="edit-perm"
-            value={permissions}
-            onChange={next => {
-              setPermissions(next);
-              onPermissionsTouched();
-            }}
-            disabled={submitting}
-          />
         </div>
       )}
 

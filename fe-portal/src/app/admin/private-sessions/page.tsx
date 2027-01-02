@@ -6,12 +6,7 @@ import {
   Button,
   Cell,
   ColumnHead,
-  FormSection,
-  Input,
-  Label,
-  LoadFailure,
   PageHeader,
-  TableCard,
   TableHead,
   TableRow,
 } from "@/components/ui";
@@ -21,13 +16,11 @@ import { FOLDED, ROOMY, StagedActions, StagedList } from "@/components/packages/
 import { usePackageStages } from "@/components/packages/use-package-stages";
 import { packageEntityFromApi } from "@/lib/entities";
 import { formatSgd } from "@/lib/formatters";
-import { useBusy } from "@/lib/use-busy";
 import { useList } from "@/lib/use-list";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
 import { ApiError } from "@/lib/api";
 import { refusalMessage } from "@/lib/refusal-message";
-import { ptBookingWindowProblem } from "@/lib/pt-requests";
 import type { PtPackage, PtSessionType } from "@/types";
 import {
   promotionFromApi,
@@ -128,8 +121,6 @@ export default function PrivateSessionsPage() {
         actions={<Button onClick={() => setDialog({ kind: "create" })}>Add package</Button>}
       />
 
-      <BookingWindow />
-
       <StagedList label="Private session packages" noun="packages" list={list} entity={entity}>
         {(packages) => (
           <>
@@ -195,95 +186,3 @@ export default function PrivateSessionsPage() {
   );
 }
 
-interface Window {
-  book_in_advance_days: number;
-  min_book_in_advance_days: number;
-}
-
-/** How far ahead a member may ask for a private session. Read apart from the packages, so a change to one never resets what is typed here. */
-function BookingWindow() {
-  const { api } = useWorkspace();
-  const { data, failed, reload, setData } = useList(
-    "pt-booking-window",
-    async (api) => (await api.get<{ pt_booking_config: Window }>("/portal/admin/policy")).pt_booking_config,
-    { scope: "pt-booking-window" },
-  );
-  // What was typed; null while it is as stored.
-  const [typed, setTyped] = useState<Window | null>(null);
-  const [saving, run] = useBusy();
-
-  const draft = typed ?? data;
-  const dirty =
-    !!typed &&
-    !!data &&
-    (typed.book_in_advance_days !== data.book_in_advance_days ||
-      typed.min_book_in_advance_days !== data.min_book_in_advance_days);
-
-  async function save() {
-    if (!api || !typed) return;
-    const problem = ptBookingWindowProblem(typed.min_book_in_advance_days, typed.book_in_advance_days);
-    if (problem) {
-      toast.error(problem);
-      return;
-    }
-    try {
-      await api.patch("/portal/admin/policy/pt", typed);
-      setData(typed);
-      toast.success("Booking window saved.");
-    } catch (err) {
-      toast.error(
-        err instanceof ApiError
-          ? (err.body as { error?: string } | null)?.error === "min_book_in_advance_after_max"
-            ? "The minimum can't be more days ahead than the maximum."
-            : `Save failed (HTTP ${err.status}).`
-          : "Save failed.",
-      );
-    }
-  }
-
-  if (failed && !data) {
-    return (
-      <div className="mb-3">
-        <TableCard>
-          <LoadFailure what="the booking window" onRetry={reload} />
-        </TableCard>
-      </div>
-    );
-  }
-
-  const field = (id: string, label: string, key: keyof Window) => (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <Input
-        id={id}
-        type="number"
-        min={1}
-        max={365}
-        disabled={!draft || saving}
-        value={draft?.[key] ?? ""}
-        onChange={(e) => draft && setTyped({ ...draft, [key]: Number(e.target.value) })}
-        className="w-32"
-      />
-    </div>
-  );
-
-  return (
-    <form
-      className="mb-3"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void run(save);
-      }}
-    >
-      <FormSection title="Booking window">
-        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-          {field("min-advance", "Book in advance, at least (days)", "min_book_in_advance_days")}
-          {field("advance", "Book in advance, at most (days)", "book_in_advance_days")}
-          <Button type="submit" variant="secondary" className="ml-auto" disabled={!dirty || saving}>
-            {saving ? "Saving…" : "Save booking window"}
-          </Button>
-        </div>
-      </FormSection>
-    </form>
-  );
-}

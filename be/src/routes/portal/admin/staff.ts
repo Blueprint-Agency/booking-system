@@ -38,8 +38,9 @@ const emailField = z.string({ message: EMAIL_MESSAGE }).email(EMAIL_MESSAGE).max
 // Trimming and lower-casing are the service's, so a refusal can name what was typed.
 const emailChangeSchema = z.object({ email: emailField })
 
-// The three Instructor Permissions (be/docs/adr/0012), each at most once. A
-// duplicate is a malformed request, not a grant made twice.
+// The Instructor Permissions (be/docs/adr/0012), each at most once. A duplicate
+// is a malformed request, not a grant made twice. `manage_rosters` is taken from
+// an older portal and changes nothing (be/docs/adr/0019).
 const PERMISSIONS_MESSAGE = 'Permissions are a list of the Instructor Permissions, each at most once.'
 const permissionsSchema = z
   .array(z.enum(instructorPermissionEnum.enumValues, { message: PERMISSIONS_MESSAGE }), { message: PERMISSIONS_MESSAGE })
@@ -51,7 +52,7 @@ const roleField = z.enum(['admin', 'instructor'], { message: 'A role is either a
 const inviteSchema = z.object({
   email: emailField,
   role: roleField.optional(), // default 'admin' in the service
-  // An Instructor's permissions from their first sign-in; omitted = all three.
+  // An Instructor's permissions from their first sign-in; omitted = everything.
   permissions: permissionsSchema.optional(),
 })
 

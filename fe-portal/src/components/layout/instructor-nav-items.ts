@@ -23,7 +23,7 @@ export interface InstructorNavItem {
 // they are the tab bar, all on one row. Their profile is in the account menu.
 //
 // What an instructor needs to teach is never behind a switch; only PT Requests
-// is, since the queue it shows is Take PT bookings' (be/docs/adr/0012).
+// is, since the queue it shows is Manage PT sessions' (be/docs/adr/0012).
 export const INSTRUCTOR_NAV_ITEMS: InstructorNavItem[] = [
   { label: "Schedule", href: "/instructor/schedule", icon: CalendarDays },
   { label: "Attendance", href: "/instructor/check-in", icon: QrCode, badge: "check_in" },

@@ -41,7 +41,7 @@ export function catalogHolds(path: string): boolean {
   return hit !== undefined && Date.now() - hit.at < CATALOG_TTL_MS;
 }
 
-/** On sign-in and sign-out (`portal-auth.ts`), and in tests; also the hook for future explicit invalidation after writes. */
+/** On sign-in and sign-out (`portal-auth.ts`), after a change of someone's permissions, and in tests. */
 export function clearCatalogCache(): void {
   catalogCache.clear();
 }
@@ -91,17 +91,16 @@ export async function fetchPayableInstructors(api: Api): Promise<(CatalogInstruc
 }
 
 /**
- * Instructors a purchased PT Package may be **bound** to. Narrower than
- * `fetchActiveInstructors`: the backend's binding rule reads the same roster
- * checkout does, which is accepted instructors only, so offering a pending
- * invitee here would offer somebody the save would then refuse.
+ * Instructors a PT session may be given to, or a PT package bound to: active,
+ * with Manage PT sessions on. Narrower than `fetchActiveInstructors`, which
+ * classes, workshops and corporate sessions list; the backend refuses anyone
+ * else. One built before it said so (`for_pt`) judges only that they have joined.
  */
-export async function fetchBindableInstructors(api: Api): Promise<CatalogInstructor[]> {
-  const res = await cachedGet<{ instructors: CatalogInstructor[] }>(
-    api,
-    "/portal/admin/instructors?status=active",
-  );
-  return res.instructors;
+export async function fetchPtInstructors(api: Api): Promise<CatalogInstructor[]> {
+  const res = await cachedGet<{
+    instructors: Array<CatalogInstructor & { status: string; for_pt?: boolean }>;
+  }>(api, "/portal/admin/instructors");
+  return res.instructors.filter((i) => i.for_pt ?? i.status === "active");
 }
 
 /** Rooms across all locations; archived ones are excluded by the backend. */

@@ -63,7 +63,7 @@ function PrivateSession({
 }) {
   const { api, may } = useWorkspace();
   const timezone = useStudioZone();
-  // Cancelling a private session they run is Take PT bookings'.
+  // Cancelling a private session they run is Manage PT sessions'.
   const canTakePt = may("take_pt_bookings");
   const [cancelOpen, setCancelOpen] = useState(false);
   const state = computeEventState({ startsAt: data.starts_at, endsAt: data.ends_at, lifecycle: data.lifecycle });

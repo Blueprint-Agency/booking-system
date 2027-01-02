@@ -111,7 +111,6 @@ export function checkInRoutes(source: CheckInSource) {
       const day = await listCheckInDay(tenantId(c), {
         staffId: c.get('staffUserId'),
         source,
-        managesRosters: c.get('staffPermissions').has('manage_rosters'),
         ...(location_id ? { locationId: location_id } : {}),
         ...(date ? { date } : {}),
       })

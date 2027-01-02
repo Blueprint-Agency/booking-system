@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { INSTRUCTOR_PERMISSIONS, knownPermissions, mayDo } from "@/lib/instructor-permissions";
+import { INSTRUCTOR_PERMISSIONS, knownPermissions, mayDo, permissionsToSave } from "@/lib/instructor-permissions";
 import { INSTRUCTOR_NAV_ITEMS, instructorNavItems } from "./instructor-nav-items";
 
 // Beside the nav items test: every button and nav item a switch governs is
@@ -16,7 +16,12 @@ test("STF-34 an instructor may do only what their permissions hold", () => {
   const staff = { role: "instructor" as const, permissions: ["take_pt_bookings"] };
   assert.equal(mayDo(staff, "take_pt_bookings"), true);
   assert.equal(mayDo(staff, "schedule_classes"), false);
-  assert.equal(mayDo(staff, "manage_rosters"), false);
+});
+
+test("STF-67 the switches are the two an admin sets, and a save keeps manage_rosters for a backend that still asks for it", () => {
+  assert.deepEqual([...INSTRUCTOR_PERMISSIONS], ["schedule_classes", "take_pt_bookings"]);
+  assert.deepEqual(permissionsToSave([]), ["manage_rosters"]);
+  assert.deepEqual(permissionsToSave(knownPermissions(["manage_rosters", "take_pt_bookings"])), ["take_pt_bookings", "manage_rosters"]);
 });
 
 test("STF-34 an instructor holding every permission may do everything", () => {
@@ -32,9 +37,9 @@ test("STF-34 with no staff member yet, nothing is allowed", () => {
 test("STF-34 unknown keys grant nothing and are dropped", () => {
   const staff = { role: "instructor" as const, permissions: ["run_payroll"] };
   for (const key of INSTRUCTOR_PERMISSIONS) assert.equal(mayDo(staff, key), false);
-  assert.deepEqual(knownPermissions(["run_payroll", "manage_rosters", 7, "schedule_classes"]), [
+  assert.deepEqual(knownPermissions(["run_payroll", "take_pt_bookings", 7, "schedule_classes"]), [
     "schedule_classes",
-    "manage_rosters",
+    "take_pt_bookings",
   ]);
   assert.deepEqual(knownPermissions(null), []);
 });
@@ -42,7 +47,7 @@ test("STF-34 unknown keys grant nothing and are dropped", () => {
 const navFor = (staff: Parameters<typeof mayDo>[0]) =>
   instructorNavItems((key) => mayDo(staff, key)).map((item) => item.href);
 
-test("STF-38 an instructor without Take PT bookings has no PT Requests in their nav; everything they teach with stays", () => {
+test("STF-38 an instructor without Manage PT sessions has no PT Requests in their nav; everything they teach with stays", () => {
   const hrefs = navFor({ role: "instructor", permissions: ["schedule_classes", "manage_rosters"] });
   assert.ok(!hrefs.includes("/instructor/pt-requests"));
   assert.deepEqual(
@@ -51,7 +56,7 @@ test("STF-38 an instructor without Take PT bookings has no PT Requests in their 
   );
 });
 
-test("STF-38 PT Requests is in the nav of an instructor with Take PT bookings, and of an admin whatever the array holds", () => {
+test("STF-38 PT Requests is in the nav of an instructor with Manage PT sessions, and of an admin whatever the array holds", () => {
   assert.ok(navFor({ role: "instructor", permissions: ["take_pt_bookings"] }).includes("/instructor/pt-requests"));
   assert.ok(navFor({ role: "admin", permissions: [] }).includes("/instructor/pt-requests"));
 });
