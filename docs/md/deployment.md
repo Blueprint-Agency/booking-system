@@ -381,6 +381,10 @@ mode):
 
 That is three to four minutes closed. A release that changes only the websites needs none.
 
+**If the migrate step fails with `deadlock detected`, re-run the deploy.** Migrations released together run
+in one transaction, so `0170` and `0171` can deadlock with a staff member changing a payment at that moment.
+Postgres undoes the whole migration, nothing has changed, and the old version keeps serving.
+
 While it is on, the super portal and its sign-in, `/health` and `/api/v1/healthz`, the Stripe and
 Resend webhooks (payments taken before the switch still land) and the cron jobs keep running. There
 is no bypass for staff or anyone else on a studio's hostname — test on staging, not behind the

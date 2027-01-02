@@ -36,6 +36,37 @@ describe('the connections the app holds', { skip: integrationTestsEnabled ? fals
     assert.equal(row!.timeout, '5min')
   })
 
+  test('TEN-165 transactions one after another, whichever studio’s, use the connection that was used last', async () => {
+    const { db, withTenant } = dbModule
+    const backend = async (on: Pick<typeof db, 'execute'> = db) => {
+      const [row] = await on.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)
+      return row!.pid
+    }
+    // Several open at once, so that there is more than one to choose from.
+    await Promise.all(Array.from({ length: 5 }, () => withTenant(one, () => pause(100))))
+
+    const used = new Set<number>()
+    for (let i = 0; i < 10; i++) used.add(await withTenant(i % 2 ? one : two, () => backend()))
+    used.add(await db.transaction(tx => backend(tx)))
+    assert.equal(used.size, 1)
+  })
+
+  test('TEN-165 more transactions than connections take turns, a failed one included, and statements outside one do not wait', { timeout: 30_000 }, async () => {
+    const { db, withTenant } = dbModule
+    const open = Array.from({ length: 50 }, (_, i) =>
+      withTenant(one, async () => {
+        await pause(300)
+        if (i % 5 === 0) throw new Error(`refused ${i}`)
+        return i
+      }),
+    )
+    const settled = Promise.allSettled(open)
+    const first = await Promise.race([settled, db.execute(sql`select 1`).then(() => 'answered')])
+    assert.equal(first, 'answered')
+    assert.equal((await settled).filter(r => r.status === 'fulfilled').length, 40)
+    assert.equal(await withTenant(two, async () => dbModule.currentTenantId()), two, 'and every connection is given back')
+  })
+
   test('code still running after its connection was lost cannot reach the transaction that has it next', { timeout: 30_000 }, async () => {
     const { db, withTenant } = dbModule
     const add = (tenantId: string, name: string) =>

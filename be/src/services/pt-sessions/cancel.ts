@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt } from 'drizzle-orm'
+import { and, eq, inArray, lt, sql } from 'drizzle-orm'
 import { afterCommit, db, retryingTransaction } from '../../db'
 import { ptRequests, ptSessions } from '../../db/schema/schedule'
 import { bookings, cancellations } from '../../db/schema/bookings'
@@ -634,7 +634,8 @@ export async function expireStaleSessions(): Promise<void> {
   const stale = await db
     .select({ id: ptRequests.id, tenantId: ptRequests.tenantId })
     .from(ptRequests)
-    .where(and(eq(ptRequests.status, 'pending'), lt(ptRequests.expiresAt, now)))
+    // In the text, so that `pt_requests_expires_at_pending_idx` can serve it.
+    .where(and(sql`${ptRequests.status} = 'pending'`, lt(ptRequests.expiresAt, now)))
 
   for (const row of stale) {
     try {
@@ -661,15 +662,12 @@ export async function expireStaleSessions(): Promise<void> {
  */
 export async function completeEndedPtSessions(): Promise<void> {
   const now = clockNow()
+  // From the few requests still scheduled (`pt_requests_scheduled_idx`, which
+  // needs the status in the text) to the session of each. Asked the other way
+  // round, for the sessions that have ended, it read every one there has ever been.
   const ended = and(
-    eq(ptRequests.status, 'scheduled'),
-    inArray(
-      ptRequests.scheduledPtSessionId,
-      db
-        .select({ id: ptSessions.id })
-        .from(ptSessions)
-        .where(and(eq(ptSessions.lifecycle, 'active'), lt(ptSessions.endsAt, now))),
-    ),
+    sql`${ptRequests.status} = 'scheduled'`,
+    sql`(select ${ptSessions.lifecycle} = 'active' and ${lt(ptSessions.endsAt, now)} from ${ptSessions} where ${ptSessions.id} = ${ptRequests.scheduledPtSessionId})`,
   )
   const locked = await db.select({ id: ptRequests.id }).from(ptRequests).where(ended).for('update')
   if (!locked.length) return
