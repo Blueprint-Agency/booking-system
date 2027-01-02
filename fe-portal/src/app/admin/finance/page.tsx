@@ -215,7 +215,7 @@ function FinanceScreen() {
               {exporting ? "Exporting…" : "Export CSV"}
             </Button>
             <Button type="button" className="max-md:w-full max-md:min-w-0 max-md:whitespace-normal" onClick={() => setAdding(true)}>
-              Add extra pay or deduction
+              Adjust instructor pay
             </Button>
           </div>
         )}
