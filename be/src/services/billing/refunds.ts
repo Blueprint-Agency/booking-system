@@ -27,7 +27,8 @@
  * sale never settled. It closes as **abandoned** rather than refunded — money
  * that was never revenue must not be subtracted from Net as though it had been.
  */
-import { and, count, eq, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
+import { and, count, eq, exists, gt, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import { afterCommit, db, retryingTransaction, withTenant } from '../../db'
 import { anyOf } from '../../db/any-of'
 import { isRetryableAbort } from '../../db/retryable-abort'
@@ -369,8 +370,13 @@ export interface RefundNeedingAdmin {
   lastAskedAt: Date
 }
 
-/** The Purchases with a payment that is back or that a Refund asked for, found by `stripe_payments_refund_idx`. */
-async function purchasesTouchedByRefund(tenantId: string): Promise<string[]> {
+/**
+ * The Purchases with a payment that is back or that a Refund asked for (found by
+ * `stripe_payments_refund_idx`) and one still held. Most Refunds gave everything
+ * back, and those need nobody however many there come to be.
+ */
+async function purchasesPartlyRefunded(tenantId: string): Promise<string[]> {
+  const held = alias(stripePayments, 'held')
   const rows = await db
     .selectDistinct({ purchaseId: stripePayments.purchaseId })
     .from(stripePayments)
@@ -378,6 +384,18 @@ async function purchasesTouchedByRefund(tenantId: string): Promise<string[]> {
       and(
         eq(stripePayments.tenantId, tenantId),
         sql`(${stripePayments.status} = 'refunded' or ${stripePayments.refundRequestedAt} is not null)`,
+        exists(
+          db
+            .select({ one: sql`1` })
+            .from(held)
+            .where(
+              and(
+                eq(held.tenantId, stripePayments.tenantId),
+                eq(held.purchaseId, stripePayments.purchaseId),
+                inArray(held.status, ['succeeded', 'pending']),
+              ),
+            ),
+        ),
       ),
     )
   return rows.map(r => r.purchaseId)
@@ -391,8 +409,8 @@ async function purchasesTouchedByRefund(tenantId: string): Promise<string[]> {
  * has asked for one or one is back; it needs an admin when it is `incomplete`
  * (`refundIncompleteSql`, the twin of `refundProgress`) or has a stale ask.
  *
- * `purchaseIds` are the Purchases a Refund ever touched
- * (`purchasesTouchedByRefund`): no other can be a candidate, and grouping only
+ * `purchaseIds` are the Purchases a Refund gave part of back
+ * (`purchasesPartlyRefunded`): no other can be a candidate, and grouping only
  * those spares reading every payment the studio ever took.
  */
 function refundCandidates(tenantId: string, now: Date, purchaseIds: readonly string[]) {
@@ -446,9 +464,9 @@ export async function countRefundsNeedingAdmin(
   now: Date,
   which: 'incomplete' | 'stale',
 ): Promise<number> {
-  const touched = await purchasesTouchedByRefund(tenantId)
-  if (touched.length === 0) return 0
-  const candidates = refundCandidates(tenantId, now, touched).as('refund_candidates')
+  const partly = await purchasesPartlyRefunded(tenantId)
+  if (partly.length === 0) return 0
+  const candidates = refundCandidates(tenantId, now, partly).as('refund_candidates')
   const [row] = await db
     .select({ n: count() })
     .from(candidates)
@@ -457,7 +475,7 @@ export async function countRefundsNeedingAdmin(
 }
 
 export async function refundsNeedingAdmin(tenantId: string, now: Date): Promise<RefundNeedingAdmin[]> {
-  const rows = await refundCandidates(tenantId, now, await purchasesTouchedByRefund(tenantId))
+  const rows = await refundCandidates(tenantId, now, await purchasesPartlyRefunded(tenantId))
   const out: RefundNeedingAdmin[] = []
   for (const r of rows) {
     if (!r.purchaseId || !r.clientId) continue

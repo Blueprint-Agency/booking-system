@@ -624,6 +624,8 @@ export const ptRequests = pgTable(
     expiresAtPendingIdx: index('pt_requests_expires_at_pending_idx')
       .on(table.tenantId, table.expiresAt)
       .where(sql`status = 'pending'`),
+    // Likewise for the sweep that marks a scheduled one attended.
+    scheduledIdx: index('pt_requests_scheduled_idx').on(table.tenantId).where(sql`${table.status} = 'scheduled'`),
   }),
 )
 

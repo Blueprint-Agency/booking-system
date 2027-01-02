@@ -12,7 +12,7 @@
  * Nothing here books anyone; promotion is `./promote`, joining and leaving are
  * `./entries`.
  */
-import { and, asc, eq, gt, inArray, lte, notExists } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, lte, notExists, sql } from 'drizzle-orm'
 import { db } from '../../db'
 import { anyOf } from '../../db/any-of'
 import { bookings, waitlistEntries } from '../../db/schema/bookings'
@@ -400,14 +400,14 @@ export async function removeLineForCancelledClass(
  */
 export async function expireWaitlists(): Promise<number> {
   const now = clockNow()
-  const started = db
-    .select({ id: classes.id })
-    .from(classes)
-    .where(lte(classes.startsAt, now))
+  // From the few entries still waiting (`waitlist_entries_one_waiting_unique`,
+  // which needs the status in the text) to the class of each, not from every
+  // class that ever started.
+  const started = sql`(select ${lte(classes.startsAt, now)} from ${classes} where ${classes.id} = ${waitlistEntries.classId})`
   const expired = await db
     .update(waitlistEntries)
     .set({ status: 'expired', resolvedAt: now, resolvedBy: 'system' })
-    .where(and(eq(waitlistEntries.status, 'waiting'), inArray(waitlistEntries.classId, started)))
+    .where(and(sql`${waitlistEntries.status} = 'waiting'`, started))
     .returning({ id: waitlistEntries.id })
   return expired.length
 }

@@ -474,6 +474,12 @@ export const stripePayments = pgTable(
     feeMissingIdx: index('stripe_payments_fee_missing_idx')
       .on(table.tenantId, table.createdAt)
       .where(sql`${table.provider} = 'stripe' AND ${table.feeSgd} IS NULL`),
+    // Two questions the bell asks on every page, each about a handful of
+    // payments: the ones in a dispute, and the ones whose refund came back.
+    disputedIdx: index('stripe_payments_disputed_idx').on(table.tenantId).where(sql`${table.disputeStatus} IS NOT NULL`),
+    reversedIdx: index('stripe_payments_reversed_idx')
+      .on(table.tenantId)
+      .where(sql`${table.refundReversals} <> '[]'::jsonb`),
   }),
 )
 
