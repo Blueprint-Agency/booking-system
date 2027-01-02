@@ -50,6 +50,8 @@ export interface PayBox {
   /** What to say beside the box, on `invalid` and `failed`. */
   problem?: string;
   before?: number | null;
+  /** On `saved`: the amount that is stored by it. */
+  after?: number | null;
   /**
    * With `text`: the amount that was stored when the typing began, or that a
    * conflict has shown since. A save is asked for against this one and never
@@ -88,9 +90,9 @@ export const payPrefix = (shown: string): string => (shown.trim().startsWith("-"
  * The box is left, Enter is pressed (`again`), or Try again is: what it becomes,
  * and the amount to save when there is one. A box already saving starts no second
  * save, so two cannot land out of order. One that failed is tried again only when
- * asked, not each time focus passes through it. Kept text is saved only by its
- * own button (`button`): the Enter that goes down the list may be meant for no
- * more than to pass it.
+ * asked, not each time focus passes through it. Kept text and a conflict are
+ * saved only by their own button (`button`): the Enter that goes down the list
+ * may be meant for no more than to pass them.
  */
 export function commit(
   box: PayBox,
@@ -98,8 +100,8 @@ export function commit(
   { manual = false, again = false, button = false }: { manual?: boolean; again?: boolean; button?: boolean } = {},
 ): { box: PayBox; save?: { amount: number | null } } {
   if (box.text === null || box.status === "saving") return { box };
-  if (box.kept && !button) return { box };
-  if (!again && !button && (box.status === "failed" || box.status === "conflict")) return { box };
+  if (!button && (box.kept || box.status === "conflict")) return { box };
+  if (!again && !button && box.status === "failed") return { box };
   const seen = against(box.seen);
   const parsed = parseAmount(box.text, { negative: manual });
   if (!parsed.ok) return { box: { text: box.text, status: "invalid", problem: parsed.problem, ...seen } };
@@ -135,7 +137,20 @@ export function broughtBack(box: PayBox, stored: number | null, { manual = false
   return { ...conflicted(box.text, stored), kept: true };
 }
 
-export const saved = (before: number | null): PayBox => ({ text: null, status: "saved", before });
+export const saved = (before: number | null, after: number | null): PayBox => ({ text: null, status: "saved", before, after });
+
+/** Undo on a saved box: the amount before, in place of the one that save stored. Another stored by now is somebody else's. */
+export function undo(box: PayBox, stored: number | null): { box: PayBox; save: { amount: number | null } } {
+  const before = box.before ?? null;
+  return {
+    box: { text: shownAmount(RESTING, before), status: "saving", seen: box.after === undefined ? stored : box.after },
+    save: { amount: before },
+  };
+}
+
+/** What the box says with `stored` in it: no longer Saved, nor Undo, once that is another amount than it saved. */
+export const asStored = (box: PayBox, stored: number | null): PayBox => (box.status === "saved" && box.after !== stored ? RESTING : box);
+
 export const undone: PayBox = { text: null, status: "undone" };
 export const failed = (text: string, problem: string, seen?: number | null): PayBox => ({ text, status: "failed", problem, ...against(seen) });
 /** `theirs` is the amount it says is stored now, which Save mine then replaces knowingly. */

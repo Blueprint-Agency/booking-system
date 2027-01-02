@@ -26,6 +26,7 @@ import { formatDateTime } from "@/lib/formatters";
 import { useRead } from "@/lib/use-read";
 import { cn } from "@/lib/utils";
 import {
+  asStored,
   broughtBack,
   commit,
   conflicted,
@@ -37,6 +38,7 @@ import {
   seenBy,
   shownAmount,
   typeInto,
+  undo,
   undone,
   unsaved,
   type PayBox,
@@ -125,7 +127,7 @@ export function PayAmount({
     if (!api) return;
     try {
       await saveInstructorPay(api, row, amount, seen);
-      put(isUndo ? undone : saved(seen));
+      put(isUndo ? undone : saved(seen, amount));
       onStored(row, amount);
     } catch (err) {
       const theirs = payChangedTo(err);
@@ -159,20 +161,20 @@ export function PayAmount({
     if (leave({ again: true })) boxAfter(e.currentTarget, onlyUnset)?.select();
   }
 
-  const undo = () => {
-    const before = box.before ?? null;
-    put({ text: shownAmount(RESTING, before), status: "saving" });
-    void store(before, stored, shownAmount(RESTING, before), true);
+  const undoSave = () => {
+    const next = undo(now.current, stored);
+    put(next.box);
+    void store(next.save.amount, seenBy(next.box, stored), next.box.text ?? "", true);
   };
 
   const status = (() => {
-    switch (box.status) {
+    switch (asStored(box, stored).status) {
       case "saving":
         return <span className="text-muted">Saving…</span>;
       case "saved":
         return (
           <span className="text-sage">
-            Saved{box.before != null && `, was ${signedSgd(box.before)}`}. <Act onClick={undo}>Undo</Act>
+            Saved{box.before != null && `, was ${signedSgd(box.before)}`}. <Act onClick={undoSave}>Undo</Act>
           </span>
         );
       case "undone":
