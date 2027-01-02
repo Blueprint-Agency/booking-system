@@ -96,6 +96,21 @@ test('FIN-113, FIN-125, FIN-156, FIN-157, FIN-158 a sale waits until staff say w
     await expect(report(page)).not.toContainText('can\'t be edited')
   })
 
+  await test.step('FIN-167 the customer and who sold it each open in a new tab, and the report stays', async () => {
+    const opens = async (name: string, at: RegExp) => {
+      const opened = page.waitForEvent('popup')
+      await sale(page).getByRole('link', { name: `${name}, opens in a new tab` }).click()
+      const other = await opened
+      await expect(other).toHaveURL(at)
+      return other
+    }
+    await (await opens(customer.name, new RegExp(`/admin/customers/${customer.id}$`))).close()
+    const team = await opens(staff.instructor.name, /\/admin\/staff/)
+    await expect(team.getByRole('dialog')).toContainText(staff.instructor.name)
+    await team.close()
+    await expect(sale(page)).toBeVisible()
+  })
+
   await test.step('the filter and the file follow', async () => {
     await openReport(page, staff.instructor.name)
     await expect(sale(page)).toHaveCount(1)

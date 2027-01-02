@@ -37,7 +37,7 @@ import {
   TableHead,
   TableRow,
 } from "@/components/ui";
-import { Link } from "@/components/ui/link";
+import { NewTabLink } from "@/components/ui/new-tab-link";
 import { fetchActiveLocations, type CatalogLocation } from "@/lib/catalog";
 import type { DateRange } from "@/lib/date-range";
 import { answeredElsewhere, loadError, type LoadError } from "@/lib/failed-read";
@@ -70,7 +70,9 @@ import {
 import {
   amountOf,
   cameBack,
+  customerHref,
   inPlace,
+  itemHref,
   pageShown,
   paidLine,
   paidThroughText,
@@ -80,6 +82,7 @@ import {
   plural,
   rowKey,
   signedSgd,
+  staffHref,
   staffLine,
   staffOf,
   staffRole,
@@ -93,7 +96,7 @@ import { useRowBusy } from "@/lib/use-busy";
 import { useRead } from "@/lib/use-read";
 import { cn } from "@/lib/utils";
 import { useWorkspace } from "@/lib/workspace-context";
-import { LINK, PayAmount, PayHistory, type PayDrafts } from "./pay-amount";
+import { PayAmount, PayHistory, type PayDrafts } from "./pay-amount";
 import { needsAmount } from "./summary";
 
 /** Date, customer, item, who sold or taught it and the amount; the type and how it was paid have columns where there is room. */
@@ -563,6 +566,9 @@ function ReportRow({
   const off = row.discount_sgd ?? 0;
   const name = row.user_name ?? (row.kind === "fee" ? "Stripe" : "No name");
   const muted = row.processed_by?.by === "not_set";
+  const linked = (href: string | null, text: React.ReactNode) => (href ? <NewTabLink href={href}>{text}</NewTabLink> : text);
+  const itemName = linked(itemHref(row), item ?? type);
+  const customer = customerHref(row);
   return (
     <>
       <TableRow
@@ -572,31 +578,37 @@ function ReportRow({
       >
         <Cell className={cn(COLUMN, TEXT, "text-muted")}>{when.day}</Cell>
         <Cell className={TEXT}>
-          <button
-            type="button"
-            data-compact
-            aria-expanded={open}
-            aria-label={isPay ? `${byLine ?? name}, ${item ?? type}, ${when.day}` : undefined}
-            onClick={onToggle}
-            // Pressed anywhere on the row but on what acts by itself.
-            className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
-          >
-            <ChevronRight
-              aria-hidden
-              className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-90")}
-            />
-            {/* An instructor is no customer: where there are columns, their name is under Staff. */}
-            <span className={cn("min-w-0 break-words", isPay && NARROW)}>{isPay ? (byLine ?? name) : name}</span>
-            {isPay && <span className={cn(COLUMN, "font-normal text-muted")}>–</span>}
-          </button>
+          <div className="flex max-w-full items-start gap-1.5">
+            <button
+              type="button"
+              data-compact
+              aria-expanded={open}
+              aria-label={isPay ? `${byLine ?? name}, ${item ?? type}, ${when.day}` : name}
+              onClick={onToggle}
+              // Pressed anywhere on the row but on what acts by itself.
+              className="flex max-w-full items-start gap-1.5 text-left font-semibold text-ink after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+            >
+              <ChevronRight
+                aria-hidden
+                className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted transition-transform motion-reduce:transition-none", open && "rotate-90")}
+              />
+              {/* An instructor is no customer: where there are columns, their name is under Staff. */}
+              {!customer && <span className={cn("min-w-0 break-words", isPay && NARROW)}>{isPay ? (byLine ?? name) : name}</span>}
+              {isPay && <span className={cn(COLUMN, "font-normal text-muted")}>–</span>}
+            </button>
+            {customer && <span className="min-w-0 font-semibold text-ink">{linked(customer, name)}</span>}
+          </div>
           <span className={cn(NARROW, "block pl-[22px] text-xs text-muted")}>
-            <span className="block break-words">{[item, type === item ? null : type].filter(Boolean).join(", ")}</span>
+            <span className="block break-words">
+              {itemName}
+              {item && type !== item && `, ${type}`}
+            </span>
             <span className="block break-words">{[when.day, paidLine(row) ?? row.location_name].filter(Boolean).join(", ")}</span>
             {!isPay && byLine && <span className="block break-words">{byLine}</span>}
           </span>
         </Cell>
         <Cell className={cn(COLUMN, TEXT)}>
-          {item ?? type}
+          {itemName}
           <span className="block text-xs text-muted @[940px]:hidden">{[item && type, paidLine(row)].filter(Boolean).join(", ")}</span>
         </Cell>
         <Cell className={cn(ROOMY, TEXT, "text-muted")}>{type}</Cell>
@@ -604,7 +616,7 @@ function ReportRow({
           {paidWith(row) ?? "–"}
           {paidWhere(row) && <span className="block text-xs">{paidWhere(row)}</span>}
         </Cell>
-        <Cell className={cn(COLUMN, TEXT, muted && "text-muted")}>{by ?? "–"}</Cell>
+        <Cell className={cn(COLUMN, TEXT, muted && "text-muted")}>{by ? linked(staffHref(row), by) : "–"}</Cell>
         {/* Over the row's own press. */}
         <Cell end className={cn(row.editable && "relative z-10")}>
           {row.editable ? (
@@ -669,9 +681,7 @@ function Details({
     [
       "Receipt",
       row.receipt && (
-        <Link href={`/admin/receipts/${row.receipt.id}`} className={LINK}>
-          {row.receipt.number}
-        </Link>
+        <NewTabLink href={`/admin/receipts/${row.receipt.id}`}>{row.receipt.number}</NewTabLink>
       ),
     ],
     ["Paid with", paidLine(row)],
@@ -686,11 +696,12 @@ function Details({
       processed ? (
         <ProcessedByValue
           value={processed}
+          href={staffHref(row)}
           what={row.variant ?? typeOf(row)}
           onChanged={ownSale ? onProcessedBy : undefined}
         />
       ) : (
-        row.instructor_name
+        row.instructor_name && staffHref(row) ? <NewTabLink href={staffHref(row)!}>{row.instructor_name}</NewTabLink> : row.instructor_name
       ),
     ],
     ["PayNow confirmed by", known?.paynow_confirmed_by],

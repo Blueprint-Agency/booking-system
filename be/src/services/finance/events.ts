@@ -105,6 +105,10 @@ export interface MoneyEvent {
    * — the two are kept apart because only one of them is payable.
    */
   party: string | null
+  /** That member's id, for the way to their page. Null or absent where there is no member, one permanently deleted included. */
+  partyId?: string | null
+  /** On a workshop ticket, the workshop it is for. Null once the workshop is gone, absent on every other row. */
+  workshopId?: string | null
 
   /** Null means **Unattributed** — see CONTEXT.md. Not "unknown"; "not recorded". */
   locationId: string | null

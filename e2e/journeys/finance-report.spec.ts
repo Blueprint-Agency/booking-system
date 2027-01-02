@@ -381,6 +381,23 @@ test('FIN-166 when the rest of the rows cannot be read the page stays, a save do
   await expect(longBox(page, 101)).toBeVisible()
 })
 
+test('FIN-167 the item of a pay row opens its class in a new tab, and leaves the report as it was', async ({ page }) => {
+  await threeToSet(page)
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await openReport(page)
+    await box(page, 'Hatha').fill('8o')
+    const row = page.getByRole('row').filter({ has: box(page, 'Hatha') })
+    const opened = page.waitForEvent('popup')
+    await row.getByRole('link', { name: 'Hatha, opens in a new tab' }).click()
+    const session = await opened
+    await expect(session).toHaveURL(/\/admin\/schedule\/class\/00000000-0000-4000-8000-000000000000$/)
+    await session.close()
+    await expect(row.getByRole('button', { expanded: false })).toBeVisible()
+    await expect(box(page, 'Hatha')).toHaveValue('8o')
+  }
+})
+
 test('FIN-151 Report never says every session has an amount while it does not know', async ({ page }) => {
   await threeToSet(page)
   await page.route('**/portal/admin/finance/overview?**', route => route.fulfill({ status: 500, json: { error: 'internal' } }))

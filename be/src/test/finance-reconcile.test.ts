@@ -52,6 +52,7 @@ type Line = {
   occurred_at: string
   variant: string | null
   user_name: string | null
+  client_id: string | null
   location_id: string | null
   list_price_sgd: number | null
   processed_by: { by: string; staff_id: string | null; name: string } | null
@@ -578,7 +579,7 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     // still said, without the member's name.
     const read = (l: Ledger) =>
       l.rows
-        .map(({ id: _id, user_name: _name, processed_by, ...figures }) => ({
+        .map(({ id: _id, user_name: _name, client_id: _client, processed_by, ...figures }) => ({
           ...figures,
           processed_by: [processed_by!.by, processed_by!.staff_id],
         }))
@@ -600,6 +601,8 @@ describe('Finance reconciled', { skip: integrationTestsEnabled ? false : SKIP_RE
     assert.deepEqual(afterDeletion.totals, totals, 'a closed month does not restate itself')
     assert.deepEqual(read(await ledger(atLocation)), read(beforeAtLocation), 'and still under the workshop’s Location')
     assert.ok(afterDeletion.rows.every(r => r.user_name === null), 'none of them names the member')
+    assert.ok(before.rows.every(r => r.client_id === ivy), 'each led to the member’s page')
+    assert.ok(afterDeletion.rows.every(r => r.client_id === null), 'and none leads to a page that is gone')
 
     // The retention rule still holds: the bookings are gone, so no roster, seat
     // count or attendance has a nameless place in it, and nothing kept is theirs.
