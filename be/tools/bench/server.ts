@@ -9,6 +9,7 @@
  *
  *   /queries/start   begin recording every statement Drizzle sends
  *   /queries/stop    stop, and return them: text, parameters, rows, start, ms
+ *   /jobs            run one tick of every scheduled job; after /queries/start, with its statements
  *   /cpu             CPU time this process has used, in ms
  *   /profile/start   begin a V8 CPU profile
  *   /profile/stop    stop, and return it as `.cpuprofile` JSON
@@ -65,6 +66,18 @@ const control: Record<string, () => unknown> = {
     restore = null
     return statements
   },
+  // One tick of every scheduled job, one after another: what each takes, and what it sends.
+  '/jobs': async () => {
+    const { scheduledJobs } = load('./jobs') as { scheduledJobs: Record<string, () => Promise<void>> }
+    const ticks = []
+    for (const [name, tick] of Object.entries(scheduledJobs)) {
+      statements = []
+      const start = performance.now()
+      await tick()
+      ticks.push({ name, ms: performance.now() - start, statements })
+    }
+    return ticks
+  },
   '/cpu': () => {
     const { user, system } = process.cpuUsage()
     return { ms: (user + system) / 1_000 }
@@ -88,5 +101,9 @@ createServer((req, res) => {
       res.end(String(err))
     })
 }).listen(port + 10, '127.0.0.1')
+
+// Three admins stand for every admin here, so their budgets of calls a minute are made whole all the time.
+const { forgetSignedInCalls } = load('./middleware/rate-limit') as { forgetSignedInCalls: () => void }
+setInterval(forgetSignedInCalls, 50).unref()
 
 load('./server.ts')

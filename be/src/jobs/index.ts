@@ -223,12 +223,18 @@ const SCHEDULES: Record<keyof typeof scheduledJobs, string> = {
   captureStripeFees: SLOT_CRON,
 }
 
+/** Seconds between two jobs due in the same minute. A run with nothing to do takes a fraction of one. */
+const APART_S = 4
+
 export async function registerJobs() {
   // First, and needing no database: one that is briefly away at boot must not
   // leave a server that answers requests and never runs a job.
   // `noOverlap`: a tick that finds the job's last run still going is skipped.
-  for (const name of Object.keys(SCHEDULES) as Array<keyof typeof SCHEDULES>) {
-    cron.schedule(SCHEDULES[name], scheduledJobs[name], { name, noOverlap: true, timezone: 'UTC' })
+  // Each job starts some seconds into its minute, behind the one before it: all
+  // ten at once took ten connections and the server's one core from requests.
+  for (const [i, name] of (Object.keys(SCHEDULES) as Array<keyof typeof SCHEDULES>).entries()) {
+    const second = i * APART_S
+    cron.schedule(`${second} ${SCHEDULES[name]}`, scheduledJobs[name], { name, noOverlap: true, timezone: 'UTC' })
   }
 
   // Prime the feature-flag cache — per tenant, since a flag is a tenant's own

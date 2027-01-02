@@ -624,7 +624,8 @@ async function sessionRow(pool: AuthPool, token: string): Promise<(PoolSession &
  * through its endpoint machinery to answer. This only ever says yes, and only
  * to what Better Auth would say yes to without writing anything: this server's
  * signature, a row in this pool, not expired and not yet due its daily
- * extension. Everything else, every refusal included, stays Better Auth's.
+ * extension, or due one that another request is writing. Everything else, every
+ * refusal included, stays Better Auth's.
  *
  * An impersonation session is never due one: it lives as long as its grant.
  */
@@ -639,7 +640,30 @@ async function readSessionInGoodStanding(pool: AuthPool, bearerToken: string): P
   if (expiresAt.getTime() <= now) return null
   if (session.impersonatedBy) return session
   const extendFrom = expiresAt.getTime() - (sessionConfig.expiresIn - sessionConfig.updateAge) * 1000
-  return extendFrom > now ? session : null
+  if (extendFrom > now) return session
+  return (await claimExtension(pool, token)) ? null : session
+}
+
+/**
+ * Whether this request is the one to extend a session that is due it.
+ *
+ * A page sends several requests at once, and the extension is written in the
+ * request's own transaction, so each of them waited for the first to finish,
+ * whatever that one was doing. The one that takes the row's lock writes it; the
+ * others find it held, and a session that is merely due is still a good one.
+ */
+async function claimExtension(pool: AuthPool, token: string): Promise<boolean> {
+  const sessions = {
+    client: schema.clientAuthSessions,
+    staff: schema.staffAuthSessions,
+    platform: schema.platformAuthSessions,
+  }[pool] as typeof schema.staffAuthSessions
+  const claimed = await db
+    .select({ id: sessions.id })
+    .from(sessions)
+    .where(eq(sessions.token, token))
+    .for('no key update', { skipLocked: true })
+  return claimed.length > 0
 }
 
 /**

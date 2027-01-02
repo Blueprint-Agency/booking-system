@@ -71,6 +71,10 @@ export function serverEnv(port: number, database = BENCH_DB): Record<string, str
   }
 }
 
+/** How many years of history each studio has: `BENCH_YEARS=5`, to seed and to run, shows what growth costs. */
+const YEARS = Number(process.env.BENCH_YEARS || 1)
+export const DAYS_BACK = 365 * YEARS
+
 export type Studio = {
   id: string
   slug: string
@@ -89,10 +93,10 @@ const small = (n: number): Studio => ({
   members: 300,
   staff: 8,
   classesPerDay: 4,
-  sales: 900,
-  bookings: 6_000,
-  ptSessions: 150,
-  workshops: 8,
+  sales: 900 * YEARS,
+  bookings: 6_000 * YEARS,
+  ptSessions: 150 * YEARS,
+  workshops: 8 * YEARS,
 })
 
 export const LARGE: Studio = {
@@ -100,11 +104,11 @@ export const LARGE: Studio = {
   slug: 'bench-large',
   members: 5_000,
   staff: 25,
-  classesPerDay: 20,
-  sales: 14_000,
-  bookings: 90_000,
-  ptSessions: 1_800,
-  workshops: 40,
+  classesPerDay: 29,
+  sales: 14_000 * YEARS,
+  bookings: 90_000 * YEARS,
+  ptSessions: 5_000 * YEARS,
+  workshops: 40 * YEARS,
 }
 
 export const STUDIOS: Studio[] = [small(1), LARGE, small(2), small(3), small(4)]
@@ -134,7 +138,7 @@ const iso = (days: number) => {
 }
 /** A class some days from now: the timetable's `n`th slot of that day, or the one before a cancelled one. */
 function classId(days: number, n: number): string {
-  const slot = (365 + days) * LARGE.classesPerDay + (n % LARGE.classesPerDay)
+  const slot = (DAYS_BACK + days) * LARGE.classesPerDay + (n % LARGE.classesPerDay)
   return seedId(LARGE, 'class', slot % 50 === 49 ? slot - 1 : slot)
 }
 
@@ -182,6 +186,25 @@ export const SCENARIOS: Scenario[] = [
   { name: 'admin staff', as: 'admin', path: () => '/api/v1/portal/admin/staff' },
   { name: 'admin emails', as: 'admin', path: () => '/api/v1/portal/admin/emails' },
   { name: 'admin pt requests', as: 'admin', path: () => '/api/v1/portal/admin/pt-sessions' },
+  { name: 'admin client sessions', as: 'admin', path: n => `/api/v1/portal/admin/clients/${seedId(LARGE, 'client', n % 4_000)}/sessions` },
+  { name: 'admin entities', as: 'admin', path: () => '/api/v1/portal/admin/entities' },
+  { name: 'admin locations', as: 'admin', path: () => '/api/v1/portal/admin/locations' },
+  { name: 'admin rooms', as: 'admin', path: () => '/api/v1/portal/admin/rooms' },
+  { name: 'admin instructors', as: 'admin', path: () => '/api/v1/portal/admin/instructors' },
+  { name: 'admin pt packages', as: 'admin', path: () => '/api/v1/portal/admin/pt-packages' },
+  { name: 'admin promo codes', as: 'admin', path: () => '/api/v1/portal/admin/promo-codes' },
+  { name: 'admin merch', as: 'admin', path: () => '/api/v1/portal/admin/merch' },
+  { name: 'admin policy', as: 'admin', path: () => '/api/v1/portal/admin/policy' },
+  { name: 'admin corporate sessions', as: 'admin', path: () => '/api/v1/portal/admin/corporate-sessions' },
+  { name: 'admin class members', as: 'admin', path: n => `/api/v1/portal/admin/schedule/classes/${classId(2, n)}/members?q=ka${n % 10}` },
+  { name: 'admin pt detail', as: 'admin', path: n => `/api/v1/portal/admin/schedule/pt/${seedId(LARGE, 'pt', n % 5_000)}` },
+  { name: 'admin workshop detail', as: 'admin', path: n => `/api/v1/portal/admin/workshops/${seedId(LARGE, 'workshop', n % 40)}` },
+  { name: 'admin workshop attendees', as: 'admin', path: n => `/api/v1/portal/admin/workshops/${seedId(LARGE, 'workshop', n % 40)}/attendees` },
+  { name: 'admin paynow payments', as: 'admin', path: () => '/api/v1/portal/admin/paynow/payments' },
+  { name: 'admin part payments', as: 'admin', path: () => '/api/v1/portal/admin/purchases' },
+  { name: 'admin classpass locations', as: 'admin', path: () => '/api/v1/portal/admin/classpass' },
+  { name: 'admin classpass review', as: 'admin', path: () => '/api/v1/portal/admin/classpass/review' },
+  { name: 'admin classpass bookings', as: 'admin', path: () => '/api/v1/portal/admin/classpass/bookings?range=past' },
   { name: 'instructor schedule 7d', as: 'instructor', path: () => `/api/v1/portal/instructor/schedule?from=${iso(-3)}&to=${iso(4)}` },
   { name: 'instructor clients', as: 'instructor', path: n => `/api/v1/portal/instructor/clients?q=ka${n % 10}` },
   { name: 'instructor payroll', as: 'instructor', path: () => `/api/v1/portal/instructor/payroll?from=${iso(-30)}&to=${iso(1)}` },

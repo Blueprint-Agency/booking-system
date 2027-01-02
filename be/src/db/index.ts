@@ -4,7 +4,7 @@ import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import { sql } from 'drizzle-orm'
 import postgres, { type Sql, type TransactionSql } from 'postgres'
 import * as schema from './schema'
-import { keepPrepared } from './prepared'
+import { keepPrepared, statementSet } from './prepared'
 import { isRetryableAbort } from './retryable-abort'
 import { logger, reportError } from '../shared/logger'
 
@@ -26,13 +26,33 @@ const url = process.env.DATABASE_APP_URL
 if (!url) throw new Error('DATABASE_APP_URL is required')
 
 /**
- * How many connections this process may hold. A request holds one from start to
- * finish, its call to the payment provider included, so this is how many are
- * served at once; the rest wait their turn. A deploy's smoke container has a
- * pool of its own beside the live server's, and both must fit in Postgres's
- * default of 100 connections.
+ * How many transactions this process may have open. A request holds one from
+ * start to finish, its call to the payment provider included, so this is how
+ * many are served at once; the rest wait their turn.
  */
 const POOL_SIZE = 20
+
+/**
+ * Connections for statements outside any transaction: the health check, a slug
+ * lookup, the jobs' list of studios. Short, and they queue among themselves, so
+ * a pool full of requests never holds them up. A deploy's smoke container has
+ * both pools again beside the live server's, and all of it must fit in
+ * Postgres's default of 100 connections.
+ */
+const BARE_POOL_SIZE = 4
+
+/**
+ * A connection is replaced after a day, and closed after an hour unused.
+ *
+ * A new one is expensive: its first request reads Postgres's catalogue and
+ * plans every statement from nothing, two to ten times the wait of the same
+ * request on one that has seen it. The driver's default replaces each after 30
+ * to 60 minutes, so at a studio's pace most requests met a new one. Unused ones
+ * are closed because what makes one fast is memory: about 40 MB once it has
+ * seen every page.
+ */
+const MAX_LIFETIME_S = 24 * 60 * 60
+const IDLE_TIMEOUT_S = 60 * 60
 
 /**
  * How long a connection may sit in an open transaction with nothing to do
@@ -43,12 +63,51 @@ const POOL_SIZE = 20
  */
 export const IDLE_IN_TRANSACTION_MS = 5 * 60_000
 
-const client = keepPrepared(
-  endedWithItsConnection(
-    postgres(url, { max: POOL_SIZE, connection: { idle_in_transaction_session_timeout: IDLE_IN_TRANSACTION_MS } }),
-  ),
-)
-const pool = drizzle(client, { schema })
+const SESSION_SETTINGS = {
+  idle_in_transaction_session_timeout: IDLE_IN_TRANSACTION_MS,
+  // Compiling a plan to machine code pays off over seconds, and no query here
+  // runs that long: it only ever added its 50 ms or more to the plans Postgres
+  // guessed would be expensive.
+  jit: 'off',
+}
+
+const bareClient = postgres(url, { max: BARE_POOL_SIZE, connection: SESSION_SETTINGS })
+const barePool = drizzle(bareClient, { schema })
+
+const statements = statementSet()
+const connections = Array.from({ length: POOL_SIZE }, () => {
+  const client = postgres(url, {
+    max: 1,
+    max_lifetime: MAX_LIFETIME_S,
+    idle_timeout: IDLE_TIMEOUT_S,
+    connection: SESSION_SETTINGS,
+  })
+  return { client, db: drizzle(keepPrepared(endedWithItsConnection(client), statements), { schema }) }
+})
+type Connection = (typeof connections)[number]
+
+/** The connections nobody holds, the one given back last at the end. */
+const free = [...connections].reverse()
+/** Whoever is waiting for one, first come first served. */
+const waiting: Array<(connection: Connection) => void> = []
+
+/**
+ * A transaction on the free connection that was used last.
+ *
+ * The driver's own pool hands its connections out in turn, so a quiet studio's
+ * requests were spread over ten of them and each page was new to every one. The
+ * last one used has seen the most, and the rest are left to be closed.
+ */
+const openTransaction = (async (...args: Parameters<Db['transaction']>) => {
+  const connection = free.pop() ?? (await new Promise<Connection>(resolve => waiting.push(resolve)))
+  try {
+    return await connection.db.transaction(...args)
+  } finally {
+    const next = waiting.shift()
+    if (next) next(connection)
+    else free.push(connection)
+  }
+}) as Db['transaction']
 
 /**
  * A transaction whose connection is lost is over, and so is everything its
@@ -117,7 +176,7 @@ function endedWithItsConnection(sql: Sql): Sql {
  * or to a table's owner (or a member of the owner's role) unless the table is
  * forced. Every query would still succeed, so nothing else would say so.
  */
-export async function appRoleProblem(sql: Sql = client): Promise<string | null> {
+export async function appRoleProblem(sql: Sql = bareClient): Promise<string | null> {
   const [role] = await sql<{ name: string; superuser: boolean; bypasses: boolean; owns: string | null }[]>`
     select r.rolname as name, r.rolsuper as superuser, r.rolbypassrls as bypasses,
            (select min(c.relname) from pg_class c
@@ -201,7 +260,7 @@ export async function withTenant<T>(
 
   const work: AfterCommitWork[] = []
   const transaction = { open: true }
-  const result = await pool.transaction(async tx => {
+  const result = await openTransaction(async tx => {
     // Before anything else, because Postgres refuses SET TRANSACTION once the
     // transaction has run a query — and `set_config` below is a query.
     //
@@ -307,8 +366,8 @@ export const db: Db = new Proxy({} as Db, {
     const store = scope.getStore()
     // A savepoint that rolls back takes the after-commit work registered
     // inside it along (see `afterCommit`).
-    if (property === 'transaction' && store) return savepoint(store)
-    const active: any = store?.tx ?? pool
+    if (property === 'transaction') return store ? savepoint(store) : openTransaction
+    const active: any = store?.tx ?? barePool
     const value = Reflect.get(active, property, active)
     return typeof value === 'function' ? value.bind(active) : value
   },
@@ -403,5 +462,7 @@ function savepoint(store: TenantScope): Db['transaction'] {
   }) as Db['transaction']
 }
 
-/** Close the Postgres connection pool — called during graceful shutdown. */
-export const closeDb = () => client.end({ timeout: 5 })
+/** Close every Postgres connection — called during graceful shutdown. */
+export const closeDb = async (): Promise<void> => {
+  await Promise.all([bareClient, ...connections.map(c => c.client)].map(client => client.end({ timeout: 5 })))
+}
