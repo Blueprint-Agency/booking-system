@@ -176,7 +176,7 @@ export function DialogFooter({ children, className }: { children: React.ReactNod
       ref={footer}
       data-pinned-footer
       className={cn(
-        "mt-4 flex flex-col-reverse gap-3 sm:flex-row sm:gap-2 md:mt-6 sm:justify-end [&>*]:w-full sm:[&>*]:w-auto",
+        "mt-6 flex flex-col-reverse gap-2 max-sm:gap-3 sm:flex-row sm:justify-end [&>*]:w-full sm:[&>*]:w-auto",
         className
       )}
     >

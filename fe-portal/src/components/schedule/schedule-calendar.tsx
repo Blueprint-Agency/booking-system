@@ -96,6 +96,7 @@ export const ScheduleCalendar = memo(function ScheduleCalendar({
   onOpenDay: (day: string) => void;
 }) {
   const now = useNow();
+  const timezone = useStudioZone();
   const grid = useRef<HTMLDivElement>(null);
   const first = view === "day" ? cursor : weekStart;
   const last = view === "day" ? cursor : addDays(weekStart, 6);
@@ -121,6 +122,8 @@ export const ScheduleCalendar = memo(function ScheduleCalendar({
           <LaterToday now={now} entries={entries} scrollBox={scrollBox} grid={grid} />
         </div>
       )}
+      {/* A session past midnight runs on below the hours: on a phone, where the legend follows them, it has the room. */}
+      {view !== "month" && <div aria-hidden className="md:hidden" style={{ height: pastMidnight(timezone, entries) }} />}
       {view === "month" && (
         <MonthView
           monthStart={startOfMonth(cursor)}
@@ -380,7 +383,7 @@ function WeekView({
   const todayKey = useToday();
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   return (
-    <div className="flex min-w-[760px]">
+    <div data-week className="flex min-w-[760px]">
       <TimeGutter />
       <div className="grid min-w-0 flex-1 grid-cols-7 border-l border-border">
         {days.map((day) => {
@@ -566,7 +569,7 @@ function TimeGutter({ headerClass }: { headerClass?: string }) {
   const hours = Array.from({ length: HOUR_END - HOUR_START + 1 }, (_, i) => HOUR_START + i);
   return (
     <div data-hours className="sticky left-0 z-30 w-14 shrink-0 border-r border-border bg-paper sm:w-16">
-      <div className={cn("sticky top-0 z-10 h-11 border-b border-border bg-paper", headerClass)} />
+      <div data-grid-head className={cn("sticky top-0 z-10 h-11 border-b border-border bg-paper", headerClass)} />
       <div className="relative" style={{ height: TOTAL_HEIGHT }}>
         {hours.map((h, idx) => (
           <div
@@ -655,6 +658,7 @@ function DayHeader({ day, compact, className }: { day: string; compact?: boolean
   const today = day === useToday();
   return (
     <div
+      data-grid-head
       className={cn(
         "sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-border px-2 sm:px-3",
         // Mixed rather than see-through: the grid scrolls under it.
@@ -822,6 +826,14 @@ function layoutEvents(timezone: string, entries: Entry[]): PositionedEvent[] {
   }
   flush();
   return out;
+}
+
+/** How far the latest session runs below the last hour. */
+function pastMidnight(timezone: string, entries: Entry[]): number {
+  return entries.reduce((most, entry) => {
+    const { top, height } = computeYBounds(timezone, entry);
+    return Math.max(most, top + height - TOTAL_HEIGHT);
+  }, 0);
 }
 
 function computeYBounds(timezone: string, entry: Entry): { top: number; height: number } {

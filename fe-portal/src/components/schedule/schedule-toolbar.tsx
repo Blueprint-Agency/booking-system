@@ -127,7 +127,8 @@ export function AddKindButtons<K extends string>({
 /** The arrows, with Today between them but on a phone, where it stands after the date. */
 function PrevTodayNext({ onStep }: { onStep: (dir: -1 | 0 | 1) => void }) {
   return (
-    <div className="flex items-center gap-1 max-sm:gap-0">
+    // A thumb high on a phone, for the row that may wrap under it.
+    <div className="flex items-center gap-1 max-sm:min-h-11 max-sm:gap-0">
       <Button variant="ghost" size="icon" aria-label="Previous" onClick={() => onStep(-1)}>
         <ChevronLeft className="h-4 w-4" />
       </Button>
@@ -271,7 +272,7 @@ export function ScheduleToolbar({
           <span className="max-sm:hidden">{heading}</span>
         </div>
 
-        <div className="flex items-center gap-2 max-sm:ml-auto max-sm:min-h-11 max-sm:flex-wrap max-sm:justify-end">
+        <div className="flex items-center gap-2 max-sm:ml-auto max-sm:min-h-11 max-sm:flex-wrap max-sm:justify-end max-sm:py-0.5">
           <Button variant="secondary" size="sm" className="max-sm:px-2 sm:hidden" onClick={() => onStep(0)}>
             Today
           </Button>

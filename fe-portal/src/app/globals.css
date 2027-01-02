@@ -153,6 +153,16 @@
     border-radius: 4px;
   }
 
+  /* A link or a button in a small line, as a receipt's number is, is still pressed:
+     on a phone it is the body's size. In this layer, so that one with a size of
+     its own keeps it. */
+  @media (max-width: 767px) {
+    .text-xs :is(a, button) {
+      font-size: var(--text-sm);
+      line-height: var(--text-sm--line-height);
+    }
+  }
+
   /* iOS Safari zooms the whole page when a focused field is under 16px. Floor
      the sizes at that on form controls, so focusing a field never zooms. Done
      through the size tokens rather than `font-size` because a `text-sm` utility
@@ -411,6 +421,24 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
+  }
+}
+
+/* Held sideways the page is what scrolls, so the week's names stick under the top
+   bar. Nothing round them may be a scroll box of its own, and the seven days share
+   the width there is. */
+@media (min-width: 568px) and (max-height: 31.2em) and (pointer: coarse) {
+  main:has([data-fills-screen]),
+  [data-fills-screen] :has(> * > [data-week]) {
+    overflow: visible;
+  }
+
+  [data-week] {
+    min-width: 0;
+  }
+
+  [data-week] [data-grid-head] {
+    top: calc(var(--spacing) * 14);
   }
 }
 

@@ -280,7 +280,7 @@ test('ADM-25 on a phone the schedule has one row of controls, adding is one tap,
   await expect(filters).toHaveAccessibleName('Filters')
 })
 
-test('ADM-37 on a phone the day’s hours start in the top third of the screen, only they scroll, and placing a session moves and hides nothing', async ({
+test('ADM-40 on a phone the day’s hours start in the top third of the screen, only they scroll, and placing a session moves and hides nothing', async ({
   page,
   request,
 }) => {
@@ -331,6 +331,15 @@ test('ADM-37 on a phone the day’s hours start in the top third of the screen, 
   await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }))
   const last = (await grid.boundingBox())!
   expect(last.y + last.height).toBeLessThanOrEqual((await bar.boundingBox())!.y + 1)
+
+  // The week's names stay under the top bar while its hours go by.
+  await page.getByRole('button', { name: 'Week', exact: true }).tap()
+  const monday = page.locator('[data-day] [data-grid-head]').first()
+  await expect(monday).toBeVisible()
+  await page.evaluate(() => window.scrollTo({ top: 700, behavior: 'instant' }))
+  const top = (await page.getByRole('banner').boundingBox())!
+  await expect.poll(async () => (await monday.boundingBox())!.y).toBeCloseTo(top.y + top.height, 0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
 })
 
 test('ADM-25 on a phone an Instructor changes whose schedule it is from Filters', async ({ page, request }) => {
