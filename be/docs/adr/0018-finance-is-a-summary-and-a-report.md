@@ -29,6 +29,9 @@ named half the columns. The period, the Entity, Export and Add pay entry stood i
   was on screen. Sorting in the browser would have meant a second comparison to keep the same.
 - **Staff** is the one column for who did it (called Conducted by until January 2027): a sale's customer or staff member, and on pay the
   instructor. The code, the API and the database go on saying `processed_by`.
+- **No filter offers what was filed nowhere.** Rows with no Entity or no Location count under all of
+  them and say so on the row and in the export, and are no choice of their own (January 2027). The API
+  still takes both.
 - **What is about people leaves Finance.** Members and class attendance were the overview's, and
   nothing else read them.
 

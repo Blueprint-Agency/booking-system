@@ -120,9 +120,6 @@ export interface PaymentShare {
   amount_sgd: number;
 }
 
-/** The Location filter value for rows that record no Location at all. */
-export const UNATTRIBUTED = "unattributed";
-
 /** What a row filed under no Entity says: workshops, merch, extra pay, and sales whose package names none. */
 export const NO_ENTITY_LABEL = "No entity";
 
@@ -278,7 +275,7 @@ export interface FinanceFilters {
   category?: SaleCategory;
   /** Free text over the member's or the instructor's name, and what the row was for. */
   q?: string;
-  /** A Location id, or UNATTRIBUTED. Empty means every Location. */
+  /** A Location id. Empty means every Location. */
   location?: string;
   /** An Entity id. Empty means every Entity. Narrows the overview too. */
   entity?: string;

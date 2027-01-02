@@ -46,13 +46,13 @@ import {
   financeErrorMessage,
   financeNeedsReload,
   NO_ENTITY_LABEL,
-  UNATTRIBUTED,
   type FinanceResponse,
   type FinanceRow,
   type LedgerSort,
   type LedgerSortKey,
 } from "@/lib/finance";
 import {
+  locationOptions,
   narrowedBy,
   NEEDS_AMOUNT,
   NO_FILTER,
@@ -333,12 +333,7 @@ export function Report({
           label="Location"
           value={filter.location}
           onChange={(location) => narrow({ location })}
-          options={[
-            { value: "", label: "Any location" },
-            ...(locations.status === "loaded" ? locations.data.map((l) => ({ value: l.id, label: l.name })) : []),
-            // Not a null hole: most purchases record no Location at all.
-            { value: UNATTRIBUTED, label: "No location" },
-          ]}
+          options={locationOptions(locations.status === "loaded" ? locations.data : [])}
         />
       </FilterBar>
       {processors.status === "failed" && (

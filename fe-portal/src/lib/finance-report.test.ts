@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseFinancePeriod, parseFinanceTab } from "./finance";
-import { financeSearch, NEEDS_AMOUNT, NO_FILTER, PAID_OPTIONS, parseReportFilter, SHOW_OPTIONS, staffOptions, toLedger, TYPE_OPTIONS, unsetCount } from "./finance-report";
+import { financeSearch, locationOptions, NEEDS_AMOUNT, NO_FILTER, PAID_OPTIONS, parseReportFilter, SHOW_OPTIONS, staffOptions, toLedger, TYPE_OPTIONS, unsetCount } from "./finance-report";
 
 const MONTH = { from: "2026-12-01", to: "2026-12-31" };
 const ANYA = "0a08f14d-d856-488a-9fed-cc4358b70401";
@@ -11,7 +11,7 @@ test("FIN-92 an address is read back as it was written: the tab, the period and 
     NO_FILTER,
     { ...NO_FILTER, show: "pay", by: ANYA },
     { ...NO_FILTER, show: NEEDS_AMOUNT },
-    { ...NO_FILTER, show: "customers", type: "category:classes", paid: "not_stripe:cash", by: "not_set", location: "unattributed" },
+    { ...NO_FILTER, show: "customers", type: "category:classes", paid: "not_stripe:cash", by: "not_set", location: ANYA },
   ];
   for (const filter of filters) {
     for (const range of [MONTH, null]) {
@@ -31,6 +31,16 @@ test("FIN-92 the bell's link opens what needs an amount, and the older tabs what
   assert.equal(parseReportFilter("?tab=pay").show, "pay");
   assert.deepEqual(parseReportFilter("?tab=transactions"), NO_FILTER);
   assert.deepEqual(parseReportFilter("?tab=report&show=profit&type=type:soap&paid=shells&by=anyone&location=here"), NO_FILTER);
+});
+
+test("FIN-160 the Location filter offers any and each location, and an address asking for rows with none opens on any", () => {
+  assert.deepEqual(locationOptions([{ id: "l-1", name: "Harbour" }, { id: "l-2", name: "Parkside" }]), [
+    { value: "", label: "Any location" },
+    { value: "l-1", label: "Harbour" },
+    { value: "l-2", label: "Parkside" },
+  ]);
+  // What else the address asks for stands.
+  assert.deepEqual(parseReportFilter("?tab=report&show=sales&location=unattributed"), { ...NO_FILTER, show: "sales" });
 });
 
 test("FIN-151 not knowing how many sessions need an amount is never none", () => {

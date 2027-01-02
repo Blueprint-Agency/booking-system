@@ -72,8 +72,8 @@ Instructor Pay is optional when a session is scheduled and when anyone is added 
 17. As an admin, I want to delete a Manual Entry I added by mistake, so that a typo does not distort the month.
 18. As an admin, I want purchase and Refund rows to carry no edit controls at all, so that I cannot accidentally alter what the payment provider recorded.
 19. As a studio owner, I want to filter by Location, so that I can compare how the two studios are doing.
-20. As a studio owner, I want money the platform cannot place at a Location grouped as Unattributed, so that the gap is visible rather than silently missing from both studios.
-21. As a studio owner, I want to understand at a glance why a purchase is Unattributed, so that I do not read it as a bug.
+20. As a studio owner, I want money the platform cannot place at a Location to count and be listed under Any location and to say "No location" in its details and the export, so that the gap is visible rather than silently missing. It is no filter choice of its own (studio owner, January 2027).
+21. As a studio owner, I want a purchase with no Location to say so in words rather than leave it blank, so that I do not read it as a bug.
 22. As a studio owner, I want to find one person's rows — a member or an instructor — by typing their name, so that I can review what they cost or spent without hunting through pickers. *(One search box replaced the instructor and class-type pickers on screen; the route still accepts `instructor_id` and `class_type_id`, so a control is one component away if the search box proves too blunt. See `be/docs/adr/0003-finance-reads-as-a-general-ledger.md`.)*
 23. As a studio owner, I want to narrow to one kind of transaction, so that I can see what a class costs to run or what a category sold, without a picker per dimension.
 24. As a studio owner, I want a date range with presets and a custom option, so that "last month" is one click and an odd period is still possible.
@@ -151,7 +151,7 @@ Every Money Event is filed under an Entity (`be/CONTEXT.md` § Entity) or under 
 
 ### Location
 
-Joined for classes, PT sessions and workshops, all three of which carry a NOT NULL Location. (The off-site free-text venue is on *corporate sessions*, which have no pay column and never reach this surface.) Everything else — every non-Unlimited purchase, every Merch Order, every corporate sale, every Manual Entry — is **Unattributed**, which is a first-class filter value and not a null hole. A sale stays at the Location it was sold at: when staff move a member's Home Location, the move first writes down where the plan and its Add-Ons were sold (`sold_location_id` on each; null means it has not moved since). A Refund sits under the Location of the sale it reverses (`services/finance/location.ts`), so a Location's Net has its returns taken off; a Refund of an Unattributed sale is Unattributed. Filtering to a Location excludes Unattributed rows; filtering to Unattributed shows only them.
+Joined for classes, PT sessions and workshops, all three of which carry a NOT NULL Location. (The off-site free-text venue is on *corporate sessions*, which have no pay column and never reach this surface.) Everything else — every non-Unlimited purchase, every Merch Order, every corporate sale, every Manual Entry — is **Unattributed**, which its row says ("No location") rather than leaving a null hole. A sale stays at the Location it was sold at: when staff move a member's Home Location, the move first writes down where the plan and its Add-Ons were sold (`sold_location_id` on each; null means it has not moved since). A Refund sits under the Location of the sale it reverses (`services/finance/location.ts`), so a Location's Net has its returns taken off; a Refund of an Unattributed sale is Unattributed. Filtering to a Location excludes Unattributed rows, so the Locations need not add up to Any location. The portal's filter offers Any location and each one, and no choice of the Unattributed alone; an older address asking for it opens on Any location. The API still takes `unattributed`.
 
 ### Editing
 
@@ -205,7 +205,7 @@ A good test here asserts on figures a person would check on the screen, given a 
 - repeated addition of amounts like 0.10 and 0.20 totals exactly, because accumulation is in cents;
 - Gross, discounts, Refunds, Instructor Pay and Net satisfy the stated relationship for a mixed set;
 - rows come back newest first;
-- an Unattributed row is excluded when filtering to a Location and included when filtering to Unattributed.
+- an Unattributed row is excluded when filtering to a Location and included when the API is asked for Unattributed.
 
 Prior art is `services/payroll/totals.test.ts`, which is this exact style — construct rows, call the pure function, assert the totals — and `services/payroll/save-reasons.test.ts` for the save-failure vocabulary, which carries over unchanged.
 

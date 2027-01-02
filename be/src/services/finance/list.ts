@@ -61,6 +61,7 @@ import { feeOf, inOneShare, NO_FEE, NOT_RECORDED, shareOut, type Paid, type Stri
  * 'unattributed' narrows to the rows that record no Location at all — see
  * be/CONTEXT.md §Money for why that is a value and not a null hole.
  */
+// The portal stopped offering it in January 2027; a tab open from before still sends it.
 export const UNATTRIBUTED = 'unattributed'
 
 export interface FinanceFilter {

@@ -4,7 +4,7 @@
  * can open the rows it adds up and a reload keeps them.
  */
 import { CUSTOMER, NOT_SET, processorFilterOptions, type Processor } from "./processed-by";
-import type { SelectMenuOption } from "./select-menu";
+import { namedOptions, type SelectMenuOption } from "./select-menu";
 import {
   FINANCE_TYPE_LABEL,
   METHOD_CATEGORY_LABEL,
@@ -78,6 +78,12 @@ export function staffOptions(staff: readonly Processor[], chosen: string, nameOf
   return [...options, { value: chosen, label: staff.find((s) => s.id === chosen)?.name ?? nameOf(chosen) ?? "This person", group: "Staff" }];
 }
 
+/** The Location choices. Most purchases record no Location: those count under any, and there is no choice of them alone. */
+export const locationOptions = (locations: readonly { id: string; name: string }[]): SelectMenuOption[] => [
+  { value: "", label: "Any location" },
+  ...namedOptions(locations),
+];
+
 /** How many filters are on, what is searched for among them. */
 export const narrowedBy = (f: ReportFilter) => [f.show, f.type, f.paid, f.by, f.location, f.q.trim()].filter(Boolean).length;
 
@@ -116,7 +122,7 @@ const KEYS = Object.keys(PARAM) as (keyof typeof PARAM)[];
 const KNOWN: Partial<Record<keyof ReportFilter, readonly SelectMenuOption[]>> = { show: SHOW_OPTIONS, type: TYPE_OPTIONS, paid: PAID_OPTIONS };
 const ID = /^[0-9a-f-]{36}$/i;
 
-/** The filter an address opens Report on. An older one named a tab for its pay, and the bell's asks for what needs an amount. */
+/** The filter an address opens Report on. An older one named a tab for its pay, and the bell's asks for what needs an amount. What is no choice any more narrows nothing. */
 export function parseReportFilter(search: string): ReportFilter {
   const p = new URLSearchParams(search);
   const filter = { ...NO_FILTER };
@@ -124,7 +130,7 @@ export function parseReportFilter(search: string): ReportFilter {
     const value = p.get(PARAM[key]) ?? "";
     const known = KNOWN[key]
       ? KNOWN[key].some((o) => o.value === value)
-      : ID.test(value) || (key === "by" ? [CUSTOMER, NOT_SET].includes(value) : value === "unattributed");
+      : ID.test(value) || (key === "by" && [CUSTOMER, NOT_SET].includes(value));
     if (known) filter[key] = value;
   }
   if (p.get("needs_pay") === "1") filter.show = NEEDS_AMOUNT;

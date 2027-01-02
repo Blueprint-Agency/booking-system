@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
 import {
-  UNATTRIBUTED,
   createManualEntry,
   downloadFinanceCsv,
   entityFilterOptions,
@@ -83,12 +82,12 @@ test("unset filters are omitted, not sent blank", async () => {
   });
 });
 
-// Unattributed is a real filter value, not the absence of one — it must survive
-// the same "empty means all" trimming that drops a blank Location.
-test("the Unattributed bucket is sent as a value", async () => {
+test("a Location is sent, and a blank one is not", async () => {
   const seen: { query?: unknown } = {};
-  await fetchFinance(spyApi(seen), SG, { location: UNATTRIBUTED, range: null });
-  assert.strictEqual((seen.query as { location?: string }).location, UNATTRIBUTED);
+  await fetchFinance(spyApi(seen), SG, { location: "l-1", range: null });
+  assert.strictEqual((seen.query as { location?: string }).location, "l-1");
+  await fetchFinance(spyApi(seen), SG, { location: "", range: null });
+  assert.strictEqual((seen.query as { location?: string }).location, undefined);
 });
 
 test("FIN-149 an answer from a backend of before these figures is a failed read, never figures that are not there", async () => {

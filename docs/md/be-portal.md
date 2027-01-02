@@ -382,7 +382,7 @@ Discount is **derived** as List Price minus amount paid, never read from `promo_
 
 Dates are **accrual** — a purchase on its payment date, a Refund on its refund date, Instructor Pay on the session's date. There is no payout-run record and no cash-basis view.
 
-Location attributes cleanly on the cost side (every class, PT session and workshop has one) and almost never on the money-in side (`client_packages.location_id` is the Home Location of an Unlimited Plan and null for everything else). Those rows report as **Unattributed**, which is a filter value rather than a null hole. A Refund takes its sale's Location.
+Location attributes cleanly on the cost side (every class, PT session and workshop has one) and almost never on the money-in side (`client_packages.location_id` is the Home Location of an Unlimited Plan and null for everything else). Those rows report as **Unattributed**, which is a value the API filters by rather than a null hole (the portal does not offer it). A Refund takes its sale's Location.
 
 Only Instructor Pay and Manual Entries are writable. There is deliberately no endpoint that edits a purchase or a Refund.
 

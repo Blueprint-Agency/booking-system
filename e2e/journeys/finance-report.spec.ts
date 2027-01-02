@@ -154,6 +154,31 @@ test('FIN-159 an address that asks for the rows with no entity opens on all of t
   expect(asked.filter(Boolean)).toEqual([])
 })
 
+test('FIN-160 an older address asking for the rows with no location opens on any location, drops it, and does not offer it', async ({ page }) => {
+  await threeToSet(page)
+  const asked: (string | null)[] = []
+  page.on('request', r => {
+    const url = new URL(r.url())
+    if (url.pathname.endsWith('/portal/admin/finance')) asked.push(url.searchParams.get('location'))
+  })
+  await openReport(page, 'tab=report&location=unattributed')
+  await expect(box(page, 'Hatha')).toBeVisible()
+  const location = page.getByRole('combobox', { name: 'Location' })
+  await expect(location).toContainText('Any location')
+  await expect(page).not.toHaveURL(/location=/)
+  await location.click()
+  const choices = page.getByRole('listbox').getByRole('option')
+  await expect(choices.first()).toHaveText('Any location')
+  expect(await choices.count()).toBeGreaterThan(1)
+  await expect(choices.filter({ hasText: 'No location' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  expect(asked.length).toBeGreaterThan(0)
+  expect(asked.filter(Boolean)).toEqual([])
+  // The rows themselves still say it.
+  await page.getByRole('button', { name: /Hatha/ }).click()
+  await expect(page.getByRole('definition').filter({ hasText: 'No location' })).toBeVisible()
+})
+
 test('FIN-152 Back returns from a line of the summary, and a link followed on the page is followed', async ({ page }) => {
   await threeToSet(page)
   await page.goto(`${studio().urls.portal}/admin/finance?from=2026-12-01&to=2026-12-31`)

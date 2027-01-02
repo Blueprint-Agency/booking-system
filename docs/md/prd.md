@@ -505,7 +505,7 @@ Admin-side **inbox surfaces** (cancellation / private-session) are dashboard vie
 ### 8.2 Standard filter set
 
 - Date range (presets: 7d / 30d / 90d / current month / last month / custom).
-- Location (All / Harbour / Parkside / **Unattributed**). The Unattributed bucket is not an error state: only an Unlimited Plan records a Location at purchase, so most revenue genuinely has none. Naming it keeps the gap visible instead of dropping that money out of both studios' figures.
+- Location (Any / Harbour / Parkside). A row with none says **No location** and counts under Any. That is not an error state: only an Unlimited Plan records a Location at purchase, so most revenue genuinely has none. Naming it on the row keeps the gap visible instead of dropping that money out of both studios' figures.
 - Export to CSV — exactly the filtered rows, from the same read the screen used.
 
 ### 8.3 Visibility
