@@ -31,6 +31,7 @@ import { classes, ptSessions } from '../../db/schema/schedule'
 import { now as clockNow } from '../../lib/clock'
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../shared/errors'
 import { sendClassBookingEmail } from '../notifications/send-booking-email'
+import { sendStudioCancelledBookingEmail } from '../notifications/send-notices'
 import { lockPackages } from '../packages/ledger'
 import type { Tx } from '../schedule/roster'
 import { tenantTimezone } from '../tenants/tenants'
@@ -122,7 +123,7 @@ export async function changeBookingStatus(tenantId: string, input: ChangeStatusI
     if (!choice) throw refusal(booking, held.session, to)
     if (input.credit && input.credit !== choice.credit) {
       throw new ConflictError('status_effect_changed', {
-        message: 'What this does with the credit has just changed. Nothing was saved. Read it again, then choose.',
+        message: 'The credit changed while this was open. Please check again.',
       })
     }
     if (choice.takesPlace) await refuseWithoutPlace(tx, tenantId, held, booking, choice, { ...input, now })
@@ -136,12 +137,19 @@ export async function changeBookingStatus(tenantId: string, input: ChangeStatusI
         await returnLateCancelCredit(tx, tenantId, { id: bookingId, clientId, clientPackageId, creditsUsed }, staffId)
       } else if (to === 'late_cancel') {
         await recordAsLateCancel(tx, tenantId, held, choice, by)
+        // The email that told them it was cancelled said the credit came back.
+        // The one a staff late cancel sends says it did not; it also says the
+        // studio cancelled, so a member who cancelled themselves is not sent it.
+        if (!started && choice.credit === 'taken' && booking.cancellation?.actor !== 'member') {
+          afterCommit(() => sendStudioCancelledBookingEmail(tenantId, { bookingId, refundOutcome: 'forfeited' }))
+        }
       } else {
         const on = { ...held, classId: held.session.id, capacities: held.session.capacities!, started }
         await bringBack(tx, tenantId, on, choice, { ...by, overbook: input.overbook ?? false })
         // They were told it was cancelled: a booking's own confirmation tells them
-        // it stands. Nobody is written to about a class that has started.
-        if (!started) afterCommit(() => sendClassBookingEmail(tenantId, bookingId))
+        // it stands. Not one marked a No-show, who is not expected, and nobody is
+        // written to about a class that has started.
+        if (!started && to !== 'no_show') afterCommit(() => sendClassBookingEmail(tenantId, bookingId))
       }
     } else if (to === 'attended' || to === 'booked') {
       await markAttendance(tenantId, { bookingId, staffId, attended: to === 'attended', source, anyTime: true })
@@ -179,17 +187,15 @@ function refusal(b: RosterBooking, session: RosterSession, to: BookingStatus): C
     ? isLive(b.status)
       ? 'A private session is cancelled from its own page.'
       : "A cancelled private session can't be brought back from here."
-    : b.bookingSource !== 'classpass'
-      ? "This member's account was deleted, so their booking can't be brought back."
-      : to === 'late_cancel'
-        ? "A ClassPass booking spent no credit here, so it can't be a late cancel."
-        : "ClassPass cancelled this booking, so it can't be brought back here."
+    : to === 'late_cancel'
+      ? "A ClassPass booking spent no credit here, so it can't be a late cancel."
+      : "ClassPass cancelled this booking, so it can't be brought back here."
   return new ConflictError('status_change_not_allowed', { message })
 }
 
 /**
- * A booking brought back takes its place as Add member would: never beside
- * another of the member's on the class, over the class's places only by an Admin
+ * A booking brought back takes its place as Add member would: never for a
+ * blocked member while the class is still to come, never beside another of the member's on the class, over the class's places only by an Admin
  * who was told, and at an overlapping time only by staff who were told. Once the
  * class has started an overlap is history, and is not asked about.
  */
@@ -202,6 +208,9 @@ async function refuseWithoutPlace(
   { source, overbook, allowClash, now }: Pick<ChangeStatusInput, 'source' | 'overbook' | 'allowClash'> & { now: Date },
 ): Promise<void> {
   const { other } = choice
+  if (choice.blocked) {
+    throw new ConflictError('client_blocked', { message: 'This member is blocked. Unblock them first.' })
+  }
   if (other) {
     throw new ConflictError('already_booked', {
       message: `${booking.name} has another booking on this class, ${other.code}, marked ${STATUS_NAME[other.status]}. Change that one instead.`,

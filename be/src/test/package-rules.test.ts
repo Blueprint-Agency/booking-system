@@ -489,6 +489,29 @@ describe('package rules on a class and a series', { skip: integrationTestsEnable
     }
   })
 
+  test('PKR-27 a booking marked a No-show or Attended days before the class is cancelled by a rule change like one nobody marked, and previewed', async () => {
+    const classId = await addClass(one)
+    const marked: { bookingId: string; packageId: string }[] = []
+    for (const to of ['no_show', 'attended']) {
+      const who = await member(one)
+      const packageId = await holds(one, who, one.promo)
+      const bookingId = (await expectStatus(await book(who, classId), 201)).booking_id as string
+      await expectStatus(
+        await send('POST', one.admin.headers, `/api/v1/portal/admin/bookings/${bookingId}/status`, { from: 'booked', to }),
+        200,
+      )
+      marked.push({ bookingId, packageId })
+    }
+    const onlyMat = { package_rule: rule('only', [one.mat]) }
+    assert.deepEqual(await expectStatus(await editClass(one, classId, { ...onlyMat, preview: true }), 200), { would_cancel: 2 })
+    await expectStatus(await editClass(one, classId, onlyMat), 200)
+    for (const { bookingId, packageId } of marked) {
+      const row = await bookingRow(bookingId)
+      assert.deepEqual([row.state, row.checkInState, row.refundOutcome], ['cancelled', 'n_a', 'credit_returned'])
+      assert.equal((await pkg(packageId)).creditsOrSessionsRemaining, 5)
+    }
+  })
+
   test('CXL-63 a booking a rule change cancels is recorded as a system cancel, naming no staff member', async () => {
     const classId = await addClass(one)
     const fin = await member(one)

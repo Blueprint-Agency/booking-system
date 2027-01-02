@@ -29,7 +29,7 @@ const facts = (over: Partial<StatusFacts> = {}): StatusFacts => ({
   creditsBefore: 0,
   package: pkg(),
   cancelledOnClassPass: false,
-  memberDeleted: false,
+  memberBlocked: false,
   classFull: false,
   otherBooking: null,
   ...over,
@@ -76,8 +76,16 @@ test('CHK-82 a private session and a ClassPass booking offer only what they allo
   assert.deepEqual(offered({ ...classPass, status: 'cancelled', cancelledOnClassPass: true }), [])
   for (const status of ['booked', 'attended', 'no_show', 'cancelled'] as const) assert.deepEqual(offered({ status, sessionActive: false }), [])
   assert.deepEqual(offered({ status: 'late_cancel', sessionActive: false }), ['cancelled'])
-  assert.deepEqual(offered({ status: 'cancelled', memberDeleted: true }), [])
-  assert.deepEqual(offered({ status: 'late_cancel', memberDeleted: true }), ['cancelled'])
+})
+
+test('CXL-119 a blocked member’s booking is brought back only once the class has started; before that each choice is there and says it can’t be', () => {
+  for (const status of ['cancelled', 'late_cancel'] as const) {
+    const stopped = (now: Date) => options({ status, memberBlocked: true }, now).map(c => [c.to, c.blocked])
+    assert.deepEqual(stopped(at(-1)).filter(([, no]) => no).map(([to]) => to), LIVE)
+    assert.equal(stopped(at(-1)).length, 4, 'the other two are theirs to change')
+    assert.ok(stopped(at(0)).every(([, no]) => !no))
+  }
+  assert.ok(options({ memberBlocked: true }, at(-DAY)).every(c => !c.blocked), 'a booking that stands is any other')
 })
 
 test('CHK-83 without Manage rosters, attendance is offered, and neither a cancel nor bringing one back is', () => {
@@ -107,8 +115,15 @@ const TABLE: {
     stays: { credit: 'none' },
   },
   {
-    name: 'an ended package',
+    name: 'a package that covered the class and has ended since',
     facts: { package: pkg({ expiresAt: at(0) }) },
+    cancels: { credit: 'returned' },
+    comesBack: { credit: 'taken' },
+    stays: { credit: 'kept' },
+  },
+  {
+    name: 'a package that ended before the class',
+    facts: { package: pkg({ expiresAt: at(-1) }) },
     cancels: { credit: 'returned' },
     comesBack: { credit: 'none', why: 'package_ended' },
     stays: { credit: 'kept' },
@@ -213,6 +228,32 @@ test('CXL-105 what a booking brought back spends: a class of two credits all or 
   // Staff had set the package back to not started.
   assert.deepEqual(back({ package: pkg({ expiresAt: null }) }), ['taken', 1, null, true])
   assert.deepEqual(back({ creditsUsed: 0, package: pkg({ expiresAt: null, remaining: null }) }), ['none', 0, null, true])
+  // Ended since the class it covered: the credit this booking gave back is still there, but for what stops any package.
+  const ended = { expiresAt: at(DAY) }
+  const later = (over: Partial<StatusFacts>) => {
+    const c = options({ status: 'cancelled', creditReturned: true, ...over }, at(2 * DAY)).find(o => o.to === 'attended')!
+    return [c.credit, c.noCredit]
+  }
+  assert.deepEqual(later({ package: pkg(ended) }), ['taken', null])
+  assert.deepEqual(later({ package: pkg({ ...ended, remaining: 0 }) }), ['none', 'package_empty'])
+  assert.deepEqual(later({ package: pkg({ ...ended, onHold: true }) }), ['none', 'package_on_hold'])
+  assert.deepEqual(later({ package: pkg({ ...ended, voided: true }) }), ['none', 'package_refunded'])
+})
+
+test('CXL-120 a booking with nothing paying for it says so: an Unlimited Plan ended, refunded or on hold, and a Late cancel that was let off its credit', () => {
+  const back = (over: Partial<StatusFacts>) => {
+    const c = options({ status: 'cancelled', creditsUsed: 0, ...over }, at(2 * DAY)).find(o => o.to === 'attended')!
+    return [c.credit, c.noCredit]
+  }
+  for (const status of ['cancelled', 'late_cancel'] as const) {
+    assert.deepEqual(back({ status, package: pkg({ remaining: null }) }), ['none', null])
+    assert.deepEqual(back({ status, package: pkg({ remaining: null, expiresAt: at(-DAY) }) }), ['none', 'package_ended'])
+    assert.deepEqual(back({ status, package: pkg({ remaining: null, expiresAt: at(DAY) }) }), ['none', 'package_ended'])
+    assert.deepEqual(back({ status, package: pkg({ remaining: null, voided: true }) }), ['none', 'package_refunded'])
+    assert.deepEqual(back({ status, package: pkg({ remaining: null, onHold: true }) }), ['none', 'package_on_hold'])
+    assert.deepEqual(back({ status, creditsBefore: 1, package: pkg({ remaining: 0 }) }), ['none', 'package_empty'])
+    assert.deepEqual(back({ status, creditsBefore: 1 }), ['taken', null], 'and is charged once the package can pay')
+  }
 })
 
 test('CXL-106 a place is taken only on the way back, and says when the class is full or the member is on it already', () => {

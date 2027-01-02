@@ -46,6 +46,8 @@ export interface StatusChoice {
   full?: boolean;
   /** ... and the member is on the class already, by this booking. */
   other_booking?: { booking_id: string; code: string; status: BookingStatus } | null;
+  /** ... and the member is blocked, so not before they are unblocked. */
+  member_blocked?: boolean;
   /** Attended before attendance opens, or a No-show before the class starts. */
   early?: boolean;
 }
@@ -134,8 +136,8 @@ const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** What a booking may be changed to, from either backend. */
 export const choicesOf = (row: Pick<AttendanceRow, "options" | "choices">): StatusChoice[] => row.options ?? row.choices;
 
-/** Why no credit moves, after "No credit taken: " or the like. */
-function noCreditReason(reason: NoCreditReason, pkg: string, unit: Unit): string {
+/** Why no credit moves: "{the package} has ended". */
+function noCreditReason(reason: NoCreditReason, pkg: string): string {
   switch (reason) {
     case "no_package":
       return "no package is recorded";
@@ -144,9 +146,9 @@ function noCreditReason(reason: NoCreditReason, pkg: string, unit: Unit): string
     case "package_ended":
       return `${pkg} has ended`;
     case "package_empty":
-      return `${pkg} doesn't have enough ${unit}s left`;
+      return `${pkg} has too few left`;
     case "package_on_hold":
-      return `${pkg} is being refunded, or its payment is disputed`;
+      return `${pkg} is on hold`;
   }
 }
 
@@ -154,8 +156,9 @@ function noCreditReason(reason: NoCreditReason, pkg: string, unit: Unit): string
 export function choiceDetail(c: StatusChoice, unit: Unit): string | undefined {
   // Coming is what the credit was spent on, and an undo moves nothing: nothing is said.
   if (!c.takes_place && (c.to === "attended" || c.to === "booked")) return undefined;
+  if (c.member_blocked) return "Member is blocked";
   if (c.other_booking) return "Already on this class";
-  if (c.no_credit) return `No ${unit} ${c.to === "cancelled" ? "returned" : "taken"}: ${noCreditReason(c.no_credit, "the package", unit)}`;
+  if (c.no_credit) return `No ${unit} ${c.to === "cancelled" ? "returned" : "taken"}: ${noCreditReason(c.no_credit, "the package")}`;
   if (c.credit === "none") return `No ${unit} spent`;
   const credit = c.credits === 1 ? upper(unit) : `${c.credits} ${counted(c.credits, unit)}`;
   if (c.credit === "kept") return `${credit} used`;
@@ -208,29 +211,34 @@ export interface ConfirmCopy {
   confirm: string | null;
 }
 
-/** What a change does, said before it is saved. */
+/**
+ * What a change does, said before it is saved. `started`: the class or session
+ * has started, so a place on it is nobody's to give up or take.
+ */
 export function confirmCopy(
   row: Pick<AttendanceRow, "name" | "status" | "package"> & { cancellation?: Pick<StaffCancellation, "cancelled_by"> | null },
   c: StatusChoice,
   unit: Unit,
-  role: StaffRole = "admin",
+  { role = "admin", started = false }: { role?: StaffRole; started?: boolean } = {},
 ): ConfirmCopy {
   const credits = counted(c.credits, unit);
   const pkg = row.package?.name ?? "their package";
   const session = unit === "credit" ? "class" : "session";
-  const notYet = c.early ? `This ${session} hasn't started yet. ` : "";
+  const notYet = c.early ? `This ${session} hasn't started yet.` : "";
+  const say = (...sentences: string[]) => sentences.filter(Boolean).join(" ");
   // Who cancelled it, on a change that undoes that.
   const by = row.cancellation?.cancelled_by;
-  const cancelledBy = by === "member" ? "They cancelled it themselves. " : by === "automatic" ? "It was cancelled automatically. " : "";
-  const again =
-    (c.credit === "taken"
-      ? `${c.credits} ${credits} ${c.credits === 1 ? "is" : "are"} taken from ${pkg} again.`
-      : c.no_credit
-        ? `No ${unit} will be taken: ${noCreditReason(c.no_credit, pkg, unit)}.`
-        : c.credit === "kept"
-          ? `The ${credits} from ${pkg} ${c.credits === 1 ? "stays" : "stay"} used.`
-          : `No ${unit} was spent, so none is taken.`) + (c.starts_package ? ` This starts ${pkg}, which hasn't started yet.` : "");
+  const cancelledBy = by === "member" ? "They cancelled it themselves." : by === "automatic" ? "It was cancelled automatically." : "";
+  const staysUsed = `The ${credits} ${c.credits === 1 ? "stays" : "stay"} used.`;
+  const without = (what: string) => `No ${unit} ${what}.${c.no_credit ? ` ${upper(noCreditReason(c.no_credit, pkg))}.` : ""}`;
+  const again = say(
+    c.credit === "taken" ? `Takes ${c.credits} ${credits} from ${pkg}.` : c.credit === "kept" ? staysUsed : without("is taken"),
+    c.starts_package ? `This starts ${pkg}.` : "",
+  );
   if (c.takes_place) {
+    if (c.member_blocked) {
+      return { title: `${row.name} is blocked`, body: "This member is blocked. Unblock them first.", keep: "Close", confirm: null };
+    }
     if (c.other_booking) {
       return {
         title: `${row.name} is already on this class`,
@@ -252,40 +260,34 @@ export function confirmCopy(
       attended: [`Mark ${row.name} as attended?`, "Mark as attended"],
       no_show: [`Mark ${row.name} as a no-show?`, "Mark as no-show"],
     }[c.to as "booked" | "attended" | "no_show"];
-    const place = c.full
-      ? "The class is full, so this goes over its places. Nobody on the waitlist is moved. "
-      : "They take a place on the class again. ";
-    return { title, body: `${cancelledBy}${notYet}${place}${again}`, keep: "Not now", confirm };
+    const full = c.full ? "The class is full. This adds one more person." : "";
+    const place = started || c.full ? "" : "They get a place again.";
+    return { title, body: say(cancelledBy, notYet, full, again, place), keep: "Not now", confirm };
   }
   if (row.status === "cancelled") {
     return {
       title: `Mark ${row.name} as a late cancel?`,
-      body: `${cancelledBy}${again}${c.credit === "taken" ? ` ${c.credits === 1 ? "It stays" : "They stay"} used.` : ""} No place is taken.`,
+      body: say(cancelledBy, again),
       keep: "Not now",
       confirm: "Mark as late cancel",
     };
   }
   if (c.to === "attended") {
-    return { title: `Mark ${row.name} as attended?`, body: `${notYet}You can change it back.`, keep: "Not now", confirm: "Mark as attended" };
+    return { title: `Mark ${row.name} as attended?`, body: say(notYet, "You can change it back."), keep: "Not now", confirm: "Mark as attended" };
   }
   const undone =
-    row.status === "attended"
-      ? "Their attended mark is taken back. "
-      : row.status === "no_show"
-        ? "The no-show is taken back. "
-        : "";
+    row.status === "attended" ? "Their attended mark is taken back." : row.status === "no_show" ? "The no-show is taken back." : "";
+  const freed = started ? "" : "Their place is freed.";
   const back =
     c.credit === "returned"
       ? `${c.credits} ${credits} ${c.credits === 1 ? "goes" : "go"} back to ${pkg}${c.package_ended ? ", which has ended, so it can't be used unless you extend it" : ""}.`
       : c.no_credit
-        ? `No ${unit} goes back: ${noCreditReason(c.no_credit, pkg, unit)}.`
+        ? without("goes back")
         : `No ${unit} was spent, so there is nothing to return.`;
   if (c.to === "no_show") {
     return {
       title: `Mark ${row.name} as a no-show?`,
-      body: `${notYet || "They booked and didn't come. "}${row.status === "attended" ? undone : ""}${
-        c.credit === "none" ? `No ${unit} was spent.` : `The ${credits} ${c.credits === 1 ? "stays" : "stay"} used.`
-      } It doesn't count toward their cancellation limit, and you can undo it.`,
+      body: say(notYet, c.credit === "none" ? `No ${unit} was spent.` : staysUsed, "You can change it back."),
       keep: "Not now",
       confirm: "Mark as no-show",
     };
@@ -293,9 +295,7 @@ export function confirmCopy(
   if (c.to === "late_cancel") {
     return {
       title: `Mark ${row.name} as a late cancel?`,
-      body: `${undone}Their place is freed. ${
-        c.credit === "none" ? `No ${unit} was spent.` : `The ${credits} from ${pkg} ${c.credits === 1 ? "stays" : "stay"} used.`
-      }`,
+      body: say(undone, freed, c.credit === "none" ? `No ${unit} was spent.` : staysUsed),
       keep: "Not now",
       confirm: "Mark as late cancel",
     };
@@ -303,17 +303,29 @@ export function confirmCopy(
   if (row.status === "late_cancel") {
     return {
       title: c.credit === "returned" ? `Return ${row.name}'s ${credits}?` : `Change ${row.name} to Cancelled?`,
-      body: `${back} The booking becomes Cancelled instead of Late cancel. Their place isn't taken again.`,
+      body: back,
       keep: "Not now",
       confirm: c.credit === "returned" ? `Return ${credits}` : "Change to Cancelled",
     };
   }
   return {
     title: `Cancel ${row.name}'s booking?`,
-    body: `${undone}Their place is freed. ${back}`,
+    body: say(undone, freed, back),
     keep: "Keep booking",
     confirm: "Cancel booking",
   };
+}
+
+export const hasStarted = (startsAt: string, now: number = Date.now()): boolean => Date.parse(startsAt) <= now;
+
+/**
+ * Whether the question's button is the red one. A No-show is, but for putting
+ * right what was recorded of a class that has started. So are the two cancels,
+ * and not returning a credit, nor putting somebody on the class.
+ */
+export function confirmInRed(from: BookingStatus, to: BookingStatus, started: boolean): boolean {
+  if (to === "no_show") return !started || from === "booked";
+  return to === "late_cancel" || (to === "cancelled" && from !== "late_cancel");
 }
 
 /* ── Method and Updated by ─────────────────────────────────────────── */

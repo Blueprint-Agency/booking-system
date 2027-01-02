@@ -9,6 +9,7 @@ import { Button, Dialog, DialogFooter, SelectMenu } from "@/components/ui";
 import {
   choicesOf,
   confirmCopy,
+  confirmInRed,
   STATUS_LABEL,
   STATUS_TONE,
   statusMenuOptions,
@@ -74,6 +75,8 @@ export function StatusMenu({
 export interface PendingChange {
   row: AttendanceRow;
   choice: StatusChoice;
+  /** The class or session had started when it was chosen. */
+  started: boolean;
 }
 
 /** "Mark {name} as a no-show?", and what happens to the credit and the place. */
@@ -99,8 +102,8 @@ export function StatusDialog({
   onClose: () => void;
 }) {
   if (!pending) return null;
-  const { row, choice } = pending;
-  const copy = confirmCopy(row, choice, unit, role);
+  const { row, choice, started } = pending;
+  const copy = confirmCopy(row, choice, unit, { role, started });
   const other = choice.other_booking;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={copy.title} busy={busy}>
@@ -114,7 +117,7 @@ export function StatusDialog({
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
           {copy.keep}
         </Button>
-        {other && (
+        {other && !choice.member_blocked && (
           <Button type="button" variant="primary" onClick={() => onShow(other.code)}>
             Show that booking
           </Button>
@@ -122,8 +125,7 @@ export function StatusDialog({
         {copy.confirm && (
           <Button
             type="button"
-            // Returning a credit takes nothing away, nor does putting somebody on the class.
-            variant={row.status === "late_cancel" || choice.to === "booked" || choice.to === "attended" ? "primary" : "danger"}
+            variant={confirmInRed(row.status, choice.to, started) ? "danger" : "primary"}
             onClick={onConfirm}
             disabled={busy}
             data-testid="status-confirm"

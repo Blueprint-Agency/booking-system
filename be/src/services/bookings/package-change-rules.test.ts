@@ -179,6 +179,12 @@ describe('package change rules', () => {
     assert.match(short.refusal.message, /1 credit left, and this class needs 2/)
   })
 
+  test('PKG-141 a booking brought back with no credit taken costs what the class costs, and nothing goes back for it', () => {
+    const unpaid = planned(bundle({ creditsOrSessionsRemaining: 0 }), bundle(), { creditsUsed: 0 }, { creditCost: 2 })
+    assert.deepEqual([unpaid.from.creditsReturned, unpaid.to.creditsCharged, unpaid.to.remainingAfter], [0, 2, 3])
+    assert.equal(planned(bundle(), bundle(), { creditsUsed: 0 }, { creditCost: 0 }).to.creditsCharged, 0, 'a free class stays free')
+  })
+
   test('PKG-116 a credit going back to an expired package warns that it can’t be used, and a plan that spent nothing does not', () => {
     const ended = bundle({ name: 'Old pack', expiresAt: new Date('2026-12-30T17:00:00Z'), active: false })
     const { warnings } = planned(ended, plan())

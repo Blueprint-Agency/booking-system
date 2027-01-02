@@ -220,7 +220,7 @@ test('CXL-107 Attended, Cancelled and Attended again: the question says what bec
   await expect(page.getByRole('option', { selected: true })).toHaveText('Cancelled')
   await page.getByRole('option', { name: /^Attended/ }).click()
   const back = page.getByRole('dialog', { name: 'Mark Hugo Ferreira as attended?' })
-  await expect(back).toContainText(`1 credit is taken from ${catalogue.packageName} again`)
+  await expect(back).toContainText(`Takes 1 credit from ${catalogue.packageName}.`)
   await back.getByRole('button', { name: 'Not now' }).click()
   await expect(left).toHaveText(String(before + 1))
   await choose(hugo, 'Attended')

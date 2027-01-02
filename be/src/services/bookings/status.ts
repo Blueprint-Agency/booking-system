@@ -54,7 +54,7 @@ export const bookingStatusSql = (b: string, x: string) => {
 }
 
 /**
- * What a Cancelled booking that now spends nothing was last charged by the
+ * What a cancelled booking that now spends nothing was last charged by the
  * package it names, from the credit ledger; 0 on any other. A booking brought
  * back with no credit to take (its package was empty, say) spends nothing from
  * then on, so cancelling it again returns nothing. Its price is still owed the
@@ -124,8 +124,8 @@ export interface StatusFacts {
   } | null
   /** `cancelledOnClassPassSql`. */
   cancelledOnClassPass: boolean
-  /** The member's account was deleted. */
-  memberDeleted: boolean
+  /** The studio has blocked the member (`services/clients/blocked.ts`). */
+  memberBlocked: boolean
   /** The class has no free place, Online or Buffer. */
   classFull: boolean
   /** On a cancelled booking: the one the member has on the class now. */
@@ -163,6 +163,8 @@ export interface StatusChoice {
   full: boolean
   /** ... and the member already has this one, so a second is never made. */
   other: OtherBooking | null
+  /** ... and the member is blocked, before the class starts: they are unblocked first. */
+  blocked: boolean
   /** The credit goes back to a package already over, where it can't be used. */
   packageEnded: boolean
   /** Attended before attendance opens, or a No-show before the class starts. */
@@ -202,22 +204,28 @@ function givesBack(b: StatusFacts, now: Date): Spend {
 }
 
 /**
- * What a Cancelled booking spends once more: the credit its cancel returned, off
- * the same package, when that package can pay now. One that can't takes nothing
- * and says why. A credit that never went back is not taken twice.
+ * What a cancelled booking that spends nothing now spends once more: the credit
+ * its cancel returned, off the same package, when that package can pay. One that
+ * can't takes nothing and says why. A credit that never went back is not taken
+ * twice.
+ *
+ * A package that has ended since still pays when it covered the class: it is the
+ * credit this booking gave back. An Unlimited Plan spends none, but one that is
+ * over pays for nothing, and staff are told.
  */
 function takesAgain(b: StatusFacts, now: Date): Spend {
   const pkg = b.package
   const startsPackage = pkg !== null && pkg.expiresAt === null
   const due = b.creditsUsed || b.creditsBefore
-  if (due === 0 || (pkg && pkg.remaining === null)) {
-    return { ...nothingMoves(), startsPackage: startsPackage && !pkg.voided && pkg.remaining === null }
-  }
+  const unlimited = pkg !== null && pkg.remaining === null
+  if (due === 0 && !unlimited) return nothingMoves()
   if (!pkg) return nothingMoves('no_package')
   if (pkg.voided) return nothingMoves('package_refunded')
-  if (b.creditsUsed > 0 && !b.creditReturned) return keeps(b)
-  if (packageEndedBy(pkg.expiresAt, now)) return nothingMoves('package_ended')
+  if (!unlimited && b.creditsUsed > 0 && !b.creditReturned) return keeps(b)
+  const coveredClass = !unlimited && pkg.expiresAt !== null && pkg.expiresAt >= b.startsAt
+  if (packageEndedBy(pkg.expiresAt, now) && !coveredClass) return nothingMoves('package_ended')
   if (pkg.onHold) return nothingMoves('package_on_hold')
+  if (unlimited) return { ...nothingMoves(), startsPackage }
   if ((pkg.remaining ?? 0) < due) return nothingMoves('package_empty')
   return { ...nothingMoves(), credit: 'taken', credits: due, startsPackage }
 }
@@ -238,8 +246,10 @@ function takesAgain(b: StatusFacts, now: Date): Spend {
  * What is never offered: anything but attendance without Manage rosters
  * (`mayCancel`, which an Admin always has); a cancel of a private session, done
  * on its own page; a Late cancel on a ClassPass booking, which spent no credit
- * here; bringing back one ClassPass itself cancelled, or a deleted member's; and
- * any change on a cancelled class, but for returning a Late cancel's credit.
+ * here; bringing back one ClassPass itself cancelled; and any change on a
+ * cancelled class, but for returning a Late cancel's credit. Bringing back a
+ * blocked member's booking is offered with its reason, and refused, until the
+ * class starts: from then on it is a record being put right.
  */
 export function statusOptions(b: StatusFacts, opts: { now: Date; mayCancel: boolean }): StatusChoice[] {
   const { now } = opts
@@ -253,6 +263,7 @@ export function statusOptions(b: StatusFacts, opts: { now: Date; mayCancel: bool
     takesPlace: false,
     full: false,
     other: null,
+    blocked: false,
     early: isEarly(to),
     confirm: false,
     ...over,
@@ -262,9 +273,11 @@ export function statusOptions(b: StatusFacts, opts: { now: Date; mayCancel: bool
     if (!mayCancel) return []
     const late = b.status === 'late_cancel'
     const choices: StatusChoice[] = []
-    if (b.sessionActive && !b.cancelledOnClassPass && !b.memberDeleted) {
-      const spend = late ? keeps(b) : takesAgain(b, now)
-      const place = { takesPlace: true, full: b.classFull, other: b.otherBooking, confirm: true }
+    if (b.sessionActive && !b.cancelledOnClassPass) {
+      // A Late cancel that kept its credit has paid; one let off its credit has not.
+      const spend = late && b.creditsUsed > 0 ? keeps(b) : takesAgain(b, now)
+      const blocked = b.memberBlocked && now < b.startsAt
+      const place = { takesPlace: true, full: b.classFull, other: b.otherBooking, blocked, confirm: true }
       for (const to of LIVE) choices.push(choice(to, { ...spend, ...place }))
       if (!late && b.source !== 'classpass') choices.push(choice('late_cancel', { ...spend, confirm: true }))
     }

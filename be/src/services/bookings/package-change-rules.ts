@@ -149,10 +149,11 @@ const chargedOn = (bk: ChangeableBooking, paying: HeldPackage): number =>
  * What the class costs the package it moves to. What the booking was charged,
  * where credits paid: editing a class's credit cost never reaches a booking
  * already made, and nor does moving one. A class an Unlimited Plan paid for was
- * never charged, so it costs what the class costs now.
+ * never charged, and nor was a booking brought back when its package couldn't
+ * pay (`./bring-back.ts`), so each costs what the class costs now.
  */
 const costOf = (bk: ChangeableBooking, cls: BookedClass, paying: HeldPackage): number =>
-  paying.kind === 'unlimited' ? cls.creditCost : chargedOn(bk, paying)
+  chargedOn(bk, paying) || cls.creditCost
 
 /** One of the member's other packages, read against the class. */
 export interface PackageOption {

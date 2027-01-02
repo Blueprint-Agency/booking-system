@@ -62,5 +62,6 @@ const optionJson = (c: StatusChoice) => ({
   takes_place: c.takesPlace,
   full: c.full,
   other_booking: c.other && { booking_id: c.other.id, code: c.other.code, status: c.other.status },
+  member_blocked: c.blocked,
   early: c.early,
 })

@@ -28,6 +28,7 @@ import {
   type RosterContact,
   type RosterPackage,
 } from './roster-member'
+import { isBlocked } from '../clients/blocked'
 import { packageHolds } from '../packages/ledger'
 import { EMPTY_SEATS, seatFor, type SeatCapacities, type SeatCounts } from './seats'
 import {
@@ -133,7 +134,7 @@ export async function readRosterBookings(
       status: bookingStatusSql('bookings', 'cancellations'),
       creditsBefore: creditsBeforeSql('bookings'),
       cancelledOnClassPass: cancelledOnClassPassSql('bookings', 'cancellations'),
-      memberDeletedAt: clients.deletedAt,
+      member: { deletedAt: clients.deletedAt, status: clients.status },
       clientPackageId: bookings.clientPackageId,
       package: rosterPackageColumns,
       method: checkIns.method,
@@ -186,7 +187,7 @@ export async function readRosterBookings(
   const holds = await packageHolds(
     db,
     tenantId,
-    [...new Set(rows.flatMap(r => (r.status === 'cancelled' && r.clientPackageId ? [r.clientPackageId] : [])))],
+    [...new Set(rows.flatMap(r => (!isLive(r.status) && r.clientPackageId ? [r.clientPackageId] : [])))],
   )
   const liveOn = new Map<string, (typeof rows)[number]>()
   const seatsUsed = new Map<string, SeatCounts>()
@@ -251,7 +252,7 @@ export async function readRosterBookings(
             onHold: holds.has(r.clientPackageId!),
           },
           cancelledOnClassPass: r.cancelledOnClassPass,
-          memberDeleted: r.memberDeletedAt !== null,
+          memberBlocked: isBlocked(r.member),
           classFull: isFull(session),
           otherBooking: other ? { id: other.bookingId, code: other.code, status: other.status } : null,
         },

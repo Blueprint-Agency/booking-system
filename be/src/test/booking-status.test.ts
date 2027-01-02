@@ -60,6 +60,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
       takes_place: boolean
       full: boolean
       other_booking: { booking_id: string; code: string; status: string } | null
+      member_blocked: boolean
       package_ended: boolean
       early: boolean
       confirm: boolean
@@ -511,6 +512,7 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
       takes_place: false,
       full: false,
       other_booking: null,
+      member_blocked: false,
       early: false,
     })
 
@@ -1215,16 +1217,116 @@ describe('a booking’s Status over HTTP', { skip: integrationTestsEnabled ? fal
     const slugs = async () => (await mailTo(b.who)).map(m => m.slug)
     const before = (await slugs()).length
     await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+    assert.match((await mailTo(b.who)).at(-1)!.body, /1 credit has been returned/)
+    // Taken again since: they are told, in the email a staff late cancel sends.
     await changed(one.admin, b.bookingId, 'cancelled', 'late_cancel')
+    assert.match((await mailTo(b.who)).at(-1)!.body, /The 1 credit it used was not returned/)
     await changed(one.admin, b.bookingId, 'late_cancel', 'attended')
     await changed(one.admin, b.bookingId, 'attended', 'booked')
-    assert.deepEqual((await slugs()).slice(before), ['booking_cancelled_by_studio', 'class_booking_confirmed'])
     assert.match((await mailTo(b.who)).at(-1)!.body, /This booking used 1 credit/)
+    // A No-show is not told "you're booked".
+    await changed(one.admin, b.bookingId, 'booked', 'cancelled')
+    await changed(one.admin, b.bookingId, 'cancelled', 'no_show')
+    await changed(one.admin, b.bookingId, 'no_show', 'late_cancel')
+    await changed(one.admin, b.bookingId, 'late_cancel', 'no_show')
+    await changed(one.admin, b.bookingId, 'no_show', 'booked')
+    const [told, confirmed] = ['booking_cancelled_by_studio', 'class_booking_confirmed']
+    const sent = [told, told, confirmed, told, told]
+    assert.deepEqual((await slugs()).slice(before), sent)
 
     harness.clock.set(shifted(startsAt, MINUTE))
     await changed(one.admin, b.bookingId, 'booked', 'cancelled')
-    await changed(one.admin, b.bookingId, 'cancelled', 'attended')
-    assert.equal((await slugs()).length, before + 2)
+    await changed(one.admin, b.bookingId, 'cancelled', 'late_cancel')
+    await changed(one.admin, b.bookingId, 'late_cancel', 'attended')
+    assert.equal((await slugs()).length, before + sent.length)
+  })
+
+  test('NTF-92 a member who cancelled themselves is not told the studio did when staff make it a late cancel, nor anyone whose credit was not taken', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const classId = await addClass(one, shifted(t0, 2 * DAY))
+    const theirs = await booked(one, classId)
+    await expectStatus(await leave(theirs), 200)
+    const unpaid = await booked(one, classId)
+    await changed(one.admin, unpaid.bookingId, 'booked', 'cancelled')
+    await setPackage(unpaid.packageId, { creditsOrSessionsRemaining: 0, active: false })
+    for (const { who, bookingId } of [theirs, unpaid]) {
+      const before = (await mailTo(who)).length
+      await changed(one.admin, bookingId, 'cancelled', 'late_cancel')
+      assert.equal((await mailTo(who)).length, before)
+    }
+  })
+
+  test('CXL-119 a blocked member’s booking can’t be brought back before the class, and says why; once it has started any change is made', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const startsAt = shifted(t0, 2 * DAY)
+    const classId = await addClass(one, startsAt)
+    const gone = await booked(one, classId)
+    await changed(one.admin, gone.bookingId, 'booked', 'cancelled')
+    const late = await booked(one, classId)
+    await changed(one.admin, late.bookingId, 'booked', 'late_cancel')
+    for (const { who } of [gone, late]) {
+      await harness.db.update(schema.clients).set({ deletedAt: t0 }).where(eq(schema.clients.id, who.clientId))
+    }
+    for (const [bookingId, from] of [[gone.bookingId, 'cancelled'], [late.bookingId, 'late_cancel']] as const) {
+      const row = rowOf(await classPage(one, classId), bookingId)
+      assert.equal(row.options.length, 4, 'the menu is there')
+      assert.equal(optionOf(row, 'booked').member_blocked, true)
+      for (const to of ['booked', 'attended', 'no_show']) {
+        const refused = await expectStatus(await change(one.admin, bookingId, from, to), 409, 'client_blocked')
+        assert.equal(refused.message, 'This member is blocked. Unblock them first.')
+      }
+    }
+    await changed(one.admin, late.bookingId, 'late_cancel', 'cancelled')
+
+    harness.clock.set(shifted(startsAt, MINUTE))
+    for (const { bookingId } of [gone, late]) await changed(one.admin, bookingId, 'cancelled', 'attended')
+  })
+
+  test('CXL-121 a slip undone after the package has ended takes the credit back, once, by one staff or two', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const startsAt = shifted(t0, 2 * DAY)
+    const classId = await addClass(one, startsAt)
+    const b = await booked(one, classId)
+    harness.clock.set(shifted(startsAt, HOUR))
+    await changed(one.admin, b.bookingId, 'booked', 'attended')
+    await setPackage(b.packageId, { expiresAt: shifted(startsAt, 30 * MINUTE), active: false })
+    await changed(one.admin, b.bookingId, 'attended', 'cancelled')
+    assert.equal(await balanceOf(b.packageId), 5)
+    const both = await inFlightTogether(harness.db, sql`SELECT id FROM classes WHERE id = ${classId}`, [
+      () => change(one.admin, b.bookingId, 'cancelled', 'attended', 'admin', { credit: 'taken' }),
+      () => change(one.instructor, b.bookingId, 'cancelled', 'attended', 'instructor', { credit: 'taken' }),
+    ])
+    assert.deepEqual(both.map(r => r.status), [200, 200])
+    assert.equal(await balanceOf(b.packageId), 4)
+    assert.deepEqual(await movementsOf(b.bookingId), ['booked -1', 'returned 1', 'booked -1'])
+    const [pkg] = await harness.db.select().from(schema.clientPackages).where(eq(schema.clientPackages.id, b.packageId))
+    assert.equal(pkg!.active, false, 'the package stays ended')
+    await changed(one.admin, b.bookingId, 'attended', 'cancelled')
+    await setPackage(b.packageId, { creditsOrSessionsRemaining: 0 })
+    await changed(one.admin, b.bookingId, 'cancelled', 'attended', 'admin', { credit: 'none' })
+    assert.equal(await balanceOf(b.packageId), 0)
+  })
+
+  test('CXL-120 an Unlimited booking brought back says when its plan has ended or was refunded', async () => {
+    const t0 = aWeekOut()
+    harness.clock.set(t0)
+    const classId = await addClass(one, shifted(t0, 2 * DAY))
+    for (const [why, spoil] of [
+      ['package_ended', (id: string) => setPackage(id, { expiresAt: shifted(t0, -MINUTE), active: false })],
+      ['package_refunded', voidPackage],
+    ] as const) {
+      const who = await member(one)
+      const packageId = await give(one, who, { kind: 'unlimited' })
+      const { bookingId } = await book(who, classId)
+      await changed(one.admin, bookingId, 'booked', 'cancelled')
+      await spoil(packageId)
+      assert.equal(optionOf(rowOf(await classPage(one, classId), bookingId), 'booked').no_credit, why)
+      await changed(one.admin, bookingId, 'cancelled', 'late_cancel')
+      assert.equal(optionOf(rowOf(await classPage(one, classId), bookingId), 'booked').no_credit, why)
+    }
   })
 
   test('CHK-110 a No-show marked before the class is a booking like another if the class is cancelled or moved: the credit comes back, or the mark goes', async () => {

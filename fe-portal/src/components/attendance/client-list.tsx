@@ -22,6 +22,7 @@ import {
   changeRefusal,
   changeStatus,
   filterPills,
+  hasStarted,
   keepOrder,
   methodLabel,
   NONE,
@@ -216,8 +217,9 @@ export function ClientList({
 
   function change(row: AttendanceRow, choice: StatusChoice) {
     setError(null);
-    if (choice.confirm) setPending({ row, choice });
-    else void save({ row, choice });
+    const asking = { row, choice, started: hasStarted(session.starts_at) };
+    if (choice.confirm) setPending(asking);
+    else void save(asking);
   }
   const status = (row: AttendanceRow) => (
     <StatusMenu

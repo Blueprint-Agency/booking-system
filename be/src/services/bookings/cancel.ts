@@ -77,8 +77,9 @@ interface CancelBase {
   /**
    * Staff changed an Attended or No-show booking straight to a cancel
    * (`./change-status.ts`), and were asked first. Its mark is taken back in the
-   * same step, as unticking the roster and then cancelling would. Left out, a
-   * marked booking is refused: nobody is refunded for a class they were marked at
+   * same step, as unticking the roster and then cancelling would. So is one
+   * marked early, by what cancels every booking still to come (`./early-marks.ts`).
+   * Left out, a marked booking is refused: nobody is refunded for a class they were marked at
    * by a cancel that never said so.
    */
   undoMark?: boolean
