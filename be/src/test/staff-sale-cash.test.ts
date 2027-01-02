@@ -14,18 +14,22 @@ async function pdfText(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * A sale staff add that was paid in cash, whatever they sell: a class package, a
+ * A sale staff add that was paid in cash, or by bank transfer, whatever they sell: a class package, a
  * private training package, a workshop place, Merch and a priced Cross-Location
  * Add-On. Over HTTP, from the form to the Refund. The rules every Staff Sale
  * shares are `staff-sale.test.ts`'s, `staff-sale-workshop.test.ts`'s and
- * `staff-sale-merch.test.ts`'s to prove; this is that cash is carried through
- * each of them as cash.
+ * `staff-sale-merch.test.ts`'s to prove; this is that the method is carried
+ * through each of them as what it is.
  *
  * Stripe is the in-process fake, and nothing here may call it.
  */
-describe('a sale staff add, paid in cash', { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
+const PAID = [
+  { method: 'cash', label: 'Cash', how: 'in cash', tag: 'cash' },
+  { method: 'bank_transfer', label: 'Bank transfer', how: 'by bank transfer', tag: 'giro' },
+] as const
+for (const pay of PAID) describe(`a sale staff add, paid ${pay.how}`, { skip: integrationTestsEnabled ? false : SKIP_REASON }, () => {
   const run = Date.now().toString(36)
-  const NAME = `staff-cash-${run}`
+  const NAME = `staff-${pay.tag}-${run}`
   const DAY = 86_400_000
 
   let harness!: TestApp
@@ -78,7 +82,7 @@ describe('a sale staff add, paid in cash', { skip: integrationTestsEnabled ? fal
       ...f.sends,
       price_sgd: f.price,
       total_sgd: f.price,
-      payment_method: 'cash',
+      payment_method: pay.method,
       processed_by: 'customer',
       ...over,
     })
@@ -91,7 +95,7 @@ describe('a sale staff add, paid in cash', { skip: integrationTestsEnabled ? fal
     })
     await ok(
       call(admin.headers, 'POST', `/portal/admin/clients/${who.clientId}/packages/${String(plan.id)}/cross-location`, {
-        paid_sgd: 60, method: 'cash', processed_by: 'customer', reason: 'Paid at the counter',
+        paid_sgd: 60, method: pay.method, processed_by: 'customer', reason: 'Paid at the counter',
       }),
     )
   }
@@ -171,7 +175,7 @@ describe('a sale staff add, paid in cash', { skip: integrationTestsEnabled ? fal
   after(async () => {
     if (!harness) return
     try {
-      assert.deepEqual(fake.calls, [], 'a cash sale reached Stripe')
+      assert.deepEqual(fake.calls, [], 'a sale staff took the money for reached Stripe')
     } finally {
       fake.restore()
       await fixtures.cleanup()
@@ -179,7 +183,7 @@ describe('a sale staff add, paid in cash', { skip: integrationTestsEnabled ? fal
     }
   })
 
-  test('PKG-134 a sale of each kind paid in cash is stored as cash, its Receipt says Cash, and Finance files it as cash not taken through Stripe', async () => {
+  test('PKG-134, PKG-140 a sale of each kind is stored as how it was paid, its Receipt says so, and Finance files it as that, outside the app', async () => {
     for (const { what, amount, audit, sell } of everySale()) {
       const who = await member()
       await sell(who)
@@ -188,39 +192,41 @@ describe('a sale staff add, paid in cash', { skip: integrationTestsEnabled ? fal
       assert.deepEqual([sale.status, sale.totalSgd, sale.amountPaidSgd], ['paid', amount, amount], what)
       assert.deepEqual(
         (await paymentsOf(who)).map(p => [p.provider, p.method, p.status, p.amountSgd, p.providerAccountId]),
-        [['manual', 'cash', 'succeeded', amount, null]],
+        [['manual', pay.method, 'succeeded', amount, null]],
         what,
       )
 
       const { receipts } = await ok(call(who.headers, 'GET', '/me/receipts'))
       assert.equal(receipts.length, 1, what)
       const { html } = await ok(call(who.headers, 'GET', `/me/receipts/${receipts[0].id}`))
-      assert.match(html, />\s*Cash\s*</, `${what}: the member's Receipt`)
+      assert.match(html, new RegExp(`>\\s*${pay.label}\\s*<`), `${what}: the member's Receipt`)
       const pdf = await request(who.headers, 'GET', `/me/receipts/${receipts[0].id}/pdf`)
-      assert.match(await pdfText(new Uint8Array(await pdf.arrayBuffer())), /\bCash\b/, `${what}: its PDF`)
+      assert.match(await pdfText(new Uint8Array(await pdf.arrayBuffer())), new RegExp(`\\b${pay.label}\\b`), `${what}: its PDF`)
       const mail = await harness.db.select().from(schema.emailLog).where(eq(schema.emailLog.recipientUserId, who.clientId))
-      assert.ok(mail.some(m => /\bCash\b/.test(m.bodyRendered)), `${what}: its email`)
+      assert.ok(mail.some(m => new RegExp(`\\b${pay.label}\\b`).test(m.bodyRendered)), `${what}: its email`)
 
       const amountSgd = Number(amount)
-      for (const query of [{}, { method: 'cash' }, { method: 'cash', through: 'not_stripe' }]) {
+      for (const query of [{}, { method: pay.method }, { method: pay.method, through: 'not_stripe' }, { method: pay.method, through: 'outside' }]) {
         const [line, ...others] = await financeOf(sale.id, query as Record<string, string>)
         assert.deepEqual(others, [], what)
         assert.ok(line, `${what}: ${JSON.stringify(query)}`)
-        assert.deepEqual([line.method_label, line.paid_sgd], ['Cash', amountSgd], what)
-        assert.deepEqual(line.paid_through, [{ through: 'not_stripe', method: 'cash', amount_sgd: amountSgd }], what)
+        assert.deepEqual([line.method_label, line.paid_sgd], [pay.label, amountSgd], what)
+        assert.deepEqual(line.paid_through, [{ through: 'not_stripe', method: pay.method, in_app: false, amount_sgd: amountSgd }], what)
+        assert.equal(line.paid_where, 'outside', what)
       }
       assert.deepEqual(await financeOf(sale.id, { method: 'card' }), [], what)
       assert.deepEqual(await financeOf(sale.id, { through: 'stripe' }), [], what)
+      assert.deepEqual(await financeOf(sale.id, { through: 'in_app' }), [], what)
 
       const [entry] = await harness.db
         .select()
         .from(schema.auditLog)
         .where(and(eq(schema.auditLog.action, audit), sql`${schema.auditLog.payload}->>'purchaseId' = ${sale.id}`))
-      assert.equal((entry!.payload as Record<string, unknown>).method, 'cash', `${what}: the audit log`)
+      assert.equal((entry!.payload as Record<string, unknown>).method, pay.method, `${what}: the audit log`)
     }
   })
 
-  test('PKG-134 a package paid in cash says so in its history, and a method there is none of is refused in a sentence naming cash', async () => {
+  test('PKG-134, PKG-140 a package says how it was paid in its history, and a method there is none of is refused in a sentence naming each', async () => {
     const who = await member()
     const [bundle] = forms()
     const { client_package_id } = await ok(send(who, bundle), 201)
@@ -228,14 +234,14 @@ describe('a sale staff add, paid in cash', { skip: integrationTestsEnabled ? fal
       .select()
       .from(schema.manualAdjustments)
       .where(eq(schema.manualAdjustments.clientPackageId, client_package_id))
-    assert.equal(entry!.reason, 'Package added, paid in cash, S$180.00')
+    assert.equal(entry!.reason, `Package added, paid ${pay.how}, S$180.00`)
 
     const refused = await send(who, bundle, { payment_method: 'cheque' })
     assert.deepEqual([refused.status, refused.body.error], [400, 'invalid_request'], refused.text)
-    assert.equal(refused.body.message, 'Choose how it was paid: card, PayNow, cash or gift.')
+    assert.equal(refused.body.message, 'Choose how it was paid: card, PayNow, cash, bank transfer or gift.')
   })
 
-  test('PKG-135 a cash sale sent again is one sale, and sent again as another method is refused', async () => {
+  test('PKG-135, PKG-140 a sale sent again is one sale, and sent again as another method is refused', async () => {
     for (const f of forms()) {
       const who = await member()
       const request_id = randomUUID()
@@ -246,11 +252,11 @@ describe('a sale staff add, paid in cash', { skip: integrationTestsEnabled ? fal
       const changed = await send(who, f, { request_id, payment_method: 'card' })
       assert.deepEqual([changed.status, changed.body.error], [409, 'conflict'], f.what)
       await saleOf(who)
-      assert.deepEqual((await paymentsOf(who)).map(p => p.method), ['cash'], f.what)
+      assert.deepEqual((await paymentsOf(who)).map(p => p.method), [pay.method], f.what)
     }
   })
 
-  test('RFD-100 a cash sale of each kind is refunded by hand: recorded at once, out of Finance as cash, its Receipt stamped and the member told once', async () => {
+  test('RFD-100, PKG-140 a sale of each kind is refunded by hand: recorded at once, out of Finance the way it was paid, its Receipt stamped and the member told once', async () => {
     for (const { what, amount, sell } of everySale()) {
       const who = await member()
       const refundAt = await sell(who)
@@ -264,17 +270,17 @@ describe('a sale staff add, paid in cash', { skip: integrationTestsEnabled ? fal
       assert.deepEqual([again.status, again.body.error], [409, 'already_refunded'], what)
 
       assert.equal((await saleOf(who)).status, 'refunded', what)
-      assert.deepEqual((await paymentsOf(who)).map(p => [p.method, p.status]), [['cash', 'refunded']], what)
+      assert.deepEqual((await paymentsOf(who)).map(p => [p.method, p.status]), [[pay.method, 'refunded']], what)
       const [receipt] = await harness.db.select().from(schema.receipts).where(eq(schema.receipts.clientId, who.clientId))
       assert.ok(receipt!.refundedAt, what)
 
-      const rows = await financeOf(sale.id, { method: 'cash', through: 'not_stripe' })
+      const rows = await financeOf(sale.id, { method: pay.method, through: 'outside' })
       const amountSgd = Number(amount)
       assert.deepEqual(
         rows.map(r => [r.paid_sgd, r.paid_through]).sort((a, b) => b[0] - a[0]),
         [
-          [amountSgd, [{ through: 'not_stripe', method: 'cash', amount_sgd: amountSgd }]],
-          [-amountSgd, [{ through: 'not_stripe', method: 'cash', amount_sgd: -amountSgd }]],
+          [amountSgd, [{ through: 'not_stripe', method: pay.method, in_app: false, amount_sgd: amountSgd }]],
+          [-amountSgd, [{ through: 'not_stripe', method: pay.method, in_app: false, amount_sgd: -amountSgd }]],
         ],
         what,
       )

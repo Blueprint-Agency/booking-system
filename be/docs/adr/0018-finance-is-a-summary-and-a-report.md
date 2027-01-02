@@ -29,6 +29,9 @@ named half the columns. The period, the Entity, Export and Add pay entry stood i
   was on screen. Sorting in the browser would have meant a second comparison to keep the same.
 - **Staff** is the one column for who did it (called Conducted by until January 2027): a sale's customer or staff member, and on pay the
   instructor. The code, the API and the database go on saying `processed_by`.
+- **The payment filter asks where the customer paid**, in the app or outside it, not who held the
+  money: staff know the first, and Stripe is the accountant's word, kept on Summary and in the export.
+  PayNow in the app is the studio's own money and still paid in the app.
 - **No filter offers what was filed nowhere.** Rows with no Entity or no Location count under all of
   them and say so on the row and in the export, and are no choice of their own (January 2027). The API
   still takes both.

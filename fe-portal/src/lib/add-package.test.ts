@@ -60,14 +60,16 @@ test("PKG-100 the catalogue price paid by card or PayNow needs no note", () => {
   assert.equal(addPackagePayload(form({ method: null })), null, "how it was paid is never assumed");
 });
 
-test("PKG-136 the form offers Card, PayNow, Cash and Gift, and cash is sent for whatever is sold, at its price and with no note", () => {
-  assert.deepEqual(STAFF_SALE_METHODS.map((m) => m.label), ["Card", "PayNow", "Cash", "Gift"]);
+test("PKG-136, PKG-140 the form offers Card, PayNow, Cash, Bank transfer and Gift, and cash or a transfer is sent for whatever is sold, at its price and with no note", () => {
+  assert.deepEqual(STAFF_SALE_METHODS.map((m) => m.label), ["Card", "PayNow", "Cash", "Bank transfer", "Gift"]);
   const [item] = merchChoices([mat]);
   const [place] = workshopChoices(SG, [retreat]);
   const sold = [{ price: "180.00" }, { chosen: item!, price: "45.00" }, { chosen: place!, price: "780.00" }];
   for (const over of sold) {
-    const sent = addPackagePayload(form({ ...over, method: "cash" }));
-    assert.deepEqual([sent?.payment_method, sent?.total_sgd, sent?.note], ["cash", over.price, null]);
+    for (const method of ["cash", "bank_transfer"] as const) {
+      const sent = addPackagePayload(form({ ...over, method }));
+      assert.deepEqual([sent?.payment_method, sent?.total_sgd, sent?.note], [method, over.price, null]);
+    }
   }
 });
 

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FinanceRow } from "./finance";
-import { amountOf, cameBack, inPlace, manualEntryAdded, paidThroughText, pastMonthNotice, rowKey, signedSgd, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
+import { amountOf, cameBack, inPlace, manualEntryAdded, paidLine, paidThroughText, paidWhere, paidWith, pastMonthNotice, rowKey, signedSgd, staffLine, staffOf, staffRole, typeOf, whatFor, whenOf } from "./finance-view";
 
 const pay = (id: string, who: string, paySgd: number | null, more: Partial<FinanceRow> = {}): FinanceRow => ({
   kind: "instructor_pay",
@@ -124,4 +124,15 @@ test("FIN-155 a sale was sold by somebody, a session was taught by its instructo
 test("FIN-156 a sale the customer made themselves is a self-purchase, and never says their name again", () => {
   const own = { pay_kind: null, instructor_name: null, processed_by: { by: "customer" as const, staff_id: null, name: "Ada", sale: { of: "purchase", id: "p" } } };
   assert.deepEqual([staffOf(own), staffLine(own)], ["Self-purchase", "Self-purchase"]);
+});
+
+test("FIN-161 a row says what it was paid with and where, and nothing where nothing was paid", () => {
+  const paid = { paid_through: [{ through: "not_stripe" as const, method: null, amount_sgd: 5 }] };
+  assert.equal(paidLine({ ...paid, method_label: "PayNow", paid_where: "in_app" }), "PayNow, in the app");
+  assert.equal(paidLine({ ...paid, method_label: "Visa ··4242 + Cash", paid_where: "both" }), "Visa ··4242 + Cash, in the app and outside");
+  assert.equal(paidLine({ ...paid, method_label: null, paid_where: "outside" }), "Not recorded, outside the app");
+  assert.deepEqual([paidWith({ method_label: "Gift", paid_through: [] }), paidWhere({ paid_where: null })], ["Gift", null]);
+  assert.equal(paidLine({ method_label: null, paid_through: [], paid_where: null }), null);
+  // A backend from before it says where: the method alone.
+  assert.equal(paidLine({ ...paid, method_label: "PayNow" }), "PayNow");
 });

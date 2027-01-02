@@ -1125,7 +1125,7 @@ async function listMoneyIn(tenantId: string, filter: FinanceFilter): Promise<Mon
       occurredAt: r.createdAt,
       variant: nameOf(r.purchaseId),
       party: r.clientName,
-      stripeFee: feeOf({ through: 'stripe', method: null, feeSgd: r.feeSgd }),
+      stripeFee: feeOf({ through: 'stripe', method: null, in_app: true, feeSgd: r.feeSgd }),
     })
   }
 
@@ -1227,8 +1227,9 @@ async function paymentMethods(
     // Who took it, never what the method is called: Stripe takes PayNow too.
     const payment: Payment = {
       ...(p.provider === 'stripe'
-        ? { through: 'stripe', method: m?.category ?? null }
-        : { through: 'not_stripe', method: m?.category ?? (p.provider === 'paynow' ? 'paynow' : null) }),
+        ? { through: 'stripe', method: p.method === 'card' ? 'card' : (m?.category ?? null), in_app: true }
+        : // PayNow staff confirmed was paid in the app; what they typed in was not.
+          { through: 'not_stripe', method: m?.category ?? (p.provider === 'paynow' ? 'paynow' : null), in_app: p.provider === 'paynow' }),
       amountSgd: p.amountSgd,
       feeSgd: p.feeSgd,
     }
@@ -1255,7 +1256,7 @@ async function paymentMethods(
 
   const offlineTenderOf = (purchaseId: string | null): Tender => {
     const m = purchaseId == null ? undefined : offlineByPurchase.get(purchaseId)
-    return m ? { through: 'not_stripe', method: m.category } : NOT_RECORDED
+    return m ? { through: 'not_stripe', method: m.category, in_app: false } : NOT_RECORDED
   }
   /** One sale's rows, each with its shares of what paid for it and of what Stripe kept. */
   const shareOf = (purchaseId: string | null, amounts: readonly string[]): Paid[] =>
@@ -1267,7 +1268,7 @@ async function paymentMethods(
     offlineTenderOf,
     tenderOf: (paymentId: string): Tender => {
       const p = tenders.get(paymentId)
-      return p ? { through: p.through, method: p.method } : NOT_RECORDED
+      return p ? { through: p.through, method: p.method, in_app: p.in_app } : NOT_RECORDED
     },
     feeOfPayment: (paymentId: string): StripeFee => {
       const p = tenders.get(paymentId)

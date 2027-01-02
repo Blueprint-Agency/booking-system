@@ -11,6 +11,7 @@ import { isMoneyIn } from './events'
 import { getFinance, type FinanceFilter } from './list'
 import { saleCategoryOf, type SaleCategory } from './overview'
 import { sharesPaid, type PaidThrough } from './paid-through'
+import { cardOutside } from './card-outside'
 import { receiptsOf } from './receipts'
 import { sortLines, type LedgerSort } from './sort'
 import { flowOfShares, moneyFlow, summarizeLines, type FinanceLine, type FinanceSummary } from './totals'
@@ -42,13 +43,18 @@ const onSide: Record<LedgerSide, (r: FinanceLine) => boolean> = {
  */
 const hasFee = (r: FinanceLine) => r.stripe_fee_sgd !== null || r.stripe_fees_missing > 0
 
+/** Whether a row's fee belongs to what was asked for. One method's is the whole row's: a fee is not kept by method. */
+const feeCounts = (r: FinanceLine, { through, methods }: { through: PaidThrough; methods?: LedgerFilter['methods'] }) =>
+  (through === 'stripe' || through === 'in_app') &&
+  (methods?.length ? sharesPaid(r, { through, methods }).some(s => s.through === 'stripe') : hasFee(r))
+
 /** Case-insensitive, over the person and what the row was for ("Bundle of 10", a class's name, what a Refund was of). */
 const says = (needle: string) => (r: FinanceLine) =>
   [r.user_name, r.variant, r.refund_of].some(text => text?.toLowerCase().includes(needle))
 
 /**
- * `through` narrows to the rows any money of which came through Stripe, or did
- * not. With `methods`, one payment has to answer both: a sale paid by card
+ * `through` narrows to the rows any money of which came through Stripe or did
+ * not, or was paid in the app or outside it. With `methods`, one payment has to answer both: a sale paid by card
  * through Stripe and by PayNow to the studio is no card payment outside Stripe.
  */
 export type LedgerFilter = FinanceFilter & {
@@ -71,7 +77,7 @@ export async function getLedger(
       (!side || onSide[side](r)) &&
       (!category || saleCategoryOf(r) === category) &&
       (!needle || says(needle)(r)) &&
-      (!through || sharesPaid(r, { through, methods }).length > 0 || (through === 'stripe' && !methods && hasFee(r))),
+      (!through || sharesPaid(r, { through, methods }).length > 0 || feeCounts(r, { through, methods })),
   )
   return summarizeLines(sort ? sortLines(rows, sort) : rows)
 }
@@ -80,13 +86,14 @@ export async function getLedger(
 export async function readLedger(tenantId: string, filter: LedgerFilter) {
   const summary = await getLedger(tenantId, filter)
   const { through, methods } = filter
-  const receipts = await receiptsOf(tenantId, summary.rows)
+  const [receipts, card_outside] = await Promise.all([receiptsOf(tenantId, summary.rows), cardOutside(tenantId)])
   return {
     ...summary,
     rows: summary.rows.map(r => ({ ...r, receipt: receipts(r) })),
     ...(through
-      ? flowOfShares(summary.rows, r => sharesPaid(r, { through, methods }), through === 'stripe')
+      ? flowOfShares(summary.rows, r => sharesPaid(r, { through, methods }), summary.rows.filter(r => feeCounts(r, { through, methods })))
       : moneyFlow(summary)),
+    card_outside,
     edited_pay: await editedPay(
       tenantId,
       summary.rows.flatMap(r => (r.pay_kind ? [{ kind: r.pay_kind, id: r.id, instructorId: r.instructor_id }] : [])),

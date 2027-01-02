@@ -81,7 +81,7 @@ const listQuery = z.object({
   needs_pay: z.enum(['true', 'false']).optional(),
   /** How it was paid, by category. Money out is never paid any way, so it drops out. */
   method: z.enum(METHOD_CATEGORIES).optional(),
-  /** Through Stripe, not through it, or not through it with no method recorded. Money out drops out. */
+  /** In the app or outside it; or through Stripe, not through it, or that with no method recorded. Money out drops out. */
   through: z.enum(PAID_THROUGH).optional(),
   /** Who sold it: the customer, a staff id, or nobody recorded. A Refund goes with its sale, instructor pay with the instructor. */
   processed_by: z.union([z.enum([CUSTOMER, NOT_SET]), z.string().uuid().toLowerCase()]).optional(),

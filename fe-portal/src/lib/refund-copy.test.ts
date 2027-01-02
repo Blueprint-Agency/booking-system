@@ -90,7 +90,7 @@ test("a finished Refund is a success, led by the backend's own line when it send
 });
 
 test("RFD-100 money the studio took itself, cash included, is for the admin to give back, and never waits for Stripe", () => {
-  assert.match(refundIntro(true), /you send the full amount back yourself, by PayNow, in cash or on your card machine/);
+  assert.match(refundIntro(true), /you send the full amount back yourself, by PayNow or bank transfer, in cash or on your card machine/);
   const reply = { complete: true, requested_count: 1, covered_payment_count: 1, by_hand: true };
   const said = [refundIntro(true), refundReplyToast("package", reply).message].join(" ");
   assert.doesNotMatch(said, /Stripe/);

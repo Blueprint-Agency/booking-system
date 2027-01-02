@@ -76,7 +76,7 @@ export function CrossLocationDialog({
               value={method}
               onChange={setMethod}
               options={ADD_ON_METHODS}
-              className="grid-cols-3"
+              className="grid-cols-2"
             />
             <ProcessedByField id="xloc-processed-by" value={processedBy} onChange={setProcessedBy} />
           </>

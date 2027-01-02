@@ -81,6 +81,20 @@ export function paidThroughText(row: Pick<FinanceRow, "paid_through">): string |
   return `${signedSgd(stripe / 100)} through Stripe, ${signedSgd(own / 100)} not`;
 }
 
+const WHERE = { in_app: "In the app", outside: "Outside the app", both: "In the app and outside" } as const;
+/** Where the customer paid: "In the app". Null where nothing was paid, or nobody said. The CSV says the same. */
+export const paidWhere = (row: Pick<FinanceRow, "paid_where">): string | null => (row.paid_where ? WHERE[row.paid_where] : null);
+
+/** What a row was paid with: "Visa ··4242", or "Not recorded" where money was taken and nobody wrote down how. */
+export const paidWith = (row: Pick<FinanceRow, "method_label" | "paid_through">): string | null =>
+  row.method_label ?? ((row.paid_through?.length ?? 0) > 0 ? "Not recorded" : null);
+
+/** The two in one line: "PayNow, in the app". */
+export function paidLine(row: Pick<FinanceRow, "method_label" | "paid_through" | "paid_where">): string | null {
+  const where = paidWhere(row);
+  return [paidWith(row), where && where[0]!.toLowerCase() + where.slice(1)].filter(Boolean).join(", ") || null;
+}
+
 /** What a row was for, under the name of who it is with. A Refund says what it gave back, when known. */
 export function whatFor(row: FinanceRow): string | null {
   return [row.variant, row.refund_of].filter(Boolean).join(", ") || null;

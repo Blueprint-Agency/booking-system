@@ -58,11 +58,11 @@ const cells = (csv: string) => {
   const [header, row] = lines(csv)
   assert.strictEqual(
     header,
-    'Date,Time,Receipt no.,Customer,Item,Type,Location,Entity,Paid with,Amount through Stripe,Amount not through Stripe,List price,Discount,Promo code,Amount,Stripe fee,Staff,Refunded,Free,Recorded by',
+    'Date,Time,Receipt no.,Customer,Item,Type,Location,Entity,Paid with,Paid in the app or outside,Amount through Stripe,Amount not through Stripe,List price,Discount,Promo code,Amount,Stripe fee,Staff,Refunded,Free,Recorded by',
   )
   // The quoted fields are one cell each, so the figures still land in the right
   // places: check those rather than counting commas.
-  assert.ok(row?.endsWith(',"Tan, Wei Ming","10-Class Pack, 6 months",Credit,No location,No entity,,0,270,300,30,,270,,,,,'), row)
+  assert.ok(row?.endsWith(',"Tan, Wei Ming","10-Class Pack, 6 months",Credit,No location,No entity,Not recorded,Outside the app,0,270,300,30,,270,,,,,'), row)
 }
 
 // -- the Entity column names the Entity, or says "No entity" -------
@@ -114,7 +114,7 @@ const cells = (csv: string) => {
 
 // -- a fee, and one that is not recorded -------------------------------------
 {
-  const stripe = [{ through: 'stripe' as const, method: 'card' as const, amount_sgd: 10 }]
+  const stripe = [{ through: 'stripe' as const, method: 'card' as const, in_app: true, amount_sgd: 10 }]
   const paid = { kind: 'merch' as const, type: 'merch' as const, listPriceSgd: '10.00', paidSgd: '10.00', paidThrough: stripe }
   const body = cells(
     financeCsv(

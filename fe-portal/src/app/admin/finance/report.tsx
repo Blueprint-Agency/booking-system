@@ -54,21 +54,26 @@ import {
 import {
   locationOptions,
   narrowedBy,
+  narrowTo,
   NEEDS_AMOUNT,
   NO_FILTER,
-  PAID_OPTIONS,
-  SHOW_OPTIONS,
+  paidOptions,
   staffOptions,
   toLedger,
-  TYPE_OPTIONS,
+  unlisted,
   unsetCount,
+  WHAT_OPTIONS,
+  whatOf,
   type ReportFilter,
 } from "@/lib/finance-report";
 import {
   amountOf,
   cameBack,
   inPlace,
+  paidLine,
   paidThroughText,
+  paidWhere,
+  paidWith,
   pastMonthNotice,
   plural,
   rowKey,
@@ -283,8 +288,10 @@ export function Report({
   }
 
   const onlyUnset = filter.show === NEEDS_AMOUNT;
-  const selects = [filter.show, filter.type, filter.paid, filter.by, filter.location].filter(Boolean).length;
+  const selects = [whatOf(filter), filter.paid, filter.by, filter.location].filter(Boolean).length;
   const narrowed = narrowedBy(filter) > 0;
+  const other = unlisted(filter);
+  const showing = [other.what, other.paid].filter(Boolean).join("; ");
   const toSet = unsetCount(unset, filter, current ? data?.unpriced_count : undefined);
   const edited = new Set((data?.edited_pay ?? []).map((e) => `${e.pay_kind}:${e.id}:${e.instructor_id}`));
   const pastMonth = rows.some((r) => r.editable) ? pastMonthNotice(range, today) : null;
@@ -318,10 +325,23 @@ export function Report({
         on={selects}
         search={<SearchField label="Search the report" placeholder="Search customer, instructor or item" value={filter.q} onSearch={search} />}
       >
-        <FilterSelect label="Show" value={filter.show} onChange={(show) => narrow({ show })} options={SHOW_OPTIONS} />
-        <FilterSelect label="Type" value={filter.type} onChange={(type) => narrow({ type })} options={TYPE_OPTIONS} />
+        <FilterSelect
+          label="Show"
+          value={whatOf(filter)}
+          onChange={(value) => narrow(narrowTo(value))}
+          options={WHAT_OPTIONS}
+          unlisted={other.what ?? undefined}
+          search={false}
+        />
         {/* A sale paid two ways is under both, and only its own part is counted in each. */}
-        <FilterSelect label="Paid with" value={filter.paid} onChange={(paid) => narrow({ paid })} options={PAID_OPTIONS} />
+        <FilterSelect
+          label="Paid with"
+          value={filter.paid}
+          onChange={(paid) => narrow({ paid })}
+          options={paidOptions(data?.card_outside, filter.paid)}
+          unlisted={other.paid ?? undefined}
+          search={false}
+        />
         {/* A refund goes with the sale it returned, and instructor pay with the instructor. */}
         <FilterSelect
           label="Staff"
@@ -336,6 +356,22 @@ export function Report({
           options={locationOptions(locations.status === "loaded" ? locations.data : [])}
         />
       </FilterBar>
+      {/* Narrowed by what is no choice above: a line of Summary, or an older address. */}
+      {showing && (
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-ink">
+          <span className="min-w-0 break-words">
+            Showing: <span className="font-semibold">{showing}</span>
+          </span>
+          <button
+            type="button"
+            aria-label={`Clear ${showing}`}
+            onClick={() => narrow({ ...(other.what && { show: "", type: "" }), ...(other.paid && { paid: "" }) })}
+            className="min-h-9 rounded font-semibold text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            Clear
+          </button>
+        </p>
+      )}
       {processors.status === "failed" && (
         <LoadFailure what="your staff" variant="inline" detail="The Staff filter is incomplete." onRetry={retryProcessors} />
       )}
@@ -520,16 +556,19 @@ function ReportRow({
           </button>
           <span className={cn(NARROW, "block pl-[22px] text-xs text-muted")}>
             <span className="block break-words">{[item, type === item ? null : type].filter(Boolean).join(", ")}</span>
-            <span className="block break-words">{[when.day, row.method_label ?? row.location_name].filter(Boolean).join(", ")}</span>
+            <span className="block break-words">{[when.day, paidLine(row) ?? row.location_name].filter(Boolean).join(", ")}</span>
             {!isPay && byLine && <span className="block break-words">{byLine}</span>}
           </span>
         </Cell>
         <Cell className={cn(COLUMN, TEXT)}>
           {item ?? type}
-          <span className="block text-xs text-muted @[940px]:hidden">{[item && type, row.method_label].filter(Boolean).join(", ")}</span>
+          <span className="block text-xs text-muted @[940px]:hidden">{[item && type, paidLine(row)].filter(Boolean).join(", ")}</span>
         </Cell>
         <Cell className={cn(ROOMY, TEXT, "text-muted")}>{type}</Cell>
-        <Cell className={cn(ROOMY, TEXT, "text-muted")}>{row.method_label ?? "–"}</Cell>
+        <Cell className={cn(ROOMY, TEXT, "text-muted")}>
+          {paidWith(row) ?? "–"}
+          {paidWhere(row) && <span className="block text-xs">{paidWhere(row)}</span>}
+        </Cell>
         <Cell className={cn(COLUMN, TEXT, muted && "text-muted")}>{by ?? "–"}</Cell>
         {/* Over the row's own press. */}
         <Cell end className={cn(row.editable && "relative z-10")}>
@@ -600,7 +639,7 @@ function Details({
         </Link>
       ),
     ],
-    ["Paid with", row.method_label],
+    ["Paid with", paidLine(row)],
     ["Paid through", through],
     ["List price", row.list_price_sgd !== null && signedSgd(row.list_price_sgd)],
     ["Discount", row.discount_sgd ? signedSgd(0 - row.discount_sgd) : null],

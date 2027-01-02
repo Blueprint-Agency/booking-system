@@ -106,11 +106,13 @@ export interface FinanceMethod {
 }
 
 /**
- * Through Stripe, or taken by the studio itself: PayNow staff confirmed, cash, a
- * transfer. `not_recorded` is the second with no method written down. Mirrors
- * `PAID_THROUGH` in be/src/services/finance/paid-through.ts.
+ * Where the customer paid: in the app by themselves, or outside it. Or through
+ * Stripe, or taken by the studio itself: PayNow staff confirmed, cash, a
+ * transfer; `not_recorded` is the last with no method written down. Mirrors
+ * `PAID_THROUGH` in be/src/services/finance/paid-through.ts. A backend from
+ * before the first two refuses them, so the list says it couldn't load.
  */
-export type PaidThrough = "stripe" | "not_stripe" | "not_recorded";
+export type PaidThrough = "stripe" | "not_stripe" | "not_recorded" | "in_app" | "outside";
 
 /** Part of a row's amount and how that part was paid. A row's shares add up to it. */
 export interface PaymentShare {
@@ -182,6 +184,8 @@ export interface FinanceRow {
   method_label?: string | null;
   /** How much of it went through Stripe and how much did not. Empty on money out and on a gift; absent from a backend not deployed yet. */
   paid_through?: PaymentShare[];
+  /** Where the customer paid. Null where nothing was paid; absent from a backend not deployed yet. */
+  paid_where?: "in_app" | "outside" | "both" | null;
   /** What Stripe kept of it. Null where none of it went through Stripe, or the fee is not recorded. */
   stripe_fee_sgd?: number | null;
   /** Its payments through Stripe whose fee is not recorded. */
@@ -248,6 +252,8 @@ export interface FinanceResponse extends MoneyFlow {
   instructor_totals: FinanceInstructorTotal[];
   /** Sessions with no pay set. Counted, excluded from every total. */
   unpriced_count: number;
+  /** Whether the studio has ever taken a card outside the app. Absent from a backend not deployed yet. */
+  card_outside?: boolean;
   /** The rows whose pay was changed, so have a history to open. */
   edited_pay?: { pay_kind: string; id: string; instructor_id: string | null }[];
 }
@@ -282,7 +288,7 @@ export interface FinanceFilters {
   needsPay?: boolean;
   /** One method category, or empty for any. Instructor pay drops out. */
   method?: string;
-  /** Through Stripe or not, or empty for either. Instructor pay drops out. */
+  /** Where or through whom it was paid, or empty for any. Instructor pay drops out. */
   through?: PaidThrough | "";
   /** `customer`, a staff id or `not_set` (`lib/processed-by.ts`), or empty for anyone. An instructor's pay is theirs. */
   processedBy?: string;

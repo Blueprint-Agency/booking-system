@@ -10,7 +10,7 @@
 import { zoneFormat } from '../../lib/studio-time'
 import { csvCell } from '../../shared/csv'
 import { tenantTimezone } from '../tenants/tenants'
-import { itemOf, staffOf, typeLabel } from './labels'
+import { itemOf, paidWhereLabel, paidWithLabel, staffOf, typeLabel } from './labels'
 import { getLedger, type LedgerFilter } from './ledger'
 import { receiptsOf, recordedByOf } from './receipts'
 import { amountOf } from './sort'
@@ -51,7 +51,8 @@ export function financeCsv(
     ['Type', typeLabel],
     ['Location', r => (r.unattributed ? 'No location' : r.location_name)],
     ['Entity', r => r.entity_name ?? 'No entity'],
-    ['Paid with', r => r.method_label],
+    ['Paid with', paidWithLabel],
+    ['Paid in the app or outside', paidWhereLabel],
     ['Amount through Stripe', r => through(r, 'stripe')],
     ['Amount not through Stripe', r => through(r, 'not_stripe')],
     ['List price', r => r.list_price_sgd],

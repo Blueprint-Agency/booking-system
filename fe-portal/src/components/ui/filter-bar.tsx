@@ -78,6 +78,8 @@ export function FilterSelect({
   onChange,
   options,
   rest = "",
+  unlisted,
+  search,
 }: {
   /** For a screen reader. */
   label: string;
@@ -86,8 +88,14 @@ export function FilterSelect({
   options: readonly SelectMenuOption[];
   /** The value that narrows nothing. */
   rest?: string;
+  /** What it is set to where that is none of the options: an older address, a line of a summary. */
+  unlisted?: string;
+  /** A search box over the list. Left out, a long list has one; `false` shows the whole list, as tall as there is room for. */
+  search?: boolean;
 }) {
   const on = value !== rest;
+  const option = options.find((o) => o.value === value);
+  const said = option ? option.chosen : unlisted;
   return (
     <SelectMenu
       ariaLabel={label}
@@ -95,11 +103,13 @@ export function FilterSelect({
       onChange={onChange}
       options={options}
       typeToPick={false}
+      search={search}
       className="md:w-auto"
       triggerClassName={on ? "border-accent bg-accent/5 text-accent" : undefined}
       triggerContent={
-        <span className={cn("block truncate md:max-w-44", on ? "font-semibold" : "font-medium text-ink")}>
-          {options.find((o) => o.value === value)?.label ?? label}
+        // Words made for this button are short, and say what the list does not: whole, on a second line if need be.
+        <span className={cn("block", said ? "break-words" : "truncate md:max-w-44", on ? "font-semibold text-accent" : "font-medium text-ink")}>
+          {said ?? option?.label ?? label}
         </span>
       }
     />

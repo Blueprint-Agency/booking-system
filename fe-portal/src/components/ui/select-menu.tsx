@@ -58,7 +58,7 @@ export interface SelectMenuProps {
   triggerClassName?: string;
   /** What the trigger shows in place of the chosen option, where that is too long for it. */
   triggerContent?: ReactNode;
-  /** A search box over the list. Left out, a long list has one. */
+  /** A search box over the list. Left out, a long list has one; `false` shows the whole list, as tall as there is room for. */
   search?: boolean;
   /**
    * False where choosing acts at once: a letter typed on the closed select
@@ -212,7 +212,7 @@ export function SelectMenu({
         trigger.getBoundingClientRect(),
         {
           width: natural,
-          height: Math.min(MAX_HEIGHT, popup.offsetHeight - list.clientHeight + list.scrollHeight),
+          height: Math.min(search === false ? Infinity : MAX_HEIGHT, popup.offsetHeight - list.clientHeight + list.scrollHeight),
         },
         {
           top: view?.offsetTop ?? 0,
@@ -244,7 +244,7 @@ export function SelectMenu({
       view?.removeEventListener("resize", onMove);
       view?.removeEventListener("scroll", onMove);
     };
-  }, [open]);
+  }, [open, search]);
   useLayoutEffect(() => {
     if (open) place.current();
   }, [open, shown]);
@@ -532,7 +532,10 @@ export function SelectMenu({
             >
               {sections.map((s, n) =>
                 s.group === null ? (
-                  s.indexes.map(row)
+                  // Under a group that has ended, a line says they are none of it.
+                  <div key={`group-${n}`} role="presentation" className={cn(n > 0 && "mt-1 border-t border-border pt-1")}>
+                    {s.indexes.map(row)}
+                  </div>
                 ) : (
                   <div key={`group-${n}`} role="group" aria-labelledby={`${baseId}-group-${n}`}>
                     {/* Stays at the top of the list while its group scrolls under it. */}
@@ -540,13 +543,20 @@ export function SelectMenu({
                       id={`${baseId}-group-${n}`}
                       role="presentation"
                       className={cn(
-                        "sticky top-0 z-10 truncate border-b border-border bg-card px-3 pb-1.5 pt-3 text-xs font-semibold text-muted",
+                        "border-b border-border px-3 pb-1.5 pt-3 text-xs font-semibold text-muted",
                         n > 0 && "mt-1",
-                        // A list that starts with no heading keeps its top padding: stick over that too.
-                        sections[0].group === null && "-top-1",
+                        // One with an explanation wraps, and is too tall to keep over its options.
+                        options[s.indexes[0]].groupDetail
+                          ? "break-words"
+                          : cn(
+                              "sticky top-0 z-10 truncate bg-card",
+                              // A list that starts with no heading keeps its top padding: stick over that too.
+                              sections[0].group === null && "-top-1",
+                            ),
                       )}
                     >
                       {s.group}
+                      {options[s.indexes[0]].groupDetail && <span className="block font-normal">{options[s.indexes[0]].groupDetail}</span>}
                     </div>
                     {s.indexes.map(row)}
                   </div>
