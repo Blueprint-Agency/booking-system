@@ -1623,6 +1623,7 @@ one entry point, `receiveClassPassEmail`, driven in tests with fixture emails fr
 | PRM-33 | PRM | member | **Given** a Promo Code for everything **When** a member uses it on a private package or a paid trial added after the code **Then** the check, the payment session, the Purchase and the package all carry the discounted price, and the code counts each use _(spec-pre-launch-batch §10)_ | money | integration | `be/src/test/promo-codes-and-merch.test.ts` | covered |
 | PRM-34 | PRM | member | **Given** a checkout already opened with a Promo Code **When** an Admin changes its money off and archives it, and the member then pays **Then** they get the price they were shown and the code records that discount _(spec-pre-launch-batch §11, User Story 65)_ | money | integration | `be/src/test/promo-codes-and-merch.test.ts` | covered |
 | PRM-35 | PRM | admin | **Given** a Promo Code for picked products, one or all of them archived since **When** an Admin edits its label, expiry, cap or product list **Then** it can be saved, and it still covers the archived ones, which the form counts as no longer on sale _(be-portal § promo-codes; spec-pre-launch-batch §11)_ | money | unit | `fe-portal/src/lib/promo-code-scope.test.ts` | covered |
+| PRM-36 | PRM | member | **Given** a member who has used up checkout's calls for the minute **When** they apply a Promo Code **Then** the box says to wait a minute, not to try again, and a refused code still says why _(be-client §4h)_ | UX | unit | `fe-client/src/lib/checkout-messages.test.ts` | covered |
 
 ## MRC — Merch
 

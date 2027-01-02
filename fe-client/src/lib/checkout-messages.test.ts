@@ -1,10 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkoutErrorMessage, promoCodeNotNeeded } from "./checkout-messages.ts";
+import { checkoutErrorMessage, promoCodeError, promoCodeNotNeeded } from "./checkout-messages.ts";
 import { ERROR_CODES } from "./error-codes.ts";
 
 const FALLBACK = "Could not start checkout. Please try again.";
 const SG = "Asia/Singapore";
+
+test("PRM-36 a promo code checked too many times in a minute says to wait, and a refused code says why", () => {
+  assert.equal(promoCodeError({ error: ERROR_CODES.rate_limited }, SG), "Too many attempts. Wait a minute, then try again.");
+  assert.equal(promoCodeError({ message: "This code has expired" }, SG), "This code has expired");
+  assert.equal(promoCodeError(null, SG), "Could not validate code. Try again.");
+});
 
 test("PAY-25 a full workshop is said in words, never as its code", () => {
   const message = checkoutErrorMessage({ error: ERROR_CODES.workshop_full }, FALLBACK, SG);
