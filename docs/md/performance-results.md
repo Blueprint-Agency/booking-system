@@ -129,8 +129,7 @@ probably faster and not proven. Typing a name in Finance search makes 2 requests
 to the next week makes 2 instead of 66.
 
 - Every link on screen fetched its page ahead, and opening it fetched it again. A page is now fetched
-  when a pointer, finger or focus rests on its link (`fe-portal/src/components/ui/link.tsx`). The menus
-  still fetch their loading frame on sight, so a click there answers at once.
+  when a pointer, finger or focus rests on its link (`fe-portal/src/components/ui/link.tsx`).
 - The session and the staff member were read one after the other. They go out together.
 - Finance read its whole ledger again at every letter typed.
 
@@ -179,6 +178,42 @@ portal starting up.
 read in place of two did better.
 
 **Unchanged:** saving an amount still reads every row again, so that each stays where it was.
+
+## Opening a staff portal page, January 2027
+
+Production build on a Mac shared with other work, 5,000 members and 20 classes a day, 40 ms latency and
+10 Mbps, full-speed CPU. "Returning" is a browser that holds the portal's scripts, as most are. Time
+until the page stops changing, median of three alternated rounds:
+
+| Page | First visit | Returning | Requests to the backend |
+|---|---|---|---|
+| Schedule | 501 → 504 ms | 208 → 189 ms | 7 → 6 |
+| Attendance | 533 → 502 ms | 249 → 130 ms | 5 → 4 |
+| Customers | 575 → 460 ms | 240 → 141 ms | 6 → 4 |
+| One customer | 553 → 506 ms | 265 → 193 ms | 6 → 5 |
+| One class | 592 → 528 ms | 285 → 185 ms | 10 → 9 |
+| ClassPass | 572 → 527 ms | 432 → 189 ms | 9 → 9 |
+| Finance | 520 → 461 ms | 220 → 175 ms | 7 → 6 |
+| Receipts | 463 → 412 ms | 194 → 124 ms | 5 → 4 |
+
+Tapping a page in the menu, on a phone-sized screen with the CPU slowed four times, 100 ms and 4 Mbps,
+went from about 500 ms to 160–220 ms on most pages (two rounds, both won).
+
+- Every page waited for its scripts, then for the staff member, and only then asked for its own data.
+  The document now sends all three at once, and a followed link sends the next page's reads with the
+  click (`fe-portal/src/lib/early-reads.ts`). Keep `page-reads.ts` beside it in step with the pages;
+  `next dev` warns when it is not. Nothing is kept: each answer is used once, by the page it was asked
+  for, and a write, a sign-out or a change of location drops what is left.
+- The menu fetched each page's loading frame. React holds a frame it has shown for 300 ms, so the page
+  waited however soon it was there. The menu now fetches whole pages, once the page in front is done.
+- The bell's counts, the slowest of the shell's reads, went out beside the page's own. They wait for it.
+- Every page read the full list of locations, and Customers the Entities, and did not use them.
+
+**The cost:** on a large screen the menu fetches about 90–170 KB of other pages' scripts after a first
+visit's page is up, once per deploy, and a phone about 30–70 KB. The number of page requests to Vercel
+is unchanged. **Not shown to be faster:** Schedule on a first visit, next week, typing in a search and
+Back, which were already quick. CPU profiles show no hot spot: React, the browser and the network share
+the time.
 
 ## CI and deploys
 

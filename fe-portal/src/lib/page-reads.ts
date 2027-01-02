@@ -148,7 +148,7 @@ export function pageReads(
   for (const [pattern, reads] of BY_ADDRESS) {
     const match = pattern.exec(path);
     // What the catalog read a moment ago it does not read again.
-    if (match) return reads.map((read) => read.replace("$1", match[1] ?? "")).filter((read) => !catalogHolds(read));
+    if (match) return reads.map((read) => read.replace("$1", () => match[1] ?? "")).filter((read) => !catalogHolds(read));
   }
   return [];
 }
