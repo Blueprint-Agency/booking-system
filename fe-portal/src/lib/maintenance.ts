@@ -27,9 +27,9 @@ type Listener = (message: string) => void;
 
 let listener: Listener | null = null;
 /**
- * What was heard before anyone was listening. The page's first reads go out
- * before React draws (`readAhead`, `lib/portal-auth.ts`), so their answer can
- * be here before the gate is.
+ * What was heard before anyone was listening. The session is asked for before
+ * React draws (`readAhead`, `lib/portal-auth.ts`), so its answer can be here
+ * before the gate is.
  */
 let unheard: string | null = null;
 

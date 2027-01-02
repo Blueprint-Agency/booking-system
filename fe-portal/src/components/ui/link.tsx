@@ -1,7 +1,9 @@
 "use client";
 import { useEffect, useState, type ComponentProps } from "react";
 import NextLink from "next/link";
+import { useBrand } from "@/components/brand/brand-provider";
 import { linkIntent } from "@/lib/link-intent";
+import { readPageAhead } from "@/lib/page-reads";
 
 /**
  * `next/link`, fetching a page ahead when somebody is about to open it
@@ -14,7 +16,8 @@ import { linkIntent } from "@/lib/link-intent";
  * A month of classes cost some ninety requests that way. A pointer resting on a
  * link, a finger held on it or keyboard focus fetches the whole page instead,
  * and opening it then waits for nothing. What is fetched ahead holds no studio
- * data; the page reads its data when it opens, as ever.
+ * data: that is asked for when the link is followed, never before
+ * (`lib/page-reads.ts`), so it is as fresh as the page's own read would be.
  *
  * `onSight` keeps the frame for the menus: a handful of links, tapped with no
  * pause first, whose page then gives way to the loading frame at once however
@@ -37,6 +40,7 @@ export function Link({
   /** Fetch the loading frame as soon as the link is on screen. For a menu, not a list. */
   onSight?: boolean;
 }) {
+  const { timezone } = useBrand();
   const [wanted, setWanted] = useState(false);
   const [intent] = useState(() => linkIntent(setWanted));
   useEffect(() => intent.stop, [intent]);
@@ -80,6 +84,10 @@ export function Link({
       onClick={(e) => {
         intent.follow();
         onClick?.(e);
+        // Opened here and now, not in a new tab: the page's data comes with its code.
+        const a = e.currentTarget;
+        const elsewhere = e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.hasAttribute("download");
+        if (!e.defaultPrevented && !elsewhere && (!a.target || a.target === "_self")) readPageAhead(a.href, timezone);
       }}
     />
   );

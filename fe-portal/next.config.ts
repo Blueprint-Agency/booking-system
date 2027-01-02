@@ -3,6 +3,10 @@ import { securityHeaders } from "./src/lib/security-headers";
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // A page opened a moment ago opens again without asking this server for it.
+  // What is kept is the page's code and no studio data: every page reads that
+  // from the backend each time it opens (`src/lib/page-reads.ts`).
+  experimental: { staleTimes: { dynamic: 300 } },
   // Workspace-root pinning is a LOCAL-ONLY workaround: a stray lockfile in the
   // home dir makes Next mis-infer the root (dev watcher scans the whole home
   // tree; webpack resolves deps like tailwindcss from the wrong place).

@@ -35,7 +35,7 @@ import { ClassPassReview } from "@/components/classpass/review-list";
 import { ClassPassSetupGuide } from "@/components/classpass/setup-guide";
 import { ApiError, type Api } from "@/lib/api";
 import { useStudioZone } from "@/components/brand/brand-provider";
-import { useWorkspace } from "@/lib/workspace-context";
+import { useFullLocations, useWorkspace } from "@/lib/workspace-context";
 import { formatDateTime, formatShortDateTime } from "@/lib/formatters";
 import { reviewParam, withoutParams } from "@/lib/attention";
 import { listClassPassBookings, newBookingIds } from "@/lib/classpass-bookings";
@@ -86,6 +86,8 @@ export default function ClassPassPage() {
  */
 function ClassPassView() {
   const { api, locations, accessibleLocations, activeLocation, loading: workspaceLoading } = useWorkspace();
+  // A booking or a mapping may be at a location since archived, which has a name too.
+  useFullLocations();
   const locationId = activeLocation?.id;
   const search = `?${useSearchParams().toString()}`;
   const [status, setStatus] = useState<ClassPassStatus | null>(null);

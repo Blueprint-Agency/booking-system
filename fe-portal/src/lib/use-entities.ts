@@ -14,8 +14,11 @@ import { useRead } from "@/lib/use-read";
  */
 export function useEntities(
   source: EntitiesSource = "admin",
+  /** False while the screen has no use for them yet: nothing is read. */
+  { enabled = true }: { enabled?: boolean } = {},
 ): { entities: Entity[]; status: "loading" | "loaded" | "failed"; reload: () => void } {
   const { read, retry } = useRead<Entity[]>(`entities-${source}`, (api) => readEntities(api, source), {
+    enabled,
     scope: "entities",
   });
   return {

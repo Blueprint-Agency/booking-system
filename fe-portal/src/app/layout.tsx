@@ -6,7 +6,11 @@ import { BrandProvider } from "@/components/brand/brand-provider";
 import { headers } from "next/headers";
 import { AppLoader } from "@/components/layout/app-loader";
 import { MaintenanceGate } from "@/components/layout/maintenance-gate";
-import { isSuperPortalHost } from "@/lib/tenant-host";
+import { getApiBaseUrl } from "@/lib/api-url";
+import { earlyReadsScript } from "@/lib/early-reads";
+import { pageReads, shellReads } from "@/lib/page-reads";
+import { NONCE_HEADER } from "@/lib/security-headers";
+import { ADDRESS_HEADER, isSuperPortalHost, tenantSlugFromHost } from "@/lib/tenant-host";
 import { TelemetryUser } from "@/components/telemetry-user";
 import { ConfirmHost } from "@/components/ui/confirm-dialog";
 import "./globals.css";
@@ -41,10 +45,32 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const brand = await getBrand();
   // Maintenance closes studios, never the super portal: it is where it is
   // switched off, so its hostname gets no maintenance screen.
-  const superPortal = isSuperPortalHost((await headers()).get("host"));
+  const request = await headers();
+  const host = request.get("host");
+  const superPortal = isSuperPortalHost(host);
+  const slug = tenantSlugFromHost(host);
+  const address = request.get(ADDRESS_HEADER);
 
   return (
     <html lang="en" className={sans.variable}>
+      <head>
+        {slug && address && (
+          <script
+            // The browser hides a nonce from script, so React cannot match it on hydration.
+            nonce={request.get(NONCE_HEADER) ?? undefined}
+            suppressHydrationWarning
+            dangerouslySetInnerHTML={{
+              __html: earlyReadsScript({
+                apiBaseUrl: getApiBaseUrl(),
+                slug,
+                shell: shellReads(address),
+                page: pageReads(address, brand.timezone),
+                warnUnread: process.env.NODE_ENV === "development",
+              }),
+            }}
+          />
+        )}
+      </head>
       <body className="font-sans antialiased bg-paper text-ink">
         <AppLoader />
         <BrandProvider brand={brand}>
