@@ -25,7 +25,7 @@ import { db } from '../../db'
 import { staffInvitations, staffUsers } from '../../db/schema/identity'
 import { now as clockNow } from '../../lib/clock'
 import { joinName } from '../../lib/name'
-import { zoneFormat } from '../../lib/studio-time'
+import { localDate, zoneFormat } from '../../lib/studio-time'
 import { sessionsStillToTeach } from '../schedule/still-teaching'
 import { tenantTimezone } from '../tenants/tenants'
 import {
@@ -355,6 +355,8 @@ export interface UpdateStaffProfileInput {
     bio?: string | null
     languages?: string[]
     role?: StaffUserRow['role']
+    /** The day they joined, `YYYY-MM-DD`; null goes back to the day they accepted. Never a day still to come. */
+    joinedOn?: string | null
     /**
      * The Instructor Permissions to grant, the whole set. Only on an Instructor
      * — judged after any role change in the same patch — else
@@ -419,6 +421,9 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
   // Before any write, so a refusal writes nothing.
   if (patch.permissions !== undefined) assertPermissionsTargetInstructor(patch.role ?? target.role)
   assertBioWithin(patch.bio, target.bio)
+  if (patch.joinedOn && patch.joinedOn > localDate(await tenantTimezone(tenantId), clockNow())) {
+    throw new BadRequestError('invalid_request', { message: 'The Joined date can’t be in the future.' })
+  }
   if (changingRole) {
     if (targetStaffId === actorStaffId) {
       throw new ForbiddenError('self_role_edit_forbidden', {
@@ -449,6 +454,7 @@ export async function updateStaffProfile(input: UpdateStaffProfileInput): Promis
   if (patch.bio !== undefined) set.bio = patch.bio
   if (patch.languages !== undefined) set.languages = patch.languages
   if (patch.role !== undefined) set.role = patch.role
+  if (patch.joinedOn !== undefined) set.joinedOn = patch.joinedOn
   // Assigned Days are columns on the staff row, so they ride along with the
   // rest of the profile. They apply from the NEXT Leave Year.
   if (patch.annualLeaveDays !== undefined) set.annualLeaveDays = patch.annualLeaveDays

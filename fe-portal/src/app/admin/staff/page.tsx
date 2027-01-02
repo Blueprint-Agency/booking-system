@@ -49,6 +49,7 @@ import {
 } from "@/lib/still-assigned";
 import { Link } from "@/components/ui/link";
 import { isPlaceholderEmail } from "@/lib/placeholder-email";
+import { joinedDay } from "@/lib/staff-joined";
 import {
   INSTRUCTOR_PERMISSIONS,
   knownPermissions,
@@ -89,6 +90,8 @@ interface StaffApiRow {
   permissions: string[] | null;
   invited_at: string | null;
   accepted_at: string | null;
+  /** The day they joined, when an admin has set it (`joinedDay`). */
+  joined_on?: string | null;
   archived_at: string | null;
   /** Assigned Days — every staff member's, admins included. */
   annual_leave_days?: number;
@@ -782,10 +785,11 @@ function PersonRow({
     );
   }
   const day = (iso: string) => formatDate(timezone, iso, "d MMM yyyy");
+  const joined = joinedDay(timezone, s);
   const since = archived
     ? { word: "Archived", when: s.archived_at ? day(s.archived_at) : null }
-    : s.accepted_at
-      ? { word: "Joined", when: day(s.accepted_at) }
+    : joined
+      ? { word: "Joined", when: day(joined) }
       : { word: "Invited", when: s.invited_at ? formatRelative(s.invited_at) : null };
   const email = (
     <>

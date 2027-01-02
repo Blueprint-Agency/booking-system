@@ -29,6 +29,7 @@ import {
 import { sessionView } from '../session-view'
 import { explainInvalid } from '../../explain-invalid'
 import { publicObjectUrl } from '../../../lib/r2'
+import { plainDate } from '../../../shared/plain-date'
 
 const listQuery = z.object({ include_archived: z.string().optional() })
 
@@ -92,6 +93,8 @@ const updateStaffSchema = z.object({
     )
     .optional(),
   role: roleField.optional(),
+  // The day they joined; null goes back to the day they accepted their invitation.
+  joined_on: plainDate('The Joined date').nullable().optional(),
   // The whole grant, replacing what is stored. An Instructor's only: on an
   // admin, or with a role change to admin, 400 `permissions_require_instructor`.
   permissions: permissionsSchema.optional(),
@@ -160,6 +163,8 @@ function serializeStaff(row: StaffProfileRow, pendingEmail: PendingStaffEmail | 
     permissions: permissionsView(row.role, row.permissions),
     invited_at: row.invitedAt,
     accepted_at: row.acceptedAt,
+    // What an admin set; null while the portal shows the day of `accepted_at`.
+    joined_on: row.joinedOn,
     archived_at: row.archivedAt,
     // Assigned Days: every staff member's, admins included — leave belongs to
     // a staff member, not an instructor profile.
@@ -261,6 +266,7 @@ const app = new Hono()
         ...(body.bio !== undefined ? { bio: body.bio } : {}),
         ...(body.languages !== undefined ? { languages: body.languages } : {}),
         ...(body.role !== undefined ? { role: body.role } : {}),
+        ...(body.joined_on !== undefined ? { joinedOn: body.joined_on } : {}),
         ...(body.permissions !== undefined ? { permissions: body.permissions } : {}),
         ...(body.annual_leave_days !== undefined
           ? { annualLeaveDays: body.annual_leave_days }

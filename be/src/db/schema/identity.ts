@@ -158,6 +158,10 @@ export const staffUsers = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
     invitedAt: timestamp('invited_at', { withTimezone: true }),
     acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    // The day they joined the studio, when an admin has said; null reads as the
+    // day they accepted their invitation. Display only: what an account may do
+    // is `acceptedAt`'s and `status`'s.
+    joinedOn: date('joined_on'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

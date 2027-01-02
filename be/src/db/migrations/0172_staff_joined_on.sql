@@ -1,0 +1,1 @@
+ALTER TABLE "staff_users" ADD COLUMN "joined_on" date;

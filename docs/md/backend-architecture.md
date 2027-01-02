@@ -297,6 +297,7 @@ All tables use `id uuid primary key default gen_random_uuid()` unless noted. Tim
 | archived_at | timestamptz | nullable |
 | archived_by_staff_id | uuid | FK → staff_users.id, nullable |
 | invited_at, accepted_at | timestamptz | nullable |
+| joined_on | date | nullable — the day they joined the studio, as an admin set it. Null reads as the day of `accepted_at`. Shown, and read by nothing else. |
 | created_at, updated_at | timestamptz | not null, default now() |
 
 **Indexes:** `(tenant_id, auth_user_id) unique`, `(tenant_id, email) unique`, `(role, status)`.
