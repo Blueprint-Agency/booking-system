@@ -288,7 +288,8 @@ test('ATN-150 a bell link to a purchase, followed while its customer is already 
     `/admin/customers/${id}?purchase=${bought}`,
   )
   await expect(page.locator(`#purchase-${bought}`)).toBeInViewport()
-  await expect(page.getByRole('tab', { name: /^Bookings/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('dialog', { name: pack.name })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Packages' })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('PKG-139 a booking window typed and not yet saved is still there after a private session package is saved', async ({ page }) => {

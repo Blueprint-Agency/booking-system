@@ -147,12 +147,15 @@ test('FIN-113, FIN-125, FIN-156, FIN-157, FIN-158 a sale waits until staff say w
   await test.step('and back to a staff member from the customer’s page', async () => {
     await page.goto(`${urls.portal}/admin/customers/${customer.id}?tab=payments`)
     const payments = page.getByRole('tabpanel', { name: 'Payments' })
-    await expect(payments).toContainText('Self-purchase')
-    await payments.getByRole('button', { name: `Change who sold ${catalogue.merchName}` }).click()
+    await payments.getByRole('button', { name: catalogue.merchName, exact: true }).click()
+    const payment = page.getByRole('dialog', { name: catalogue.merchName })
+    const soldBy = payment.locator('div').filter({ has: page.getByRole('term').filter({ hasText: /^Sold by$/ }) }).last().getByRole('definition').first()
+    await expect(soldBy).toHaveText('Self-purchase')
+    await payment.getByRole('button', { name: `Change who sold ${catalogue.merchName}` }).click()
     const change = page.getByRole('dialog', { name: 'Who sold this?' })
     await choose(change.getByLabel('Sold by'), staff.admin.name)
     await change.getByRole('button', { name: 'Save' }).click()
-    await expect(payments).toContainText(`Sold by ${staff.admin.name}`)
+    await expect(soldBy).toHaveText(staff.admin.name)
   })
 })
 
