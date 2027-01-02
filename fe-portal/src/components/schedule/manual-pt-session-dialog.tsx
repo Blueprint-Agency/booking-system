@@ -22,6 +22,7 @@ import { fetchActiveInstructors, fetchActiveRooms, type CatalogInstructor, type 
 import type { MemberMatch, StaffRole } from "@/lib/class-seats";
 import type { Slot } from "@/lib/schedule";
 import {
+  confirmPast,
   createManualSession,
   fetchSeatCandidates,
   manualSessionBody,
@@ -196,10 +197,12 @@ export function ManualPtSessionDialog({
       setErr(body);
       return;
     }
+    const past = confirmPast(timezone, body.starts_at);
+    if (!past) return;
     setSaving(true);
     setErr(null);
     try {
-      await createManualSession(api, timezone, role, body);
+      await createManualSession(api, timezone, role, { ...body, ...past });
       onCreated();
     } catch (e) {
       setErr(manualSessionErrorMessage(e, timezone));
@@ -248,7 +251,6 @@ export function ManualPtSessionDialog({
               id="manual-pt-date"
               type="date"
               required
-              min={todayIso(timezone)}
               max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}

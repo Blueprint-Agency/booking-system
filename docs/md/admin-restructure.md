@@ -560,6 +560,8 @@ Scheduling a request goes through `ScheduleFromRequestDialog` from either of two
 
 The invariant still holds: a manual session is created with a portal-origin request behind it (be-portal.md § `/pt-requests/manual`).
 
+**A session whose time has passed.** Staff (an Admin, or an Instructor with Take PT bookings) may add a session manually, schedule a member's request, and add the second member of a manual 2-on-1 after the time has gone. Neither form has an earliest date. When the chosen start is past, the portal asks once, "This session is in the past: Fri 2 Jan, 11:00am. Add it anyway?", and only then sends `allow_past`. It is paid by a package that was running on the session's day, even one ended since; a Dormant one starts its clock today. It reads as held at once (request `attended` once it has ended), nobody is emailed, and staff mark attendance as on any session. An **Admin** can take a mistake back with **Cancel session** on the session's page: for a manual session, or a request scheduled after its start. Each session returns once, nobody is emailed, and a member marked attended or no-show is set back to Booked first. Moving an upcoming session to a past time stays refused, and a member's own rules are unchanged.
+
 ### 9e. Status lifecycle + refund policy
 
 Credit deduction happens **on submit**, not on schedule. 1 session debited for `1on1`, 2 for `2on1` (one per attendee).
@@ -569,7 +571,7 @@ Credit deduction happens **on submit**, not on schedule. 1 session debited for `
 | `→ pending` | Client submits | n/a (credits debited) |
 | `pending → scheduled` | Admin schedules (creates `pt_sessions` + per-client `bookings`) | n/a |
 | `pending → cancelled_before_scheduled` | Client or admin cancels while pending **or** request expires | **Refund** — 1 (1on1) or 2 (2on1) sessions returned to the source package, unless it has been Voided by a Refund |
-| `scheduled → cancelled_after_scheduled` | Client or staff cancel after scheduling, staff only before the session starts (`session_already_started`, #241) | Cascade-cancels the `pt_sessions` row + every booking on it. **Staff: full refund** to the source package (`session_returned`). **Client:** refused inside the PT window; outside it the cancellation cap decides (`session_returned` or `forfeited`). A Voided package gets nothing back (`n_a`) |
+| `scheduled → cancelled_after_scheduled` | Client or staff cancel after scheduling, staff only before the session starts (`session_already_started`, #241), save an Admin taking back one recorded by mistake (§9d) | Cascade-cancels the `pt_sessions` row + every booking on it. **Staff: full refund** to the source package (`session_returned`). **Client:** refused inside the PT window; outside it the cancellation cap decides (`session_returned` or `forfeited`). A Voided package gets nothing back (`n_a`) |
 | `scheduled → attended` | The completion job, once the session has ended | n/a — a staff cancel after this is refused `session_already_started` (#434) |
 
 Both the cancel-before and cancel-after paths fire the same client email (subject differs only in whether a refund line is included).
@@ -756,7 +758,7 @@ Consolidated reference for all cancellation paths.
 | Workshop | Nobody is refunded automatically (#272); an admin refunds each paid place, and the bell lists the unrefunded ones |
 
 - Always 100%, overrides cap and window.
-- Nothing goes back to a package that has been refunded (be/CONTEXT.md § Void), so the confirmation says "unless that package has been refunded" rather than promising credits back. A private session is cancellable only before it starts (`session_already_started`, #241), so Cancel session is not offered on one that has.
+- Nothing goes back to a package that has been refunded (be/CONTEXT.md § Void), so the confirmation says "unless that package has been refunded" rather than promising credits back. A private session is cancellable only before it starts (`session_already_started`, #241), so Cancel session is not offered on one that has, save to an Admin on the page of one staff recorded (§9d).
 
 **Staff-initiated — one member's class booking** (#320):
 

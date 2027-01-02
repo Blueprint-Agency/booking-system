@@ -122,6 +122,32 @@ assert.deepStrictEqual(
   'every warning is named, not only the first',
 )
 
+// --- a session already started, recorded by staff ---
+
+{
+  const held = { ...oneOnOne, startsAt: EARLIER }
+  const after = new Date('2026-09-10T00:00:00Z')
+  const onDay = { ...asAdmin, onSessionDay: true }
+  const ended = pkg({ expiresAt: after, active: false })
+  assert.deepStrictEqual(mayPayForSeat({ pkg: ended, session: held, ...onDay }), { ok: true, warnings: [] }, 'running on its day')
+  assert.deepStrictEqual(mayPayForSeat({ pkg: ended, session: held, ...asAdmin }), { ok: false, refusal: 'package_expired' })
+  assert.deepStrictEqual(
+    mayPayForSeat({ pkg: pkg({ expiresAt: new Date('2026-08-01T00:00:00Z'), active: false }), session: held, ...onDay }),
+    { ok: false, refusal: 'package_expired' },
+    'ended before the session',
+  )
+  assert.deepStrictEqual(
+    mayPayForSeat({ pkg: pkg({ expiresAt: after, active: false, voided: true }), session: held, ...onDay }),
+    { ok: false, refusal: 'package_expired' },
+    'a Refund ended it',
+  )
+  assert.deepStrictEqual(
+    mayPayForSeat({ pkg: pkg({ expiresAt: LATER, active: false }), session: held, ...onDay }),
+    { ok: false, refusal: 'package_not_consumable' },
+    'switched off while still in date',
+  )
+}
+
 // --- the Default payer's order ---
 
 const c = (id: string, over: Partial<SeatPackage> & { purchasedAt?: Date } = {}) => ({

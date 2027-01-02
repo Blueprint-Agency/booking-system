@@ -5,6 +5,9 @@ import {
   addMemberBody,
   canCancelSession,
   canAddMember,
+  canAddPastMember,
+  canTakeBackSession,
+  confirmPast,
   downgradeConfirm,
   downgradeLeaving,
   fetchSeatCandidates,
@@ -442,6 +445,45 @@ test("PT-151 staff are offered Cancel session only before the session starts", (
     false,
     "already cancelled",
   );
+});
+
+test("PT-230 a past start is asked about once, on the studio's clock, and only a yes sends allow_past; a start still to come is not asked about", () => {
+  const now = new Date("2027-01-02T07:00:00.000Z");
+  const asked: string[] = [];
+  const say = (answer: boolean) => (message: string) => {
+    asked.push(message);
+    return answer;
+  };
+
+  assert.deepStrictEqual(confirmPast(SG, "2027-01-02T07:00:01.000Z", say(false), now), {});
+  assert.deepStrictEqual(asked, []);
+  assert.deepStrictEqual(confirmPast(SG, "2027-01-02T03:00:00.000Z", say(true), now), { allow_past: true });
+  assert.strictEqual(confirmPast(SG, "2026-01-02T03:00:00.000Z", say(false), now), null);
+  assert.deepStrictEqual(asked, [
+    "This session is in the past: Sat 2 Jan, 11:00am. Add it anyway?",
+    "This session is in the past: Fri 2 Jan 2026, 11:00am. Add it anyway?",
+  ]);
+});
+
+test("PT-231 an ended manual session with a free seat can still be filled, and an Admin is offered Cancel on a started one the server says staff put on", () => {
+  const now = new Date("2027-01-02T07:00:00.000Z");
+  const held = {
+    origin: "portal" as const,
+    lifecycle: "active" as const,
+    session_type: "2on1" as const,
+    clients: [{ id: "a", name: "A", is_requester: true }],
+    ends_at: "2027-01-02T04:00:00.000Z",
+  };
+  assert.strictEqual(canAddPastMember(held, now), true);
+  assert.strictEqual(canAddPastMember({ ...held, session_type: "1on1" }, now), false, "full");
+  assert.strictEqual(canAddPastMember({ ...held, origin: "member" }, now), false);
+  assert.strictEqual(canAddPastMember({ ...held, ends_at: "2027-01-02T08:00:00.000Z" }, now), false, "not over yet");
+
+  const started = { lifecycle: "active" as const, starts_at: "2027-01-02T03:00:00.000Z", cancellable_after_start: true };
+  assert.strictEqual(canTakeBackSession(started, now), true);
+  assert.strictEqual(canTakeBackSession({ ...started, cancellable_after_start: false }, now), false);
+  assert.strictEqual(canTakeBackSession({ ...started, lifecycle: "cancelled" }, now), false);
+  assert.strictEqual(canTakeBackSession({ ...started, starts_at: "2027-01-03T03:00:00.000Z" }, now), false);
 });
 
 test("PT-159 the package read sends the chosen start, and a package that ends before it is greyed with its end", async () => {

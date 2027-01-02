@@ -156,6 +156,8 @@ export interface SchedulePtDetail {
   pt_request_id: string | null;
   /** `portal` for a manual session staff added; null with no request. */
   origin: "member" | "portal" | null;
+  /** Staff put it on, so an Admin may still cancel it once it has started. */
+  cancellable_after_start?: boolean;
   lifecycle: "active" | "cancelled";
   starts_at: string;
   ends_at: string;

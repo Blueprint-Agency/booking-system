@@ -9,6 +9,7 @@ import type { ErrorCode } from "@/lib/error-codes";
 import type { PackageOption, StaffRole } from "@/lib/class-seats";
 import { formatDate } from "@/lib/formatters";
 import { atLocalTime } from "@/lib/local-day";
+import { formatInZone } from "@/lib/studio-time";
 import { END_BEFORE_START, sessionTimes } from "@/lib/session-times";
 import { payOrNull, payProblem } from "@/lib/pay";
 import { scheduleErrorMessage } from "@/lib/schedule";
@@ -97,6 +98,27 @@ export function createManualSession(
 ): Promise<unknown> {
   const path = role === "admin" ? "/portal/admin/pt-sessions/manual" : "/portal/instructor/pt-requests/manual";
   return withClashConfirm("session", timezone, (extra) => api.post(path, { ...body, ...extra }));
+}
+
+/* ------------------------------ A past session ------------------------------ */
+
+/**
+ * Asked once before saving a session whose chosen start has passed. The backend
+ * records one only with `allow_past`, so this answers with the flag to send, or
+ * nothing for a start still to come, and null when staff say no. The year is
+ * named only when it isn't this one: a mistyped year is then plain to see.
+ */
+export function confirmPast(
+  timezone: string,
+  startsAt: string,
+  ask: (message: string) => boolean = (m) => window.confirm(m),
+  now: Date = new Date(),
+): { allow_past?: true } | null {
+  if (new Date(startsAt) > now) return {};
+  const year = (at: string) => formatInZone(timezone, at, "yyyy");
+  const day = formatInZone(timezone, startsAt, year(startsAt) === year(now.toISOString()) ? "EEE d MMM" : "EEE d MMM yyyy");
+  const time = formatInZone(timezone, startsAt, "h:mma").toLowerCase();
+  return ask(`This session is in the past: ${day}, ${time}. Add it anyway?`) ? { allow_past: true } : null;
 }
 
 /** How many members a session of this type seats. */
@@ -237,6 +259,8 @@ export interface ManualSessionBody {
   instructor_pay_sgd?: number | null;
   members: { client_id: string; client_package_id: string }[];
   override?: true;
+  /** Staff confirmed the start is in the past (`confirmPast`). */
+  allow_past?: true;
 }
 
 /**
@@ -376,10 +400,28 @@ export function canCancelSession(
   return s.lifecycle === "active" && now.getTime() < new Date(s.starts_at).getTime();
 }
 
+/** A held manual session with a free seat, which staff may still fill once they confirm. */
+export function canAddPastMember(s: ManualSessionState, now: Date = new Date()): boolean {
+  if (!s.ends_at || new Date(s.ends_at) > now) return false;
+  return isManual(s) && s.lifecycle === "active" && s.clients.length < seatLimit(s.session_type);
+}
+
+/**
+ * An Admin may take back a started session staff put on (the server says which,
+ * `cancellable_after_start`), sending `allow_started` to do it.
+ */
+export function canTakeBackSession(
+  s: { lifecycle: Lifecycle; starts_at: string; cancellable_after_start?: boolean },
+  now: Date = new Date(),
+): boolean {
+  return s.lifecycle === "active" && s.cancellable_after_start === true && now.getTime() >= new Date(s.starts_at).getTime();
+}
+
 export interface AddMemberBody {
   client_id: string;
   client_package_id: string;
   override?: true;
+  allow_past?: true;
 }
 
 /** The add-member call's body, or the sentence saying what stops it. */
@@ -463,10 +505,12 @@ export function cancelSession(
   role: StaffRole,
   ptRequestId: string,
   note: string | null = null,
+  /** An Admin taking back a session already started. */
+  allowStarted = false,
 ): Promise<unknown> {
   return api.post(
     role === "admin" ? `/portal/admin/pt-sessions/${ptRequestId}/cancel` : `/portal/instructor/pt-requests/${ptRequestId}/cancel`,
-    { note },
+    { note, ...(allowStarted ? { allow_started: true } : {}) },
   );
 }
 
@@ -489,6 +533,8 @@ const SESSION_ACTION_COPY: Partial<Record<ErrorCode, string>> = {
   cannot_cancel: "This session can no longer be cancelled.",
   session_already_started: "This session has already started, so it can no longer be cancelled.",
   not_your_request: "This session is not one you are teaching.",
+  session_already_marked: "A member is marked attended or no-show. Set them back to Booked, then cancel the session.",
+  already_no_show: "That member is marked no-show on this session. Undo the no-show instead.",
 };
 
 /** A refused action on an existing session; the seat rule's codes read as on create. */

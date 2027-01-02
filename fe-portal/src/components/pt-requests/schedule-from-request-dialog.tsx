@@ -20,6 +20,7 @@ import {
 import type { StaffRole } from "@/lib/class-seats";
 import { scheduleErrorMessage, type Slot } from "@/lib/schedule";
 import { withClashConfirm } from "@/lib/time-clash";
+import { confirmPast } from "@/lib/pt-manual";
 import { PayInput } from "@/components/schedule/pay-input";
 import { payOrNull, payProblem } from "@/lib/pay";
 import {
@@ -229,6 +230,8 @@ export function ScheduleFromRequestDialog({
       setErr(END_BEFORE_START);
       return;
     }
+    const past = confirmPast(timezone, times.startsAt.toISOString());
+    if (!past) return;
     setSaving(true);
     setErr(null);
     try {
@@ -241,6 +244,7 @@ export function ScheduleFromRequestDialog({
         // Only with a time the member did not propose: a note typed and then
         // left behind by picking one of their slots is not sent.
         note: offProposal ? ptNoteOrNull(note) : null,
+        ...past,
       };
       await withClashConfirm("session", timezone, (extra) =>
         isAdmin
@@ -354,7 +358,6 @@ export function ScheduleFromRequestDialog({
             <Label>Date</Label>
             <Input
               type="date"
-              min={todayIso(timezone)}
               max={LATEST_DATE}
               value={date}
               onChange={(e) => setDate(e.target.value)}
