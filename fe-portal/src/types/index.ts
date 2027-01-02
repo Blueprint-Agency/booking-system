@@ -101,19 +101,6 @@ export interface PtPackage {
   promotions: Promotion[];
 }
 
-export interface ClientPackage {
-  id: string;
-  clientId: string;
-  kind: "credit_bundle" | "unlimited" | "trial" | "pt";
-  sourcePackageId: string;
-  packageName: string;          // denormalised for display
-  creditsOrSessionsRemaining: number | null;
-  creditsOrSessionsTotal: number | null;
-  expiresAt: string | null;
-  purchasedAt: string;
-  amountPaidSgd: number;
-}
-
 // --- Schedule (§7, §8, §10) ---
 
 export type Lifecycle = "active" | "cancelled";

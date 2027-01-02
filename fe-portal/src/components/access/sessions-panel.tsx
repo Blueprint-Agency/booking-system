@@ -2,8 +2,7 @@
 import { LoadFailure } from "@/components/ui/load-failure";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui";
-import { ActionRow } from "@/components/access/action-row";
+import { Button, Dialog, DialogFooter, FactAction } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { formatDate, formatRelative } from "@/lib/formatters";
 import { useStudioZone } from "@/components/brand/brand-provider";
@@ -154,51 +153,54 @@ export function SessionsPanel({
   );
 }
 
-/**
- * The same sessions as rows of a card that holds other account actions: one
- * line until opened, then each session.
- */
-export function SessionsRows({
-  path,
-  canRevoke,
-  refreshKey,
-}: {
-  path: string;
-  canRevoke: boolean;
-  refreshKey?: unknown;
-}) {
+/** How many sessions they hold, in a sentence, and View, which lists them in a dialog. */
+export function SessionsSummary({ path, canRevoke, refreshKey }: { path: string; canRevoke: boolean; refreshKey?: unknown }) {
   const s = useSessions(path, refreshKey);
   const [open, setOpen] = useState(false);
-  if (s.error) return <LoadFailure what="the sessions" onRetry={s.load} className="py-4" />;
-  if (!s.sessions || s.count === 0) {
-    return (
-      <p className="flex min-h-[44px] items-center px-4 text-sm text-muted md:px-5">
-        {s.sessions ? "Not signed in on any device" : "Checking where they are signed in…"}
-      </p>
-    );
-  }
+  if (s.error) return <LoadFailure what="the sessions" variant="inline" onRetry={s.load} />;
+  if (!s.sessions) return <span className="text-muted">Checking…</span>;
   return (
-    <>
-      <ActionRow
-        // Sessions, not devices: one laptop signed in twice holds two.
-        label={`Signed in, ${s.count} ${s.count === 1 ? "session" : "sessions"}`}
-        hint={open ? "Hide where" : "Show where"}
-        expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      />
-      {open && (
-        <div className="bg-paper/50">
-          <SessionList sessions={s.sessions} />
-        </div>
+    <span className="flex items-baseline justify-between gap-4">
+      {/* Sessions, not devices: one laptop signed in twice holds two. */}
+      {s.count === 0 ? "Not on any device" : `${s.count} ${s.count === 1 ? "session" : "sessions"}`}
+      {s.count > 0 && (
+        <FactAction aria-haspopup="dialog" aria-label="View where they are signed in" onClick={() => setOpen(true)}>
+          View
+        </FactAction>
       )}
-      {canRevoke &&
-        (s.confirming ? (
-          <div className="flex min-h-[44px] flex-wrap items-center justify-end gap-1 px-4 py-2 md:px-5">
-            <ConfirmSignOut s={s} />
-          </div>
+      <Dialog
+        open={open}
+        onOpenChange={(o) => {
+          setOpen(o);
+          s.setConfirming(false);
+        }}
+        title="Where they are signed in"
+        busy={s.revoking}
+      >
+        {s.count === 0 ? (
+          <p className="text-sm text-muted">Not signed in on any device.</p>
         ) : (
-          <ActionRow label="Sign out everywhere" onClick={() => s.setConfirming(true)} />
-        ))}
-    </>
+          <div className="-mx-4 border-y border-border md:-mx-5">
+            <SessionList sessions={s.sessions} />
+          </div>
+        )}
+        <DialogFooter className="sm:justify-between">
+          {s.confirming ? (
+            <ConfirmSignOut s={s} />
+          ) : (
+            <>
+              {canRevoke && s.count > 0 && (
+                <Button variant="ghost" className="text-error hover:bg-error/10 sm:-ml-4" onClick={() => s.setConfirming(true)}>
+                  Sign out everywhere
+                </Button>
+              )}
+              <Button variant="secondary" className="sm:ml-auto" onClick={() => setOpen(false)}>
+                Close
+              </Button>
+            </>
+          )}
+        </DialogFooter>
+      </Dialog>
+    </span>
   );
 }

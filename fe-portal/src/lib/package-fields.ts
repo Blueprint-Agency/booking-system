@@ -21,30 +21,22 @@ export interface PackageFieldsInput {
 }
 
 export interface PackageFields {
-  /** Under the name: where it covers, or whose sessions they are. */
-  about: string | null;
-  /** `unit` is null when there is no count to put it to: it is unlimited. */
-  left: { value: string; total: string | null; unit: string | null };
+  /** "7 of 10 credits", or "Unlimited". */
+  left: string;
   validUntil: string;
+  /** The date as a sentence of its own, where no heading says what it is. */
+  until: string;
   used: string;
   bought: string;
   paid: { amount: string; notes: string[] };
+  /** Where an Unlimited Plan covers; null on any other. */
+  homeStudio: string | null;
+  otherStudios: string | null;
+  /** Whose sessions a PT Package holds; null on any other. Stated on an open one too: an absent line would read as one nobody had checked. */
+  instructor: string | null;
 }
 
 const money = (sgd: string) => formatSgd(Number(sgd), { cents: true });
-
-function aboutLine(p: PackageFieldsInput): string | null {
-  // Stated on every PT Package, open ones included: an absent line would read
-  // as one nobody had checked.
-  if (p.kind === "pt") {
-    return p.bound_instructor ? `Sessions with ${p.bound_instructor.name}` : "Open to any instructor";
-  }
-  const parts = [
-    p.unlimited_location?.name,
-    p.cross_location_paid_sgd !== null && `Both studios (Add-On ${money(p.cross_location_paid_sgd)})`,
-  ].filter(Boolean);
-  return parts.join(", ") || null;
-}
 
 /**
  * What qualifies the amount paid. A package with no online payment behind it
@@ -61,24 +53,37 @@ function paidNotes(p: PackageFieldsInput): string[] {
   ].filter((n): n is string => !!n);
 }
 
-/** One package as the labelled fields of its row, dates on the studio's clock. */
+function leftText(p: PackageFieldsInput): string {
+  const { credits_or_sessions_remaining: remaining, credits_or_sessions_total: total } = p;
+  if (remaining === null) return "Unlimited";
+  const unit = `${p.kind === "pt" ? "session" : "credit"}${(total ?? remaining) === 1 ? "" : "s"}`;
+  return total === null ? `${remaining} ${unit}` : `${remaining} of ${total} ${unit}`;
+}
+
+/** One package as the labelled facts of its row and its dialog, dates on the studio's clock. */
 export function packageFields(p: PackageFieldsInput, timezone: string): PackageFields {
   const day = (iso: string) => formatDate(timezone, iso, "d MMM yyyy");
-  const remaining = p.credits_or_sessions_remaining;
-  const total = p.credits_or_sessions_total;
+  const validUntil = p.expires_at ? day(p.expires_at) : p.dormant ? "Not started" : "No expiry";
+  const unlimited = p.kind === "unlimited";
   return {
-    about: aboutLine(p),
-    left:
-      remaining === null
-        ? { value: "Unlimited", total: null, unit: null }
-        : {
-            value: String(remaining),
-            total: total === null ? null : String(total),
-            unit: `${p.kind === "pt" ? "session" : "credit"}${(total ?? remaining) === 1 ? "" : "s"}`,
-          },
-    validUntil: p.expires_at ? day(p.expires_at) : p.dormant ? "Not started" : "No expiry",
+    left: leftText(p),
+    validUntil,
+    until: p.expires_at ? `Until ${validUntil}` : validUntil,
     used: p.used_count === undefined ? "–" : String(p.used_count),
     bought: day(p.purchased_at),
     paid: { amount: money(p.amount_paid_sgd), notes: paidNotes(p) },
+    homeStudio: unlimited ? (p.unlimited_location?.name ?? "Not set") : null,
+    otherStudios: unlimited
+      ? p.cross_location_paid_sgd !== null
+        ? `Included, Add-On ${money(p.cross_location_paid_sgd)}`
+        : "Not included"
+      : null,
+    instructor: p.kind === "pt" ? (p.bound_instructor?.name ?? "Any instructor") : null,
   };
 }
+
+/** One left, or none, on a package they can still use. */
+export const runningLow = (p: { credits_or_sessions_remaining: number | null; standing: string }): boolean =>
+  (p.standing === "running" || p.standing === "dormant") &&
+  p.credits_or_sessions_remaining !== null &&
+  p.credits_or_sessions_remaining <= 1;

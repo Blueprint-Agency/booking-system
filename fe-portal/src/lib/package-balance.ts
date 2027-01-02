@@ -10,3 +10,22 @@ export function typedBalance(typed: string): number | null {
   const n = Number(typed);
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
+
+/** Some more or fewer, or a number to leave it at. */
+export type BalanceMode = "add" | "set";
+
+/** A private session package's sessions are only ever added to or taken from. */
+export const balanceModes = (kind: string): BalanceMode[] => (kind === "pt" ? ["add"] : ["add", "set"]);
+
+export type BalanceChange = { delta: number; after: number } | { balance: number; after: number };
+
+/** What the form asks for, or null while it asks for nothing: no number, no change, or fewer than none left. */
+export function balanceChange(mode: BalanceMode, typed: string, current: number): BalanceChange | null {
+  if (mode === "set") {
+    const balance = typedBalance(typed);
+    return balance === null || balance === current ? null : { balance, after: balance };
+  }
+  const delta = typed.trim() ? Number(typed) : 0;
+  if (!Number.isInteger(delta) || delta === 0 || current + delta < 0) return null;
+  return { delta, after: current + delta };
+}

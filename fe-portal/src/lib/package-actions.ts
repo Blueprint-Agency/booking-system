@@ -1,12 +1,11 @@
 import { refundActionLabel, type RefundProgress } from "./refund-copy";
 
 export type PackageAction =
-  | "balance"
+  | "credits"
   | "expiry"
   | "cross_location"
   | "home_location"
   | "bound_instructor"
-  | "adjust"
   | "refund"
   | "remove";
 
@@ -24,34 +23,33 @@ export interface PackageMenuInput {
   voided: boolean;
 }
 
-function edits(p: PackageMenuInput): { action: PackageAction; label: string }[] {
-  const out: { action: PackageAction; label: string }[] = [];
-  if (p.kind === "credit_bundle" || p.kind === "trial") {
-    out.push({ action: "balance", label: "Set credit balance" });
-  }
+export interface PackageActionLabel {
+  action: PackageAction;
+  label: string;
+}
+
+function edits(p: PackageMenuInput): PackageActionLabel[] {
+  const out: PackageActionLabel[] = [];
+  if (p.kind !== "unlimited") out.push({ action: "credits", label: p.kind === "pt" ? "Change sessions" : "Change credits" });
   // Every kind expires, PT included — a PT package carries its own validity in
   // days like a Credit Bundle does. A blank date returns any kind to Dormant
   // (§8): every package starts there and Activates on its first booking.
-  out.push({ action: "expiry", label: "Edit expiry" });
+  out.push({ action: "expiry", label: "Change valid until" });
   // Only an Unlimited Plan has a Home Location to extend or move.
   if (p.kind === "unlimited") {
     out.push({
       action: "cross_location",
-      label:
-        p.cross_location_paid_sgd !== null
-          ? "Edit Cross-Location Add-On"
-          : "Add Cross-Location Add-On",
+      label: p.cross_location_paid_sgd !== null ? "Change Cross-Location Add-On" : "Add Cross-Location Add-On",
     });
     out.push({ action: "home_location", label: "Change home studio" });
   }
   // Only a PT Package has a Bound Instructor — one sold open is bound from here.
-  if (p.kind === "pt") out.push({ action: "bound_instructor", label: "Change bound instructor" });
-  if (p.kind !== "unlimited") out.push({ action: "adjust", label: "Manual adjustment" });
+  if (p.kind === "pt") out.push({ action: "bound_instructor", label: "Change instructor" });
   return out;
 }
 
-/** What an admin can do to one package, in menu order. */
-export function packageActions(p: PackageMenuInput): { action: PackageAction; label: string }[] {
+/** What an admin can do to one package. The first word of a change is its button's, beside the fact it changes. */
+export function packageActions(p: PackageMenuInput): PackageActionLabel[] {
   const out = p.voided ? [] : edits(p);
   // Always offered on a purchase that reached Stripe — attendance is a notice
   // inside the dialog, never a reason to hide the button (§14). Withheld only

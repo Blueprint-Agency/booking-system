@@ -111,7 +111,7 @@ export default function PaynowPaymentsPage() {
                 <p className="px-6 py-6 text-center md:py-10 text-sm text-muted">Nothing to confirm. You’re up to date.</p>
               </TableCard>
             ) : (
-              <PendingPaynowPayments payments={shown.pending} highlightId={wanted} showCustomer onChanged={retry} />
+              <PendingPaynowPayments payments={shown.pending} highlightId={wanted} onChanged={retry} />
             )}
           </section>
           {shown.decided.length > 0 && <Decided payments={shown.decided} onChanged={retry} />}

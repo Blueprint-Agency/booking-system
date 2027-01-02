@@ -1,7 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Button, Dialog, DialogFooter, Label, LoadFailure, SelectMenu } from "@/components/ui";
+import { Button, Dialog, DialogFooter, FactAction, Label, LoadFailure, SelectMenu, type FactRow } from "@/components/ui";
 import { NewTabLink } from "@/components/ui/new-tab-link";
 import {
   chosenNow,
@@ -79,25 +79,29 @@ export function ProcessedByValue({
   href?: string | null;
   className?: string;
 }) {
-  const [changing, setChanging] = useState(false);
   return (
     <span className={cn("inline-flex min-w-0 flex-wrap items-baseline gap-x-2", className)}>
       <span className={cn("min-w-0 break-words", value.by === "not_set" && "text-muted")}>
         {href ? <NewTabLink href={href}>{sellerName(value)}</NewTabLink> : sellerName(value)}
       </span>
-      {onChanged && (
-        <button
-          type="button"
-          data-compact
-          aria-haspopup="dialog"
-          aria-label={`${value.by === "not_set" ? "Set" : "Change"} who sold ${what}`}
-          onClick={() => setChanging(true)}
-          className="tap-area rounded font-semibold text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          {value.by === "not_set" ? "Set" : "Change"}
-        </button>
-      )}
-      {changing && onChanged && (
+      {onChanged && <ProcessedByChange value={value} what={what} onChanged={onChanged} />}
+    </span>
+  );
+}
+
+/** Change, or Set while nobody is recorded, and the dialog it opens. */
+function ProcessedByChange({ value, what, onChanged }: { value: ProcessedBy; what: string; onChanged: (now: ProcessedBy) => void }) {
+  const [changing, setChanging] = useState(false);
+  return (
+    <>
+      <FactAction
+        aria-haspopup="dialog"
+        aria-label={`${value.by === "not_set" ? "Set" : "Change"} who sold ${what}`}
+        onClick={() => setChanging(true)}
+      >
+        {value.by === "not_set" ? "Set" : "Change"}
+      </FactAction>
+      {changing && (
         <ProcessedByDialog
           value={value}
           what={what}
@@ -108,8 +112,22 @@ export function ProcessedByValue({
           }}
         />
       )}
-    </span>
+    </>
   );
+}
+
+/** Who sold it, as a row of `FactRows`; none where the sale says nothing of it. */
+export function soldByRow(
+  value: ProcessedBy | null | undefined,
+  what: string,
+  onChanged?: (now: ProcessedBy) => void,
+): FactRow | null {
+  if (!value) return null;
+  return {
+    label: "Sold by",
+    value: value.by === "not_set" ? <span className="text-muted">{sellerName(value)}</span> : sellerName(value),
+    action: onChanged && <ProcessedByChange value={value} what={what} onChanged={onChanged} />,
+  };
 }
 
 function ProcessedByDialog({
